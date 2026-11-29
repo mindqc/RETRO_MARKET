@@ -650,4 +650,86 @@ class ChatNotificationAndEngagementTest extends TestCase
             }
         }
     }
+
+    /**
+     * 9. Test chat supports product_id context, conversation list ordering with unread_count, and POST /conversations/{id}/read.
+     */
+    public function test_chat_product_id_context_list_ordering_and_mark_as_read_endpoint(): void
+    {
+        $buyer = null;
+        $seller1 = null;
+        $seller2 = null;
+        $outsider = null;
+        $product1 = null;
+        $product2 = null;
+
+        try {
+            $buyer = $this->createIsolatedUser('chat_ctx_buyer');
+            $seller1 = $this->createIsolatedUser('chat_ctx_seller1');
+            $seller2 = $this->createIsolatedUser('chat_ctx_seller2');
+            $outsider = $this->createIsolatedUser('chat_ctx_outsider');
+            $product1 = $this->createIsolatedProduct($seller1, 180000.00);
+            $product2 = $this->createIsolatedProduct($seller2, 260000.00);
+
+            // Start conversation 1 using receiver_id + product_id aliases
+            $conv1Res = $this->actingAs($buyer)->postJson('/api/v1/conversations', [
+                'receiver_id' => $seller1->id,
+                'product_id' => $product1->id,
+                'initial_message' => 'Áo này còn size M không shop?',
+            ]);
+            $conv1Res->assertStatus(201);
+            $conv1Id = $conv1Res->json('data.id');
+            $this->assertEquals($product1->id, $conv1Res->json('data.context_product.id'));
+
+            // Start conversation 2 and send message with product_id alias (later timestamp)
+            $conv2Res = $this->actingAs($buyer)->postJson('/api/v1/conversations', [
+                'recipient_id' => $seller2->id,
+            ]);
+            $conv2Res->assertStatus(201);
+            $conv2Id = $conv2Res->json('data.id');
+
+            $msgRes = $this->actingAs($seller2)->postJson("/api/v1/conversations/{$conv2Id}/messages", [
+                'message_text' => 'Shop gửi bạn thông tin chiếc túi này nhé!',
+                'product_id' => $product2->id,
+            ]);
+            $msgRes->assertStatus(201);
+            $this->assertEquals($product2->id, $msgRes->json('data.attached_product.id'));
+
+            // Buyer lists conversations: conv2 should appear first with unread_count = 1 and context_product = product2
+            $listRes = $this->actingAs($buyer)->getJson('/api/v1/conversations');
+            $listRes->assertStatus(200);
+            $items = $listRes->json('data');
+            $this->assertGreaterThanOrEqual(2, count($items));
+            $this->assertEquals($conv2Id, $items[0]['id']);
+            $this->assertEquals(1, $items[0]['unread_count']);
+            $this->assertEquals($product2->id, $items[0]['context_product']['id']);
+
+            // Outsider cannot mark conversation as read -> 403
+            $outsiderReadRes = $this->actingAs($outsider)->postJson("/api/v1/conversations/{$conv2Id}/read");
+            $outsiderReadRes->assertStatus(403);
+            $outsiderReadRes->assertJsonPath('error_code', 'ROLE_PERMISSION_DENIED');
+
+            // Buyer marks conv2 as read -> 200 and unread_count becomes 0
+            $markReadRes = $this->actingAs($buyer)->postJson("/api/v1/conversations/{$conv2Id}/read");
+            $markReadRes->assertStatus(200);
+            $markReadRes->assertJsonPath('data.conversation_id', $conv2Id);
+            $markReadRes->assertJsonPath('data.marked_read_count', 1);
+            $markReadRes->assertJsonPath('data.unread_count', 0);
+
+            // Re-fetching conversation list confirms unread_count is now 0
+            $listAfterRes = $this->actingAs($buyer)->getJson('/api/v1/conversations');
+            $listAfterRes->assertStatus(200);
+            $this->assertEquals(0, $listAfterRes->json('data.0.unread_count'));
+        } finally {
+            if ($product1) {
+                $product1->delete();
+            }
+            if ($product2) {
+                $product2->delete();
+            }
+            foreach (array_filter([$buyer, $seller1, $seller2, $outsider]) as $u) {
+                $this->cleanUpUser($u->id);
+            }
+        }
+    }
 }

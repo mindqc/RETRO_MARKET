@@ -231,11 +231,13 @@ class _ConversationInboxScreenState
       child: InkWell(
         borderRadius: DesignTokens.borderRadiusLg,
         onTap: () {
-          context.push('/messages/${item.id}').then((_) {
-            if (mounted) {
-              ref.read(chatViewModelProvider).loadInbox();
-            }
-          });
+          context
+              .push('/messages/${item.id}', extra: item.contextProduct)
+              .then((_) {
+                if (mounted) {
+                  ref.read(chatViewModelProvider).loadInbox();
+                }
+              });
         },
         child: Container(
           padding: const EdgeInsets.all(12),
@@ -392,7 +394,9 @@ class _ConversationInboxScreenState
                               borderRadius: DesignTokens.borderRadiusFull,
                             ),
                             child: Text(
-                              '${item.unreadCount}',
+                              item.unreadCount > 99
+                                  ? '99+'
+                                  : '${item.unreadCount}',
                               style: AppTypography.caption.copyWith(
                                 color: Colors.white,
                                 fontSize: 10.5,

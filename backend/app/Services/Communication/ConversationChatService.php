@@ -173,12 +173,47 @@ class ConversationChatService
                 'is_read' => false,
             ]);
 
-            $conversation->update([
+            $conversationUpdates = [
                 'last_message_preview' => Str::limit(trim($messageText), 200),
                 'last_message_at' => now(),
-            ]);
+            ];
+
+            if ($attachedProductId !== null) {
+                $conversationUpdates['context_product_id'] = $attachedProductId;
+            }
+
+            $conversation->update($conversationUpdates);
 
             return $message->load(['sender.profile', 'attachedProduct.primaryImage']);
         });
+    }
+
+    /**
+     * Mark all unread messages from the other participant as read for this conversation.
+     *
+     * @throws RolePermissionDeniedException
+     */
+    public function markAsRead(User $viewer, Conversation $conversation): array
+    {
+        if (
+            (int) $viewer->id !== (int) $conversation->user_one_id
+            && (int) $viewer->id !== (int) $conversation->user_two_id
+        ) {
+            throw new RolePermissionDeniedException('Bạn không có quyền đánh dấu đã đọc cuộc trò chuyện này.');
+        }
+
+        $markedCount = Message::where('conversation_id', $conversation->id)
+            ->where('sender_id', '!=', $viewer->id)
+            ->where('is_read', false)
+            ->update([
+                'is_read' => true,
+                'read_at' => now(),
+            ]);
+
+        return [
+            'conversation_id' => $conversation->id,
+            'marked_read_count' => $markedCount,
+            'unread_count' => 0,
+        ];
     }
 }

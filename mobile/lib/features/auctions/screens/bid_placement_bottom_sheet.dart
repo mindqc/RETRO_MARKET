@@ -294,7 +294,7 @@ class _BidPlacementBottomSheetState
               const SizedBox(height: 16),
 
               Text(
-                'Chọn nhanh mức giá thầu:',
+                'Đặt giá nhanh:',
                 style: AppTypography.bodySmall.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -304,9 +304,9 @@ class _BidPlacementBottomSheetState
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _buildBidChip(chip1, 'Tối thiểu'),
-                  _buildBidChip(chip2, '+1 bước'),
-                  _buildBidChip(chip3, '+2 bước'),
+                  _buildBidChip(chip1, '+Bước giá tối thiểu'),
+                  _buildBidChip(chip2, '+2x bước giá'),
+                  _buildBidChip(chip3, '+3x bước giá'),
                 ],
               ),
               const SizedBox(height: 16),

@@ -16,7 +16,6 @@ import '../../../core/widgets/state_feedback_views.dart';
 import '../../orders/models/order_model.dart';
 import '../../orders/repositories/order_fulfillment_repository.dart';
 import '../models/chat_context_card_model.dart';
-import '../models/conversation_model.dart';
 import '../models/message_model.dart';
 import '../viewmodels/chat_view_model.dart';
 import 'report_and_block_modal.dart';
@@ -30,8 +29,13 @@ import 'report_and_block_modal.dart';
 /// - Pinned product/order context card + Report/Block safety controls
 class ChatRoomScreen extends ConsumerStatefulWidget {
   final int conversationId;
+  final ChatContextCardModel? initialProductContext;
 
-  const ChatRoomScreen({super.key, required this.conversationId});
+  const ChatRoomScreen({
+    super.key,
+    required this.conversationId,
+    this.initialProductContext,
+  });
 
   @override
   ConsumerState<ChatRoomScreen> createState() => _ChatRoomScreenState();
@@ -67,6 +71,9 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
 
   bool _showEmojiPicker = false;
   _PendingAttachment? _pendingAttachment;
+  ChatViewModel? _boundChatVm;
+  int _lastRenderedMessageCount = 0;
+  int? _lastRenderedMessageId;
 
   static const List<String> _curatedEmojis = [
     '😊', '😍', '🥰', '😂', '🤩', '😎', '🙏', '👍',
@@ -84,15 +91,23 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref
-          .read(chatViewModelProvider)
-          .enterChatRoom(widget.conversationId)
-          .then((_) => _scrollToBottom());
+      if (!mounted) return;
+      final chatVm = ref.read(chatViewModelProvider);
+      _boundChatVm = chatVm;
+      chatVm
+          .enterChatRoom(
+            widget.conversationId,
+            initialProductContext: widget.initialProductContext,
+          )
+          .then((_) {
+            if (mounted) _scrollToBottom();
+          });
     });
   }
 
   @override
   void dispose() {
+    _boundChatVm?.leaveChatRoom();
     _messageController.dispose();
     _inputFocusNode.dispose();
     _scrollController.dispose();
@@ -849,13 +864,29 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
   @override
   Widget build(BuildContext context) {
     final chatVm = ref.watch(chatViewModelProvider);
+    _boundChatVm = chatVm;
     final conversation = chatVm.currentConversation;
     final otherUser = conversation?.otherUser;
+    final pinnedProduct =
+        conversation?.contextProduct ?? widget.initialProductContext;
+    final pinnedOrder = conversation?.contextOrder;
+
+    // Auto-scroll to bottom when new messages arrive from 3s polling
+    final currentMsgCount = chatVm.messages.length;
+    final latestMsgId = currentMsgCount > 0 ? chatVm.messages.last.id : null;
+    if (currentMsgCount > _lastRenderedMessageCount ||
+        (latestMsgId != null && latestMsgId != _lastRenderedMessageId)) {
+      _lastRenderedMessageCount = currentMsgCount;
+      _lastRenderedMessageId = latestMsgId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToBottom();
+      });
+    }
 
     return PopScope(
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) {
-          ref.read(chatViewModelProvider).leaveChatRoom();
+          chatVm.leaveChatRoom();
         }
       },
       child: Scaffold(
@@ -1024,9 +1055,12 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         body: Column(
           children: [
             // Pinned Context Card (Product or Order)
-            if (conversation?.contextProduct != null ||
-                conversation?.contextOrder != null)
-              _buildPinnedContextCard(context, conversation!),
+            if (pinnedProduct != null || pinnedOrder != null)
+              _buildPinnedContextCard(
+                context,
+                productContext: pinnedProduct,
+                orderContext: pinnedOrder,
+              ),
 
             // Messages View
             Expanded(
@@ -1051,8 +1085,10 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
                       return RetroErrorRetryView(
                         errorMessage:
                             chatVm.errorMessage ?? 'Không thể tải tin nhắn',
-                        onRetry: () =>
-                            chatVm.enterChatRoom(widget.conversationId),
+                        onRetry: () => chatVm.enterChatRoom(
+                          widget.conversationId,
+                          initialProductContext: widget.initialProductContext,
+                        ),
                       );
                     }
 
@@ -1111,11 +1147,12 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
   }
 
   Widget _buildPinnedContextCard(
-    BuildContext context,
-    ConversationModel conversation,
-  ) {
-    if (conversation.contextProduct != null) {
-      final p = conversation.contextProduct!;
+    BuildContext context, {
+    ChatContextCardModel? productContext,
+    ChatContextCardModel? orderContext,
+  }) {
+    if (productContext != null) {
+      final p = productContext;
       return Container(
         margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
         padding: const EdgeInsets.all(10),
@@ -1186,8 +1223,8 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
       );
     }
 
-    if (conversation.contextOrder != null) {
-      final o = conversation.contextOrder!;
+    if (orderContext != null) {
+      final o = orderContext;
       return Container(
         margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
         padding: const EdgeInsets.all(12),

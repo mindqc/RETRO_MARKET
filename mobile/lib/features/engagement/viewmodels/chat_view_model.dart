@@ -31,6 +31,9 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
   ConversationModel? _currentConversation;
   final List<MessageModel> _messages = [];
   LifecyclePollingController? _pollingController;
+  Timer? _pollTimer;
+  bool _isPollingInFlight = false;
+  bool _isDisposed = false;
   bool _isSendingMessage = false;
   bool _isBlocked = false;
   bool _isReporting = false;
@@ -111,13 +114,56 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
   // ACTIVE CHAT ROOM ACTIONS (M-CM-02)
   // ==========================================
 
-  /// Enters a chat room, fetches initial history, and starts controlled polling.
-  Future<void> enterChatRoom(int conversationId) async {
+  void _startRoomPolling(int conversationId) {
+    if (!enablePolling || _isBlocked || _isDisposed || _isUsingDemoMode) return;
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _pollNewMessages(conversationId),
+    );
+  }
+
+  void _stopRoomPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _pollingController?.dispose();
+    _pollingController = null;
+  }
+
+  void _clearLocalUnreadCount(int conversationId) {
+    final idx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (idx != -1 && _conversations[idx].unreadCount > 0) {
+      _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
+      _totalUnreadCount = _conversations.fold(
+        0,
+        (sum, c) => sum + c.unreadCount,
+      );
+    }
+    if (_currentConversation?.id == conversationId &&
+        _currentConversation!.unreadCount > 0) {
+      _currentConversation = _currentConversation!.copyWith(unreadCount: 0);
+    }
+  }
+
+  Future<void> _markConversationAsReadSilently(int conversationId) async {
+    _clearLocalUnreadCount(conversationId);
+    if (_isUsingDemoMode) return;
+    try {
+      await repository.markConversationAsRead(conversationId);
+    } catch (_) {
+      // Non-blocking best-effort read receipt sync
+    }
+  }
+
+  /// Enters a chat room, fetches initial history, marks as read, and starts 3s polling.
+  Future<void> enterChatRoom(
+    int conversationId, {
+    ChatContextCardModel? initialProductContext,
+  }) async {
     _messages.clear();
     _currentConversation = null;
     _isBlocked = false;
-    _pollingController?.dispose();
-    _pollingController = null;
+    _stopRoomPolling();
 
     setLoading();
     try {
@@ -126,12 +172,17 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
         limit: 50,
         currentUserId: currentUserId,
       );
+      if (_isDisposed) return;
 
-      final conv = result['conversation'] as ConversationModel;
+      var conv = result['conversation'] as ConversationModel;
       final msgList = result['messages'] as List<MessageModel>;
 
+      if (conv.pinnedContext == null && initialProductContext != null) {
+        conv = conv.copyWith(pinnedContext: initialProductContext);
+      }
+
       _isUsingDemoMode = false;
-      _currentConversation = conv;
+      _currentConversation = conv.copyWith(unreadCount: 0);
       _isBlocked = conv.isBlocked;
       _messages.addAll(msgList);
 
@@ -145,19 +196,20 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
         }
       }
 
-      // Start periodic short-polling (3s interval) with background pause
-      if (enablePolling && !_isBlocked) {
-        _pollingController = LifecyclePollingController(
-          interval: const Duration(seconds: 3),
-          pollAction: () => _pollNewMessages(conversationId),
-          autoStart: true,
-        );
-      }
+      // Mark conversation read immediately upon entering
+      unawaited(_markConversationAsReadSilently(conversationId));
+
+      // Start periodic short-polling (3s interval)
+      _startRoomPolling(conversationId);
 
       setSuccess(List.unmodifiable(_conversations));
     } catch (e) {
+      if (_isDisposed) return;
       if (enableDemoFallback) {
-        _enterDemoChatRoom(conversationId);
+        _enterDemoChatRoom(
+          conversationId,
+          initialProductContext: initialProductContext,
+        );
         setSuccess(List.unmodifiable(_conversations));
       } else {
         setError(e.toString());
@@ -165,9 +217,18 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
     }
   }
 
-  /// Incremental polling of new messages (?after_id={lastId}) conforming to ADR-08 & NFR-PER-03
+  /// Incremental polling of new messages (?after_id={lastId}) every 3 seconds
   Future<void> _pollNewMessages(int conversationId) async {
-    if (_isBlocked || _currentConversation == null || _isUsingDemoMode) return;
+    if (_isDisposed ||
+        _isPollingInFlight ||
+        _isBlocked ||
+        _currentConversation == null ||
+        _currentConversation!.id != conversationId ||
+        _isUsingDemoMode) {
+      return;
+    }
+    _isPollingInFlight = true;
+
     final remoteMessages = _messages.where((m) => !m.isLocalDemoAttachment);
     final int? lastId = remoteMessages.isNotEmpty
         ? remoteMessages.last.id
@@ -180,28 +241,50 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
         limit: 50,
         currentUserId: currentUserId,
       );
+      if (_isDisposed || _currentConversation?.id != conversationId) return;
 
       final newMessages = result['messages'] as List<MessageModel>;
       final updatedConv = result['conversation'] as ConversationModel;
 
       if (updatedConv.isBlocked != _isBlocked) {
         _isBlocked = updatedConv.isBlocked;
-        _currentConversation = updatedConv;
+        _currentConversation = updatedConv.copyWith(
+          pinnedContext:
+              updatedConv.pinnedContext ?? _currentConversation?.pinnedContext,
+        );
         if (_isBlocked) {
-          _pollingController?.pause();
+          _stopRoomPolling();
         }
       }
 
       if (newMessages.isNotEmpty) {
+        var addedAny = false;
+        var hasIncomingFromPartner = false;
+        MessageModel? latestAdded;
         for (final msg in newMessages) {
           if (!_messages.any((existing) => existing.id == msg.id)) {
             _messages.add(msg);
+            addedAny = true;
+            latestAdded = msg;
+            if (!msg.isMine) {
+              hasIncomingFromPartner = true;
+            }
           }
         }
-        notifyListeners();
+        if (addedAny) {
+          if (latestAdded != null && latestAdded.content.isNotEmpty) {
+            _updateInboxPreview(conversationId, latestAdded.content);
+          }
+          if (hasIncomingFromPartner) {
+            unawaited(_markConversationAsReadSilently(conversationId));
+          }
+          notifyListeners();
+        }
       }
     } catch (_) {
       // Swallowed during background short polling
+    } finally {
+      _isPollingInFlight = false;
     }
   }
 
@@ -528,14 +611,20 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
     ]);
   }
 
-  void _enterDemoChatRoom(int conversationId) {
+  void _enterDemoChatRoom(
+    int conversationId, {
+    ChatContextCardModel? initialProductContext,
+  }) {
     _isUsingDemoMode = true;
     _seedDemoConversationsIfEmpty();
     final conv = _conversations.firstWhere(
       (c) => c.id == conversationId,
       orElse: () => _conversations.first,
     );
-    _currentConversation = conv.copyWith(unreadCount: 0);
+    _currentConversation = conv.copyWith(
+      unreadCount: 0,
+      pinnedContext: initialProductContext ?? conv.pinnedContext,
+    );
     _isBlocked = conv.isBlocked;
 
     final idx = _conversations.indexWhere((c) => c.id == conv.id);
@@ -635,7 +724,7 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
 
   void _markCurrentConversationBlocked() {
     _isBlocked = true;
-    _pollingController?.pause();
+    _stopRoomPolling();
     if (_currentConversation != null) {
       final updated = _currentConversation!.copyWith(isBlocked: true);
       _currentConversation = updated;
@@ -648,8 +737,7 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
 
   /// Exits chat room and cleans up polling resources
   void exitChatRoom() {
-    _pollingController?.dispose();
-    _pollingController = null;
+    _stopRoomPolling();
     _currentConversation = null;
     _messages.clear();
   }
@@ -675,7 +763,8 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
 
   @override
   void dispose() {
-    _pollingController?.dispose();
+    _isDisposed = true;
+    _stopRoomPolling();
     super.dispose();
   }
 }

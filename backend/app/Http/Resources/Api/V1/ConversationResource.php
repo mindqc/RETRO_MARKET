@@ -35,6 +35,8 @@ class ConversationResource extends JsonResource
             'last_message_at' => $this->last_message_at?->toIso8601String(),
             'blocked_by_user_id' => $this->blocked_by_user_id,
             'is_blocked' => $this->blocked_by_user_id !== null,
+            'product_id' => $this->context_product_id,
+            'context_product_id' => $this->context_product_id,
             'context_product' => $this->when($this->contextProduct !== null, function () {
                 return [
                     'id' => $this->contextProduct->id,

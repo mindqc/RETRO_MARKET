@@ -12,7 +12,9 @@ class AuctionDetailResource extends JsonResource
     {
         $viewer = $request->user();
         $isOwner = ($viewer !== null && (int) $viewer->id === (int) $this->seller_id);
+        $isWinner = ($viewer !== null && $this->winner_id !== null && (int) $viewer->id === (int) $this->winner_id);
         $isStaff = ($viewer !== null && $viewer->isInternalStaff());
+        $canViewOrder = $isOwner || $isWinner || $isStaff;
         $reservePriceMet = ($this->reserve_price === null || (float) $this->current_highest_bid >= (float) $this->reserve_price);
         $revealReservePrice = $isOwner || $isStaff || $reservePriceMet;
 
@@ -63,12 +65,18 @@ class AuctionDetailResource extends JsonResource
                 'display_name' => $this->leadingBidder->display_name,
                 'avatar_url' => $this->leadingBidder->profile?->avatar_url,
             ] : null,
+            'winner_id' => $this->winner_id,
+            'winner_order_id' => $canViewOrder
+                ? ($this->relationLoaded('order')
+                    ? $this->order?->id
+                    : ($statusVal === 'COMPLETED' ? $this->order()->value('id') : null))
+                : null,
             'winner' => $this->winner ? [
                 'id' => $this->winner->id,
                 'display_name' => $this->winner->display_name,
                 'avatar_url' => $this->winner->profile?->avatar_url,
             ] : null,
-            'order' => new OrderResource($this->whenLoaded('order')),
+            'order' => $canViewOrder ? new OrderResource($this->whenLoaded('order')) : null,
         ];
     }
 }

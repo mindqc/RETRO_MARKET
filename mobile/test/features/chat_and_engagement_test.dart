@@ -116,6 +116,9 @@ class MockCommunicationEngagementRepository extends CommunicationEngagementRepos
   }
 
   @override
+  Future<void> markConversationAsRead(int conversationId) async {}
+
+  @override
   Future<bool> submitReport(ViolationReportPayload payload) async {
     submitReportCalled = true;
     lastReportPayload = payload;

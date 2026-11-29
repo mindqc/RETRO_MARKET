@@ -21,11 +21,15 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
 
   AuctionDetailModel? _auction;
   LifecyclePollingController? _pollingController;
+  Timer? _pollTimer;
+  bool _isPollingInFlight = false;
+  bool _isDisposed = false;
 
   bool _isSubmittingBid = false;
   bool _isClosingEarly = false;
   bool _isRelisting = false;
   bool _justTriggeredAntiSniping = false;
+  int _antiSnipingNotificationVersion = 0;
   bool _isUsingDemoFallback = false;
   OutbidConflictStateModel? _outbidConflict;
   String? _bidErrorMessage;
@@ -36,25 +40,34 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     this.currentUserId,
     this.enablePolling = true,
     this.demoStore,
-  }) {
-    if (enablePolling) {
-      _pollingController = LifecyclePollingController(
-        interval: const Duration(seconds: 3),
-        pollAction: _pollAuctionRoom,
-        autoStart: false,
-      );
-    }
-  }
+  });
 
   AuctionDetailModel? get auction => _auction;
   bool get isSubmittingBid => _isSubmittingBid;
   bool get isClosingEarly => _isClosingEarly;
   bool get isRelisting => _isRelisting;
   bool get justTriggeredAntiSniping => _justTriggeredAntiSniping;
+  int get antiSnipingNotificationVersion => _antiSnipingNotificationVersion;
   bool get isUsingDemoFallback => _isUsingDemoFallback;
   OutbidConflictStateModel? get outbidConflict => _outbidConflict;
   String? get bidErrorMessage => _bidErrorMessage;
   LifecyclePollingController? get pollingController => _pollingController;
+
+  void _startPolling() {
+    if (!enablePolling || _isDisposed || _isUsingDemoFallback) return;
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _pollAuctionRoom(),
+    );
+  }
+
+  /// Stops active 3-second polling timer immediately.
+  void stopPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _pollingController?.pause();
+  }
 
   /// Loads full auction room detail initially and starts polling if live
   Future<void> loadAuction() async {
@@ -81,8 +94,10 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
           : res;
       setSuccess(_auction!);
 
-      if (enablePolling && res.isLive) {
-        _pollingController?.start();
+      if (enablePolling && (res.isLive || res.isScheduled)) {
+        _startPolling();
+      } else {
+        stopPolling();
       }
     } catch (e) {
       final fallback = demoStore?.getDemoAuctionDetail(auctionId);
@@ -96,29 +111,45 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     }
   }
 
-  /// Background polling cycle without triggering full screen loading indicator
-  Future<void> _pollAuctionRoom() async {
-    if (_auction == null || _isUsingDemoFallback) return;
+  /// Immediately refreshes auction detail when countdown hits zero
+  /// so backend auto-finalizes the auction and returns winner_id + winner_order_id.
+  Future<void> refreshAfterExpiry() async {
+    await _pollAuctionRoom(force: true);
+  }
+
+  /// Background polling cycle (every 3s) without triggering full screen loading indicator
+  Future<void> _pollAuctionRoom({bool force = false}) async {
+    if (_isDisposed || _auction == null || _isUsingDemoFallback) return;
+    if (_isPollingInFlight && !force) return;
+    _isPollingInFlight = true;
     try {
+      final previous = _auction!;
       final updated = await repository.fetchAuctionDetail(
         auctionId,
         currentUserId: currentUserId,
       );
+      if (_isDisposed) return;
 
-      // Detect Anti-Sniping extension triggered during polling
-      if (updated.extendedCount > _auction!.extendedCount) {
+      // Detect Anti-Sniping extension when end_time increases or extended_count increments
+      final endTimeExtended =
+          updated.auctionEndsAt.isAfter(previous.auctionEndsAt) &&
+          updated.auctionEndsAt.difference(previous.auctionEndsAt).inSeconds > 0;
+      if (endTimeExtended || updated.extendedCount > previous.extendedCount) {
         _justTriggeredAntiSniping = true;
+        _antiSnipingNotificationVersion++;
       }
 
       _auction = updated;
       setSuccess(updated);
 
       // If auction finished, stop polling
-      if (!updated.isLive) {
-        _pollingController?.pause();
+      if (updated.isCompleted) {
+        stopPolling();
       }
     } catch (_) {
       // Swallowed during background polling
+    } finally {
+      _isPollingInFlight = false;
     }
   }
 
@@ -139,6 +170,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       }
 
       final previousExtCount = _auction!.extendedCount;
+      final previousEndsAt = _auction!.auctionEndsAt;
       final updated = demoStore!.placeLocalDemoBid(
         auctionId: auctionId,
         bidAmount: bidAmount,
@@ -146,8 +178,10 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       );
       _isSubmittingBid = false;
       if (updated != null) {
-        if (updated.extendedCount > previousExtCount) {
+        if (updated.extendedCount > previousExtCount ||
+            updated.auctionEndsAt.isAfter(previousEndsAt)) {
           _justTriggeredAntiSniping = true;
+          _antiSnipingNotificationVersion++;
         }
         _auction = updated;
         setSuccess(updated);
@@ -160,6 +194,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     }
 
     try {
+      final previousEndsAt = _auction?.auctionEndsAt;
       final result = await repository.placeBid(
         auctionId,
         bidAmount,
@@ -167,11 +202,16 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       );
       final updatedAuction = result['auction'] as AuctionDetailModel;
       final triggeredAntiSniping =
-          result['triggered_anti_sniping'] as bool? ?? false;
+          (result['triggered_anti_sniping'] as bool? ?? false) ||
+          (result['extended'] as bool? ?? false);
+      final endTimeExtended =
+          previousEndsAt != null &&
+          updatedAuction.auctionEndsAt.isAfter(previousEndsAt);
 
       _auction = updatedAuction;
-      if (triggeredAntiSniping) {
+      if (triggeredAntiSniping || endTimeExtended) {
         _justTriggeredAntiSniping = true;
+        _antiSnipingNotificationVersion++;
       }
 
       setSuccess(updatedAuction);
@@ -290,7 +330,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       );
       _auction = res;
       setSuccess(res);
-      _pollingController?.pause();
+      stopPolling();
       _isClosingEarly = false;
       notifyListeners();
       return true;
@@ -338,6 +378,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
 
   @override
   void dispose() {
+    _isDisposed = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
     _pollingController?.dispose();
     super.dispose();
   }

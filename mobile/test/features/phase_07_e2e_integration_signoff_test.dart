@@ -723,8 +723,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('Máy ảnh Film Canon AE-1 Vintage'), findsWidgets);
-      expect(find.text('⚡ Đã kích hoạt Anti-Sniping (+2 phút) • Gia hạn lần #2'), findsOneWidget);
-      expect(find.text('Chốt phiên sớm (M-AC-05)'), findsOneWidget);
+      expect(find.text('⚡ Đã kích hoạt Anti-Sniping (+30 giây) • Gia hạn lần #2'), findsOneWidget);
+      expect(find.text('Đây là phiên đấu giá của bạn'), findsOneWidget);
+      expect(find.text('Chốt phiên sớm'), findsOneWidget);
 
       // 2. 409 Conflict Bid Sheet Retention (M-AC-04)
       mockAuctionRepo.placeBidShouldThrowConflict = true;
@@ -746,8 +747,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('🔨 Đặt Giá Thầu'), findsOneWidget);
-      expect(find.text('Tối thiểu'), findsOneWidget);
-      expect(find.text('+1 bước'), findsOneWidget);
+      expect(find.text('+Bước giá tối thiểu'), findsOneWidget);
+      expect(find.text('+2x bước giá'), findsOneWidget);
 
       // Tap confirm bid -> triggers 409 conflict
       await tester.tap(find.textContaining('Xác nhận đặt giá'));

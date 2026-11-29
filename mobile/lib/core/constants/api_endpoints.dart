@@ -83,6 +83,7 @@ class ApiEndpoints {
   // Communication & Engagement
   static const String conversations = '/conversations';
   static String conversationMessages(int id) => '/conversations/$id/messages';
+  static String markConversationRead(int id) => '/conversations/$id/read';
   static const String notifications = '/notifications';
   static String markNotificationRead(int id) => '/notifications/$id/read';
   static const String markAllNotificationsRead = '/notifications/read-all';

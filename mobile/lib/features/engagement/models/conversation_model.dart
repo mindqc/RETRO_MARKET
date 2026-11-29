@@ -65,9 +65,26 @@ class ConversationModel {
 
   String get formattedTime {
     if (lastMessageAt == null) return '';
-    final h = lastMessageAt!.hour.toString().padLeft(2, '0');
-    final m = lastMessageAt!.minute.toString().padLeft(2, '0');
-    return '$h:$m';
+    final local = lastMessageAt!.toLocal();
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final msgDay = DateTime(local.year, local.month, local.day);
+    final diffDays = todayStart.difference(msgDay).inDays;
+
+    if (diffDays <= 0) {
+      final h = local.hour.toString().padLeft(2, '0');
+      final m = local.minute.toString().padLeft(2, '0');
+      return '$h:$m';
+    }
+    if (diffDays == 1) {
+      return 'Hôm qua';
+    }
+    final d = local.day.toString().padLeft(2, '0');
+    final mo = local.month.toString().padLeft(2, '0');
+    if (local.year == now.year) {
+      return '$d/$mo';
+    }
+    return '$d/$mo/${local.year % 100}';
   }
 
   factory ConversationModel.fromJson(Map<String, dynamic> json, {int? currentUserId}) {

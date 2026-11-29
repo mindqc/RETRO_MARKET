@@ -157,20 +157,28 @@ class AuctionRepository {
         ? Map<String, dynamic>.from(data['bid'] as Map)
         : <String, dynamic>{};
     final triggeredAntiSniping = SafeJsonParser.toBool(
-      data['triggered_anti_sniping'],
+      data['triggered_anti_sniping'] ?? data['extended'],
       defaultValue: false,
     );
+    final newEndTime = SafeJsonParser.toNullableDateTime(data['new_end_time']);
+
+    var parsedAuction = AuctionDetailModel.fromJson(
+      auctionData,
+      currentUserId: currentUserId,
+    );
+    if (newEndTime != null && newEndTime.isAfter(parsedAuction.auctionEndsAt)) {
+      parsedAuction = parsedAuction.copyWith(auctionEndsAt: newEndTime);
+    }
 
     return {
-      'auction': AuctionDetailModel.fromJson(
-        auctionData,
-        currentUserId: currentUserId,
-      ),
+      'auction': parsedAuction,
       'bid': AuctionBidItemModel.fromJson(
         bidData,
         currentUserId: currentUserId,
       ),
       'triggered_anti_sniping': triggeredAntiSniping,
+      'extended': triggeredAntiSniping,
+      'new_end_time': newEndTime,
     };
   }
 

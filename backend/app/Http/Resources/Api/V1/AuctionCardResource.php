@@ -45,6 +45,8 @@ class AuctionCardResource extends JsonResource
                 'id' => $this->leadingBidder->id,
                 'display_name' => $this->leadingBidder->display_name,
             ] : null,
+            'winner_id' => $this->winner_id,
+            'winner_order_id' => $this->whenLoaded('order', fn () => $this->order?->id),
             'my_highest_bid' => isset($this->my_highest_bid) ? (float) $this->my_highest_bid : null,
             'my_bid_status' => $this->my_bid_status ?? null,
         ];

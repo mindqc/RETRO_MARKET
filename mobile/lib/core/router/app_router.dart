@@ -44,6 +44,7 @@ import '../../features/auctions/screens/scheduled_auction_hub_screen.dart';
 import '../../features/auctions/screens/my_auctions_screen.dart';
 import '../../features/auctions/screens/live_bidding_room_screen.dart';
 import '../../features/auctions/screens/create_auction_screen.dart';
+import '../../features/engagement/models/chat_context_card_model.dart';
 import '../../features/engagement/screens/conversation_inbox_screen.dart';
 import '../../features/engagement/screens/chat_room_screen.dart';
 import '../../features/engagement/screens/notification_center_screen.dart';
@@ -350,7 +351,13 @@ class AppRouter {
         path: AppRoutes.chatRoom,
         builder: (context, state) {
           final id = int.tryParse(state.pathParameters['id'] ?? '0') ?? 0;
-          return ChatRoomScreen(conversationId: id);
+          final initialProduct = state.extra is ChatContextCardModel
+              ? state.extra as ChatContextCardModel
+              : null;
+          return ChatRoomScreen(
+            conversationId: id,
+            initialProductContext: initialProduct,
+          );
         },
       ),
       GoRoute(

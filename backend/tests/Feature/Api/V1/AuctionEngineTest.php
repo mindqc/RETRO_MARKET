@@ -246,6 +246,7 @@ class AuctionEngineTest extends TestCase
 
             $res->assertStatus(403);
             $this->assertEquals('SELF_TRANSACTION_FORBIDDEN', $res->json('error_code'));
+            $this->assertStringContainsString('Bạn không thể tự đặt giá cho phiên đấu giá của mình', $res->json('message'));
         } finally {
             $this->cleanUpAuction(
                 $auction?->id,
@@ -438,13 +439,16 @@ class AuctionEngineTest extends TestCase
 
             $res->assertStatus(200);
             $this->assertTrue($res->json('data.triggered_anti_sniping'));
+            $this->assertTrue($res->json('data.extended'));
+            $this->assertNotNull($res->json('data.new_end_time'));
             $this->assertEquals(1, $res->json('data.auction.extended_count'));
 
-            // Check that ends_at was extended past the initial 20s
+            // Check that ends_at was extended past the initial 20s and matches new_end_time
             $freshAuction = Auction::find($auction->id);
             $this->assertEquals(1, $freshAuction->extended_count);
             $this->assertNotNull($freshAuction->last_extended_at);
             $this->assertGreaterThan($initialEndsAt->timestamp, $freshAuction->auction_ends_at->timestamp);
+            $this->assertEquals($freshAuction->auction_ends_at->toIso8601String(), $res->json('data.new_end_time'));
         } finally {
             $this->cleanUpAuction(
                 $auction?->id,
@@ -658,6 +662,72 @@ class AuctionEngineTest extends TestCase
                 $auction?->id,
                 $product?->id,
                 array_filter([$seller?->id, $watcher?->id])
+            );
+        }
+    }
+
+    /**
+     * 9. Test expired LIVE auction auto-finalizes on detail fetch, creates winner order, and returns winner_order_id.
+     */
+    public function test_expired_live_auction_auto_finalizes_on_detail_fetch_creates_winner_order_and_returns_winner_order_id(): void
+    {
+        $seller = null;
+        $winner = null;
+        $product = null;
+        $auction = null;
+
+        try {
+            $seller = $this->createIsolatedUser('exp_seller');
+            $winner = $this->createIsolatedUser('exp_winner');
+            $product = $this->createIsolatedProduct($seller, 200000.00);
+
+            $auction = Auction::create([
+                'auction_code' => 'AUC-EXP-' . time(),
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 200000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 250000.00,
+                'leading_bidder_id' => $winner->id,
+                'bid_count' => 2,
+                'watch_count' => 1,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(5), // Already expired!
+            ]);
+
+            $winnerToken = $winner->createToken('winner_token')->plainTextToken;
+            auth()->forgetGuards();
+
+            // Fetching auction detail should lazily & idempotently finalize it and return winner_order_id
+            $res1 = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+
+            $res1->assertStatus(200);
+            $this->assertEquals('COMPLETED', $res1->json('data.auction.status'));
+            $this->assertEquals($winner->id, $res1->json('data.auction.winner_id'));
+            $winnerOrderId = $res1->json('data.winner_order_id');
+            $this->assertNotNull($winnerOrderId);
+            $this->assertEquals($winnerOrderId, $res1->json('data.auction.winner_order_id'));
+
+            $order = Order::findOrFail($winnerOrderId);
+            $this->assertEquals($winner->id, $order->buyer_id);
+            $this->assertEquals('PENDING_PAYMENT', $order->order_status->value);
+            $this->assertEquals('UNPAID', $order->payment_status->value);
+            $this->assertNotNull($order->payment_expires_at);
+
+            // Second fetch is idempotent (only 1 order created for this auction)
+            $res2 = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+            $res2->assertStatus(200);
+            $this->assertEquals($winnerOrderId, $res2->json('data.winner_order_id'));
+            $this->assertEquals(1, Order::where('auction_id', $auction->id)->count());
+        } finally {
+            $this->cleanUpAuction(
+                $auction?->id,
+                $product?->id,
+                array_filter([$seller?->id, $winner?->id])
             );
         }
     }

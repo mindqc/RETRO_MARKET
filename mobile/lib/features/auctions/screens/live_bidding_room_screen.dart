@@ -15,8 +15,11 @@ import '../../../core/widgets/retro_shop_avatar.dart';
 import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
+import '../../engagement/models/chat_context_card_model.dart';
 import '../../engagement/repositories/communication_engagement_repository.dart';
+import '../../orders/repositories/order_fulfillment_repository.dart';
 import '../models/auction_detail_model.dart';
 import '../viewmodels/live_auction_view_model.dart';
 import 'bid_placement_bottom_sheet.dart';
@@ -37,9 +40,13 @@ class LiveBiddingRoomScreen extends ConsumerStatefulWidget {
 class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   final PageController _photoController = PageController();
   int _currentPhotoIndex = 0;
+  int _lastSeenAntiSnipingVersion = 0;
+  bool _isNavigatingToPayment = false;
+  LiveAuctionViewModel? _boundAuctionVm;
 
   @override
   void dispose() {
+    _boundAuctionVm?.stopPolling();
     _photoController.dispose();
     super.dispose();
   }
@@ -144,6 +151,18 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
     if (!allowed) return;
 
+    final productContext = ChatContextCardModel(
+      contextType: 'PRODUCT',
+      referenceId: auction.productId,
+      title: auction.productTitle,
+      thumbnailUrl: auction.primaryImageUrl ??
+          (auction.productImages.isNotEmpty
+              ? auction.productImages.first
+              : null),
+      priceOrTotal: auction.currentHighestBid,
+      status: auction.status,
+    );
+
     try {
       final repo = ref.read(communicationEngagementRepositoryProvider);
       final conv = await repo.startOrGetConversation(
@@ -151,12 +170,74 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         contextProductId: auction.productId,
       );
       if (context.mounted) {
-        context.push(AppRoutes.chatRoomPath(conv.id));
+        context.push(AppRoutes.chatRoomPath(conv.id), extra: productContext);
       }
     } catch (_) {
       // Demo-compatible fallback when backend is offline
       if (context.mounted) {
-        context.push(AppRoutes.chatRoomPath(101));
+        context.push(AppRoutes.chatRoomPath(101), extra: productContext);
+      }
+    }
+  }
+
+  Future<void> _navigateToWinnerPayment(
+    BuildContext context,
+    LiveAuctionViewModel vm,
+    AuctionDetailModel auction,
+  ) async {
+    if (_isNavigatingToPayment) return;
+    setState(() => _isNavigatingToPayment = true);
+
+    try {
+      int? paymentId = auction.paymentId;
+      int? orderId = auction.winnerOrderId;
+
+      if (paymentId == null && orderId == null) {
+        await vm.refreshAfterExpiry();
+        paymentId = vm.auction?.paymentId;
+        orderId = vm.auction?.winnerOrderId;
+      }
+
+      if (paymentId != null && paymentId > 0) {
+        if (context.mounted) {
+          context.push(AppRoutes.paymentQrPath(paymentId));
+        }
+        return;
+      }
+
+      if (orderId != null && orderId > 0) {
+        try {
+          final order = await ref
+              .read(orderFulfillmentRepositoryProvider)
+              .fetchOrderDetail(orderId);
+          if (!context.mounted) return;
+          if (order.paymentId != null && order.paymentId! > 0) {
+            context.push(AppRoutes.paymentQrPath(order.paymentId!));
+            return;
+          }
+          context.push(AppRoutes.orderDetailPath(orderId), extra: order);
+          return;
+        } catch (_) {
+          if (context.mounted) {
+            context.push(AppRoutes.orderDetailPath(orderId));
+          }
+          return;
+        }
+      }
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Hệ thống đang khởi tạo đơn hàng thắng đấu giá, vui lòng thử lại sau giây lát.',
+            ),
+            backgroundColor: AppColors.pineDeep,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isNavigatingToPayment = false);
       }
     }
   }
@@ -193,6 +274,23 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(liveAuctionViewModelProvider(widget.auctionId));
+    _boundAuctionVm = vm;
+
+    if (vm.antiSnipingNotificationVersion > _lastSeenAntiSnipingVersion) {
+      _lastSeenAntiSnipingVersion = vm.antiSnipingNotificationVersion;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Phiên vừa được gia hạn thêm 30 giây!'),
+              backgroundColor: AppColors.pineDeep,
+              duration: Duration(seconds: 3),
+            ),
+          );
+      });
+    }
 
     if (vm.isLoading && vm.auction == null) {
       return Scaffold(
@@ -277,7 +375,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildCountdownStage(auction),
+                    _buildCountdownStage(vm, auction),
                     const SizedBox(height: 14),
                     _buildProductSection(auction),
                     const SizedBox(height: 14),
@@ -315,7 +413,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '⚡ Đã kích hoạt Anti-Sniping (+2 phút) • Gia hạn lần #${auction.extendedCount}',
+              '⚡ Đã kích hoạt Anti-Sniping (+30 giây) • Gia hạn lần #${auction.extendedCount > 0 ? auction.extendedCount : 1}',
               style: AppTypography.bodySmall.copyWith(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
@@ -336,7 +434,10 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
   }
 
-  Widget _buildCountdownStage(AuctionDetailModel auction) {
+  Widget _buildCountdownStage(
+    LiveAuctionViewModel vm,
+    AuctionDetailModel auction,
+  ) {
     final now = ServerTimeService.instance.now();
     final targetTime = auction.isScheduled && auction.auctionStartsAt != null
         ? auction.auctionStartsAt!
@@ -450,6 +551,11 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             endsAt: targetTime,
             extendedCount: auction.extendedCount,
             customClock: () => ServerTimeService.instance.now(),
+            onExpired: () {
+              if (!auction.isCompleted) {
+                vm.refreshAfterExpiry();
+              }
+            },
           ),
           if (auction.isScheduled && auction.auctionStartsAt != null) ...[
             const SizedBox(height: 10),
@@ -962,7 +1068,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           const SizedBox(height: 8),
           _buildRuleRow(
             Icons.bolt_rounded,
-            'Chống đặt giá phút chót (Anti-Sniping): tự động cộng thêm 2 phút nếu có giá mới trong 2 phút cuối.',
+            'Chống đặt giá phút chót (Anti-Sniping): tự động cộng thêm 30 giây nếu có giá mới trong 30 giây cuối.',
           ),
           const SizedBox(height: 6),
           _buildRuleRow(
@@ -1193,12 +1299,18 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     LiveAuctionViewModel vm,
     AuctionDetailModel auction,
   ) {
-    final isCurrentUserWinner =
-        auction.myBidStatus?.toUpperCase() == 'WON' ||
-        (auction.winnerId != null && auction.winnerId == vm.currentUserId);
+    final currentUserId =
+        vm.currentUserId ?? ref.watch(authViewModelProvider).currentUser?.id;
 
-    final canPayAuctionOrder =
-        auction.isCompleted && isCurrentUserWinner && auction.orderId != null;
+    final isCurrentUserSeller =
+        auction.isOwner ||
+        (currentUserId != null && auction.sellerId == currentUserId);
+
+    final isCurrentUserWinner =
+        (currentUserId != null &&
+            auction.winnerId != null &&
+            auction.winnerId == currentUserId) ||
+        auction.myBidStatus?.toUpperCase() == 'WON';
 
     final quickBid1 = auction.minimumNextBid;
     final quickBid2 = auction.minimumNextBid + auction.minBidIncrement;
@@ -1218,39 +1330,83 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (auction.isCompleted) ...[
-              if (canPayAuctionOrder) ...[
+              if (isCurrentUserWinner) ...[
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(11),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColors.creamBadgeBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.creamBadgeBorder),
-                  ),
-                  child: const Text(
-                    '🏆 BẠN ĐÃ THẮNG ĐẤU GIÁ!',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.creamBadgeText,
+                    color: AppColors.verifiedLeafBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.verifiedLeaf,
+                      width: 1.2,
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      context.push(AppRoutes.orderDetailPath(auction.orderId!));
-                    },
-                    icon: const Icon(Icons.payment_rounded),
-                    label: const Text('THANH TOÁN ĐƠN HÀNG NGAY'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.priceCrimson,
-                      foregroundColor: Colors.white,
-                      shape: const StadiumBorder(),
-                    ),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.emoji_events_rounded,
+                            color: AppColors.pineDeep,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Chúc mừng! Bạn đã thắng phiên đấu giá',
+                              textAlign: TextAlign.center,
+                              style: AppTypography.bodyMedium.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.pineDeep,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Giá trúng thầu: ${VndFormatter.format(auction.currentHighestBid)}',
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.textCharcoal,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: _isNavigatingToPayment
+                              ? null
+                              : () => _navigateToWinnerPayment(
+                                  context,
+                                  vm,
+                                  auction,
+                                ),
+                          icon: _isNavigatingToPayment
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.payment_rounded),
+                          label: const Text(
+                            'Thanh toán ngay',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.ctaTerracotta,
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ] else if (auction.canRelist) ...[
@@ -1301,7 +1457,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                   ),
                   child: Center(
                     child: Text(
-                      'Phiên đấu giá đã kết thúc (${auction.status})',
+                      'Phiên đấu giá đã kết thúc',
                       style: AppTypography.bodyMedium.copyWith(
                         color: AppColors.textMuted,
                         fontWeight: FontWeight.w700,
@@ -1310,36 +1466,55 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                   ),
                 ),
               ],
-            ] else if (auction.isOwner) ...[
-              if (auction.canCloseEarly)
+            ] else if (isCurrentUserSeller) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.creamBadgeSoft,
+                  borderRadius: DesignTokens.borderRadiusFull,
+                  border: Border.all(color: AppColors.creamBadgeBorder),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.storefront_rounded,
+                      size: 18,
+                      color: AppColors.pineDeep,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Đây là phiên đấu giá của bạn',
+                      style: AppTypography.bodyMedium.copyWith(
+                        color: AppColors.pineDeep,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (auction.canCloseEarly) ...[
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton.icon(
+                  height: 44,
+                  child: OutlinedButton.icon(
                     onPressed: () =>
                         SellerCloseEarlyModal.show(context, auction.id),
-                    icon: const Icon(Icons.gavel_rounded),
-                    label: const Text('Chốt phiên sớm (M-AC-05)'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.pineBanner,
-                      foregroundColor: Colors.white,
+                    icon: const Icon(Icons.gavel_rounded, size: 17),
+                    label: const Text('Chốt phiên sớm'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.pineDeep,
+                      side: const BorderSide(color: AppColors.pineDeep),
                       shape: const StadiumBorder(),
                     ),
                   ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Center(
-                    child: Text(
-                      'Bạn là chủ phiên đấu giá này (BR-AC-02)',
-                      style: AppTypography.bodySmall.copyWith(
-                        color: AppColors.textMuted,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ),
                 ),
+              ],
             ] else if (auction.isScheduled) ...[
               if (auction.isWatching) ...[
                 Container(
@@ -1447,21 +1622,22 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                       _buildQuickBidPill(
                         context: context,
                         vm: vm,
-                        label: 'Tối thiểu • ${VndFormatter.format(quickBid1)}',
+                        label:
+                            '+Bước giá tối thiểu • ${VndFormatter.format(quickBid1)}',
                         amount: quickBid1,
                       ),
                       const SizedBox(width: 8),
                       _buildQuickBidPill(
                         context: context,
                         vm: vm,
-                        label: '+1 bước • ${VndFormatter.format(quickBid2)}',
+                        label: '+2x bước giá • ${VndFormatter.format(quickBid2)}',
                         amount: quickBid2,
                       ),
                       const SizedBox(width: 8),
                       _buildQuickBidPill(
                         context: context,
                         vm: vm,
-                        label: '+2 bước • ${VndFormatter.format(quickBid3)}',
+                        label: '+3x bước giá • ${VndFormatter.format(quickBid3)}',
                         amount: quickBid3,
                       ),
                     ],

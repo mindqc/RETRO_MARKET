@@ -11,6 +11,15 @@ class SendMessageRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (! $this->has('attached_product_id') && $this->has('product_id')) {
+            $this->merge([
+                'attached_product_id' => $this->input('product_id'),
+            ]);
+        }
+    }
+
     public function rules(): array
     {
         return [

@@ -12,11 +12,19 @@ use Illuminate\Support\Facades\DB;
 
 class AuctionQueryService
 {
+    public function __construct(
+        protected ?AuctionLifecycleService $lifecycleService = null
+    ) {
+        $this->lifecycleService = $this->lifecycleService ?? app(AuctionLifecycleService::class);
+    }
+
     /**
      * List auctions for Auction Hub (M-AC-01) supporting tabs: live, ending_soon, upcoming, completed.
      */
     public function listHubAuctions(array $filters = [], ?User $viewer = null, int $perPage = 12): LengthAwarePaginator
     {
+        $this->syncExpiredLiveAuctions();
+
         $tab = strtolower(trim($filters['tab'] ?? 'live'));
 
         $query = Auction::query()
@@ -75,6 +83,8 @@ class AuctionQueryService
      */
     public function listMyAuctions(User $user, string $tab = 'participating', int $perPage = 12): LengthAwarePaginator
     {
+        $this->syncExpiredLiveAuctions();
+
         $tab = strtolower(trim($tab));
 
         if ($tab === 'watchlist') {
@@ -142,6 +152,15 @@ class AuctionQueryService
      */
     public function getAuctionRoomDetail(int $auctionId, ?User $viewer = null): array
     {
+        $rawAuction = Auction::select(['id', 'status', 'auction_ends_at'])->findOrFail($auctionId);
+        $rawStatus = $rawAuction->status instanceof AuctionStatus
+            ? $rawAuction->status->value
+            : (string) $rawAuction->status;
+
+        if ($rawStatus === 'LIVE' && $rawAuction->auction_ends_at && now()->gte($rawAuction->auction_ends_at)) {
+            $this->lifecycleService->finalizeIfExpired($rawAuction->id, $viewer);
+        }
+
         /** @var Auction $auction */
         $auction = Auction::with([
             'product.images',
@@ -226,5 +245,19 @@ class AuctionQueryService
                 'watch_count' => $watchCount,
             ];
         });
+    }
+
+    /**
+     * Trigger idempotent closing when any LIVE auction has reached auction_ends_at.
+     */
+    protected function syncExpiredLiveAuctions(): void
+    {
+        $hasExpired = Auction::where('status', AuctionStatus::LIVE)
+            ->where('auction_ends_at', '<=', now())
+            ->exists();
+
+        if ($hasExpired) {
+            $this->lifecycleService->closeExpiredLiveAuctions();
+        }
     }
 }

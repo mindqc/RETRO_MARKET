@@ -97,8 +97,10 @@ class AuctionLifecycleService
     {
         return DB::transaction(function () use ($auction) {
             // Idempotency: Return existing order if already generated
-            $existingOrder = Order::where('auction_id', $auction->id)->first();
+            $existingOrder = Order::with(['items', 'payments'])->where('auction_id', $auction->id)->first();
             if ($existingOrder) {
+                $auction->setRelation('order', $existingOrder);
+
                 return [
                     'auction' => $auction,
                     'order' => $existingOrder,
@@ -144,8 +146,8 @@ class AuctionLifecycleService
                 'street_address' => 'Địa chỉ sẽ được cập nhật khi thanh toán',
             ];
 
-            // 5. Calculate payment deadline (BR-AU-07: 30 minutes in Production, 2 minutes in Demo Mode)
-            $paymentExpiresAt = now()->addMinutes($this->platformConfig->auctionWinnerPaymentDeadlineMinutes());
+            // 5. Calculate payment deadline in exact seconds (BR-AU-07: auction_payment_window_demo_sec / production_sec)
+            $paymentExpiresAt = now()->addSeconds($this->platformConfig->auctionWinnerPaymentWindowSeconds());
 
             // 6. Create Order
             $order = Order::create([
@@ -222,10 +224,75 @@ class AuctionLifecycleService
                 'is_read' => false,
             ]);
 
+            $freshOrder = $order->fresh(['items', 'payments']);
+            $freshAuction = $auction->fresh(['winner.profile', 'leadingBidder.profile']);
+            $freshAuction->setRelation('order', $freshOrder);
+
             return [
-                'auction' => $auction->fresh(),
-                'order' => $order->fresh(['items', 'payments']),
+                'auction' => $freshAuction,
+                'order' => $freshOrder,
             ];
+        });
+    }
+
+    /**
+     * Idempotently finalize a single expired LIVE auction on demand with pessimistic row-locking.
+     */
+    public function finalizeIfExpired(int $auctionId, ?User $triggeredBy = null): ?Auction
+    {
+        return DB::transaction(function () use ($auctionId, $triggeredBy) {
+            /** @var Auction|null $auction */
+            $auction = Auction::with(['product.primaryImage', 'winner', 'seller'])
+                ->where('id', $auctionId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $auction) {
+                return null;
+            }
+
+            $status = $auction->status instanceof AuctionStatus
+                ? $auction->status->value
+                : (string) $auction->status;
+
+            if ($status !== 'LIVE' || ! $auction->auction_ends_at || $auction->auction_ends_at->gt(now())) {
+                return $auction;
+            }
+
+            $hasWinner = ((int) $auction->bid_count > 0
+                && $auction->leading_bidder_id !== null
+                && (float) $auction->current_highest_bid >= (float) ($auction->reserve_price ?? $auction->starting_price));
+
+            if ($hasWinner) {
+                $result = $this->finalizeAuctionWithWinner($auction, $triggeredBy);
+
+                return $result['auction'];
+            }
+
+            $auction->update([
+                'status' => AuctionStatus::ENDED_UNSOLD,
+                'closed_at' => now(),
+            ]);
+
+            if ($auction->product) {
+                $auction->product->update([
+                    'status' => ProductStatus::APPROVED,
+                    'available_quantity' => 1,
+                ]);
+            }
+
+            Notification::create([
+                'user_id' => $auction->seller_id,
+                'type' => 'AUCTION_ENDED_UNSOLD',
+                'title' => 'Phiên đấu giá đã kết thúc',
+                'body' => "Phiên đấu giá #{$auction->auction_code} đã kết thúc nhưng không có người thắng hợp lệ. Bạn có thể đăng lại sản phẩm này.",
+                'target_type' => 'auctions',
+                'target_id' => $auction->id,
+                'deep_link_route' => "/seller/products/{$auction->product_id}",
+                'is_read' => false,
+            ]);
+
+            return $auction->fresh();
         });
     }
 

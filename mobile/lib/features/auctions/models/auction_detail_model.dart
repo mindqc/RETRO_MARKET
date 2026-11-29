@@ -118,11 +118,14 @@ class AuctionDetailModel {
   bool get isLive => status == 'LIVE';
   bool get isScheduled => status == 'SCHEDULED';
   bool get isCompleted =>
+      status == 'ENDED' ||
       status == 'COMPLETED' ||
       status == 'ENDED_SOLD' ||
       status == 'ENDED_UNSOLD' ||
       status == 'WINNER_DEFAULTED' ||
       status == 'CANCELLED';
+
+  int? get winnerOrderId => orderId;
 
   bool get canCloseEarly => isOwner && isLive && bidCount > 0;
   bool get canRelist =>
@@ -280,6 +283,9 @@ class AuctionDetailModel {
       winName = SafeJsonParser.toNullableString(wData['display_name']);
       winAvatar = SafeJsonParser.toNullableString(wData['avatar_url']);
     }
+    winId ??= SafeJsonParser.toNullableInt(
+      aMap['winner_id'] ?? json['winner_id'],
+    );
 
     // Order & Payment
     int? ordId;
@@ -291,13 +297,25 @@ class AuctionDetailModel {
       payDeadline = SafeJsonParser.toNullableDateTime(
         oData['payment_expires_at'],
       );
-      if (oData['payments'] is List && (oData['payments'] as List).isNotEmpty) {
+      if (oData['latest_payment'] is Map) {
+        payId = SafeJsonParser.toNullableInt(
+          (oData['latest_payment'] as Map)['id'],
+        );
+      } else if (oData['payments'] is List &&
+          (oData['payments'] as List).isNotEmpty) {
         final pFirst = (oData['payments'] as List).first;
         if (pFirst is Map) {
           payId = SafeJsonParser.toNullableInt(pFirst['id']);
         }
       }
+      payId ??= SafeJsonParser.toNullableInt(oData['payment_id']);
     }
+    ordId ??= SafeJsonParser.toNullableInt(
+      json['winner_order_id'] ?? aMap['winner_order_id'] ?? aMap['order_id'],
+    );
+    payId ??= SafeJsonParser.toNullableInt(
+      json['payment_id'] ?? aMap['payment_id'],
+    );
 
     // User permissions & status
     final isOwnerVal = json['is_owner'] != null
@@ -410,6 +428,7 @@ class AuctionDetailModel {
     int? winnerId,
     String? winnerDisplayName,
     int? orderId,
+    int? paymentId,
   }) {
     return AuctionDetailModel(
       id: id,
@@ -458,7 +477,7 @@ class AuctionDetailModel {
       winnerDisplayName: winnerDisplayName ?? this.winnerDisplayName,
       winnerAvatarUrl: winnerAvatarUrl,
       orderId: orderId ?? this.orderId,
-      paymentId: paymentId,
+      paymentId: paymentId ?? this.paymentId,
       paymentDeadlineAt: paymentDeadlineAt,
       myBidStatus: myBidStatus,
       isOwner: isOwner,

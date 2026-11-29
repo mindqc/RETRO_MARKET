@@ -11,6 +11,23 @@ class StartConversationRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+
+        if (! $this->has('recipient_id') && $this->has('receiver_id')) {
+            $merge['recipient_id'] = $this->input('receiver_id');
+        }
+
+        if (! $this->has('context_product_id') && $this->has('product_id')) {
+            $merge['context_product_id'] = $this->input('product_id');
+        }
+
+        if (! empty($merge)) {
+            $this->merge($merge);
+        }
+    }
+
     public function rules(): array
     {
         return [

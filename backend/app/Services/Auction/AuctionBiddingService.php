@@ -39,7 +39,7 @@ class AuctionBiddingService
             // 1. Anti-self-bidding rule (BR-AC-02 / BR-AU-02)
             if ((int) $bidder->id === (int) $auction->seller_id) {
                 throw new SelfTransactionForbiddenException(
-                    'Người bán không được phép tham gia đấu giá trên sản phẩm của chính mình (BR-AC-02 / BR-AU-02).'
+                    'Bạn không thể tự đặt giá cho phiên đấu giá của mình.'
                 );
             }
 
@@ -126,10 +126,16 @@ class AuctionBiddingService
                 ]);
             }
 
+            $freshAuction = $auction->fresh(['leadingBidder.profile', 'session']);
+
             return [
-                'auction' => $auction->fresh(['leadingBidder.profile', 'session']),
+                'auction' => $freshAuction,
                 'bid' => $bid,
                 'triggered_anti_sniping' => $triggeredAntiSniping,
+                'extended' => $triggeredAntiSniping,
+                'new_end_time' => $triggeredAntiSniping
+                    ? $freshAuction->auction_ends_at?->toIso8601String()
+                    : null,
             ];
         });
     }

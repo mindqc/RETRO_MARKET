@@ -56,6 +56,7 @@ class CommunicationEngagementRepository {
       data: {
         'recipient_id': recipientId,
         'context_product_id': ?contextProductId,
+        'product_id': ?contextProductId,
         'context_order_id': ?contextOrderId,
         'initial_message': ?initialMessage,
       },
@@ -118,6 +119,14 @@ class CommunicationEngagementRepository {
 
     final data = response.data?['data'] as Map<String, dynamic>? ?? {};
     return MessageModel.fromJson(data, currentUserId: currentUserId);
+  }
+
+  /// Mark all incoming messages in a conversation as read
+  /// POST /api/v1/conversations/{id}/read
+  Future<void> markConversationAsRead(int conversationId) async {
+    await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.markConversationRead(conversationId),
+    );
   }
 
   /// Submit a violation report and optionally block conversation (M-CM-03)

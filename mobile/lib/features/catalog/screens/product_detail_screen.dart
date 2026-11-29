@@ -16,6 +16,7 @@ import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/retro_shop_avatar.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
+import '../../engagement/models/chat_context_card_model.dart';
 import '../../engagement/repositories/communication_engagement_repository.dart';
 import '../models/product_detail_model.dart';
 import '../models/product_image_model.dart';
@@ -1135,6 +1136,15 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
       return;
     }
 
+    final productContext = ChatContextCardModel(
+      contextType: 'PRODUCT',
+      referenceId: product.id,
+      title: product.displayTitle,
+      thumbnailUrl: product.primaryImageUrl,
+      priceOrTotal: product.price,
+      status: product.status,
+    );
+
     try {
       final repo = ref.read(communicationEngagementRepositoryProvider);
       final conv = await repo.startOrGetConversation(
@@ -1142,12 +1152,12 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
         contextProductId: product.id,
       );
       if (context.mounted) {
-        context.push(AppRoutes.chatRoomPath(conv.id));
+        context.push(AppRoutes.chatRoomPath(conv.id), extra: productContext);
       }
     } catch (_) {
       // Demo-compatible fallback when backend is offline
       if (context.mounted) {
-        context.push(AppRoutes.chatRoomPath(101));
+        context.push(AppRoutes.chatRoomPath(101), extra: productContext);
       }
     }
   }

@@ -651,11 +651,12 @@ void main() {
         expect(find.text('Đồng hồ Odo 36/8 cổ Pháp'), findsWidgets);
         // Anti-sniping badge
         expect(
-          find.text('⚡ Đã kích hoạt Anti-Sniping (+2 phút) • Gia hạn lần #1'),
+          find.text('⚡ Đã kích hoạt Anti-Sniping (+30 giây) • Gia hạn lần #1'),
           findsOneWidget,
         );
-        // Owner CTA: cannot bid (BR-AC-02), can close early (M-AC-05)
-        expect(find.text('Chốt phiên sớm (M-AC-05)'), findsOneWidget);
+        // Owner CTA: cannot bid (BR-AC-02), shows seller label & close early
+        expect(find.text('Đây là phiên đấu giá của bạn'), findsOneWidget);
+        expect(find.text('Chốt phiên sớm'), findsOneWidget);
         expect(find.text('👑 Dẫn đầu'), findsOneWidget);
       },
     );
@@ -697,8 +698,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('🔨 Đặt Giá Thầu'), findsOneWidget);
-        expect(find.text('Tối thiểu'), findsOneWidget);
-        expect(find.text('+1 bước'), findsOneWidget);
+        expect(find.text('+Bước giá tối thiểu'), findsOneWidget);
+        expect(find.text('+2x bước giá'), findsOneWidget);
 
         // Tap confirm bid -> triggers 409 conflict
         await tester.tap(find.textContaining('Xác nhận đặt giá'));
@@ -921,8 +922,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text('🏆 BẠN ĐÃ THẮNG ĐẤU GIÁ!'), findsOneWidget);
-        expect(find.text('THANH TOÁN ĐƠN HÀNG NGAY'), findsOneWidget);
+        expect(
+          find.text('Chúc mừng! Bạn đã thắng phiên đấu giá'),
+          findsOneWidget,
+        );
+        expect(find.text('Thanh toán ngay'), findsOneWidget);
 
         // Subtest B: Current user is NOT winner
         final nonWinnerDetail = makeDetail(id: 992, winnerId: 99, orderId: 505);
@@ -948,13 +952,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text('THANH TOÁN ĐƠN HÀNG NGAY'), findsNothing);
-        expect(
-          find.text('Phiên đấu giá đã kết thúc (COMPLETED)'),
-          findsOneWidget,
-        );
+        expect(find.text('Thanh toán ngay'), findsNothing);
+        expect(find.text('Phiên đấu giá đã kết thúc'), findsOneWidget);
 
-        // Subtest C: Current user is winner BUT orderId is null
+        // Subtest C: Current user is winner (even before orderId sync) still sees Winner card
         final winnerNoOrderDetail = makeDetail(
           id: 993,
           winnerId: 1,
@@ -982,11 +983,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text('THANH TOÁN ĐƠN HÀNG NGAY'), findsNothing);
         expect(
-          find.text('Phiên đấu giá đã kết thúc (COMPLETED)'),
+          find.text('Chúc mừng! Bạn đã thắng phiên đấu giá'),
           findsOneWidget,
         );
+        expect(find.text('Thanh toán ngay'), findsOneWidget);
       },
     );
 
@@ -1051,8 +1052,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text('🏆 BẠN ĐÃ THẮNG ĐẤU GIÁ!'), findsOneWidget);
-        expect(find.text('THANH TOÁN ĐƠN HÀNG NGAY'), findsOneWidget);
+        expect(
+          find.text('Chúc mừng! Bạn đã thắng phiên đấu giá'),
+          findsOneWidget,
+        );
+        expect(find.text('Thanh toán ngay'), findsOneWidget);
       },
     );
   });

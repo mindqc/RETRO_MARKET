@@ -39,11 +39,18 @@ class ConversationController extends Controller
      */
     public function store(StartConversationRequest $request): JsonResponse
     {
+        $contextProductId = $request->filled('context_product_id')
+            ? (int) $request->input('context_product_id')
+            : null;
+        $contextOrderId = $request->filled('context_order_id')
+            ? (int) $request->input('context_order_id')
+            : null;
+
         $conversation = $this->chatService->startOrGetConversation(
             $request->user(),
             (int) $request->input('recipient_id'),
-            $request->input('context_product_id'),
-            $request->input('context_order_id')
+            $contextProductId,
+            $contextOrderId
         );
 
         if ($request->filled('initial_message')) {
@@ -51,7 +58,7 @@ class ConversationController extends Controller
                 $request->user(),
                 $conversation,
                 (string) $request->input('initial_message'),
-                $request->input('context_product_id')
+                $contextProductId
             );
             $conversation->refresh();
         }
@@ -91,16 +98,34 @@ class ConversationController extends Controller
     {
         $conversation = Conversation::findOrFail($id);
 
+        $attachedProductId = $request->filled('attached_product_id')
+            ? (int) $request->input('attached_product_id')
+            : null;
+
         $message = $this->chatService->sendMessage(
             $request->user(),
             $conversation,
             (string) $request->input('message_text'),
-            $request->input('attached_product_id')
+            $attachedProductId
         );
 
         return ApiResponse::created(
             new MessageResource($message),
             'Gửi tin nhắn thành công.'
+        );
+    }
+
+    /**
+     * Mark all unread messages in a conversation as read (POST /api/v1/conversations/{id}/read).
+     */
+    public function markAsRead(Request $request, int $id): JsonResponse
+    {
+        $conversation = Conversation::findOrFail($id);
+        $result = $this->chatService->markAsRead($request->user(), $conversation);
+
+        return ApiResponse::success(
+            $result,
+            'Đã đánh dấu tất cả tin nhắn trong cuộc trò chuyện là đã đọc.'
         );
     }
 }

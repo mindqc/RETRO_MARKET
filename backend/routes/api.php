@@ -206,6 +206,7 @@ Route::prefix('v1')->group(function () {
             ->middleware('throttle:polling');
         Route::post('/conversations/{id}/messages', [ConversationController::class, 'sendMessage'])
             ->middleware('throttle:transactional');
+        Route::post('/conversations/{id}/read', [ConversationController::class, 'markAsRead']);
 
         // In-App Notifications
         Route::get('/notifications', [NotificationController::class, 'index']);

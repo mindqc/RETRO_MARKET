@@ -61,10 +61,16 @@ class AuctionController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
-        $room = $this->queryService->getAuctionRoomDetail($id, $request->user());
+        $viewer = $request->user();
+        $room = $this->queryService->getAuctionRoomDetail($id, $viewer);
+        $auction = $room['auction'];
+        $isWinner = ($viewer !== null && $auction->winner_id !== null && (int) $viewer->id === (int) $auction->winner_id);
+        $isStaff = ($viewer !== null && $viewer->isInternalStaff());
+        $canViewOrder = $room['is_owner'] || $isWinner || $isStaff;
 
         $payload = [
-            'auction' => new AuctionDetailResource($room['auction']),
+            'auction' => new AuctionDetailResource($auction),
+            'winner_order_id' => $canViewOrder ? $auction->order?->id : null,
             'server_time' => $room['server_time'],
             'minimum_next_bid' => $room['minimum_next_bid'],
             'has_reserve_price' => $room['has_reserve_price'],
@@ -113,6 +119,8 @@ class AuctionController extends Controller
                 'auction' => new AuctionDetailResource($result['auction']),
                 'bid' => new AuctionBidResource($result['bid']),
                 'triggered_anti_sniping' => $result['triggered_anti_sniping'],
+                'extended' => $result['extended'],
+                'new_end_time' => $result['new_end_time'],
             ],
             $result['triggered_anti_sniping']
                 ? 'Đặt giá thành công! Thời gian phiên đấu giá đã được tự động gia hạn (Anti-Sniping).'
@@ -145,6 +153,7 @@ class AuctionController extends Controller
             [
                 'auction' => new AuctionDetailResource($result['auction']),
                 'order' => new OrderResource($result['order']),
+                'winner_order_id' => $result['order']->id,
             ],
             'Chốt phiên sớm thành công. Đơn hàng cho người thắng cuộc đã được tạo.'
         );
