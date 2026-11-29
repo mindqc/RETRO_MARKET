@@ -7,8 +7,8 @@ import 'design_tokens.dart';
 /// Material 3 theme for RETRO MARKET (izithrift).
 ///
 /// Built from the approved Cozy Vintage Editorial reference:
-/// - Warm parchment linen canvas (#F6F1E9)
-/// - Crisp white elevated cards with soft warm hairline borders (#E7DFD2)
+/// - Clean soft white canvas (#FAFAFA)
+/// - Crisp white elevated cards with subtle hairline borders
 /// - Deep Pine Green primary actions & burnt terracotta editorial CTAs
 /// - Crimson price & active-navigation accents
 class RetroTheme {

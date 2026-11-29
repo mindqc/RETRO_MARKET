@@ -29,6 +29,7 @@ class RetroAuctionCard extends StatelessWidget {
   final bool isOwner;
   final bool showCtaButton;
   final bool compactCarousel;
+  final bool showAuctionTypeBadge;
   final VoidCallback? onTap;
 
   const RetroAuctionCard({
@@ -48,6 +49,7 @@ class RetroAuctionCard extends StatelessWidget {
     this.isOwner = false,
     this.showCtaButton = true,
     this.compactCarousel = false,
+    this.showAuctionTypeBadge = false,
     this.onTap,
   });
 
@@ -250,6 +252,42 @@ class RetroAuctionCard extends StatelessWidget {
                                       isCompact: true,
                                     ),
                         ),
+                        if (showAuctionTypeBadge)
+                          Positioned(
+                            top: 6,
+                            right: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.ctaTerracotta,
+                                borderRadius: DesignTokens.borderRadiusFull,
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.timer_outlined,
+                                    size: 10,
+                                    color: Colors.white,
+                                  ),
+                                  SizedBox(width: 3),
+                                  Text(
+                                    'Đấu giá',
+                                    style: TextStyle(
+                                      fontFamily: AppTypography.fontBody,
+                                      color: Colors.white,
+                                      fontSize: 9.4,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         // Bottom-left real ticking countdown
                         Positioned(
                           bottom: isOwner ? 26 : 6,

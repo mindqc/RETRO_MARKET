@@ -75,35 +75,93 @@ class SellerPublicProfileModel {
     final bool decor = SafeJsonParser.toBool(sellerData['seasonal_decor_enabled'] ?? rawJson['seasonal_decor_enabled']);
     final DateTime? joined = SafeJsonParser.toNullableDateTime(sellerData['created_at'] ?? rawJson['joined_at']);
 
-    // Parse active products if present
-    final List<ProductSummaryModel> activeProds = [];
-    final prodsRaw = rawJson['products'] ?? rawJson['active_listings'];
-    if (prodsRaw is List) {
-      for (final p in prodsRaw) {
-        if (p is Map<String, dynamic>) {
-          activeProds.add(ProductSummaryModel.fromJson(p));
-        }
-      }
-    }
-
-    // Parse sold listings
-    final List<ProductSummaryModel> soldProds = [];
-    final soldRaw = rawJson['sold_listings'];
-    if (soldRaw is List) {
-      for (final p in soldRaw) {
-        if (p is Map<String, dynamic>) {
-          soldProds.add(ProductSummaryModel.fromJson(p));
-        }
-      }
-    }
-
-    // Parse auctions
+    // Parse auctions first so we can deduplicate against product list items
     final List<AuctionSummaryModel> aucs = [];
+    final Set<int> seenAuctionIds = {};
+    final Set<int> seenAuctionProductIds = {};
     final aucsRaw = rawJson['auctions'];
     if (aucsRaw is List) {
       for (final a in aucsRaw) {
-        if (a is Map<String, dynamic>) {
-          aucs.add(AuctionSummaryModel.fromJson(a));
+        if (a is Map) {
+          final parsedAuc = AuctionSummaryModel.fromJson(
+            a is Map<String, dynamic> ? a : Map<String, dynamic>.from(a),
+          );
+          if (parsedAuc.id > 0 && seenAuctionIds.add(parsedAuc.id)) {
+            aucs.add(parsedAuc);
+            if (parsedAuc.productId > 0) {
+              seenAuctionProductIds.add(parsedAuc.productId);
+            }
+          }
+        }
+      }
+    }
+
+    // Parse fixed-price (in-stock & sold-out) products cleanly, separating out any auction items
+    final List<ProductSummaryModel> activeProds = [];
+    final List<ProductSummaryModel> soldProds = [];
+    final Set<int> seenActiveIds = {};
+    final Set<int> seenSoldIds = {};
+
+    final prodsRaw = rawJson['products'] ?? rawJson['active_listings'];
+    if (prodsRaw is List) {
+      for (final p in prodsRaw) {
+        if (p is Map) {
+          final parsed = ProductSummaryModel.fromJson(
+            p is Map<String, dynamic> ? p : Map<String, dynamic>.from(p),
+          );
+          if (parsed.isAuction) {
+            final aucId = parsed.auctionId;
+            if (aucId != null &&
+                aucId > 0 &&
+                seenAuctionIds.add(aucId) &&
+                !seenAuctionProductIds.contains(parsed.id)) {
+              seenAuctionProductIds.add(parsed.id);
+              aucs.add(
+                AuctionSummaryModel(
+                  id: aucId,
+                  productId: parsed.id,
+                  title: parsed.displayTitle,
+                  currentBid: parsed.auctionCurrentBid ?? parsed.price,
+                  startingPrice: parsed.auctionStartingPrice ?? parsed.price,
+                  bidCount: parsed.auctionBidCount ?? 0,
+                  endsAt: parsed.auctionEndsAt ??
+                      DateTime.now().add(const Duration(hours: 24)),
+                  primaryImageUrl: parsed.primaryImageUrl,
+                  status: parsed.auctionStatus ?? 'LIVE',
+                  isOwner: parsed.isOwner,
+                  sellerDisplayName: parsed.displaySellerName ?? name,
+                  categoryName: parsed.categoryName,
+                  condition: parsed.condition,
+                ),
+              );
+            }
+            continue;
+          }
+
+          if (parsed.isSoldOut) {
+            if (seenSoldIds.add(parsed.id)) {
+              soldProds.add(parsed);
+            }
+          } else {
+            if (seenActiveIds.add(parsed.id)) {
+              activeProds.add(parsed);
+            }
+          }
+        }
+      }
+    }
+
+    // Parse dedicated sold_listings array if present
+    final soldRaw = rawJson['sold_listings'];
+    if (soldRaw is List) {
+      for (final p in soldRaw) {
+        if (p is Map) {
+          final parsed = ProductSummaryModel.fromJson(
+            p is Map<String, dynamic> ? p : Map<String, dynamic>.from(p),
+          );
+          if (seenSoldIds.add(parsed.id)) {
+            soldProds.add(parsed);
+          }
         }
       }
     }

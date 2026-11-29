@@ -331,7 +331,7 @@ class _UnifiedPersonalHubScreenState
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Ví: ${VndFormatter.format(sellerProfile?.walletBalance ?? 0)} • Ký quỹ: ${VndFormatter.format(sellerProfile?.escrowHeldBalance ?? 0)}',
+                          'Ví: ${VndFormatter.format(sellerProfile?.walletBalance ?? 0)} • Tạm giữ: ${VndFormatter.format(sellerProfile?.escrowHeldBalance ?? 0)}',
                           style: AppTypography.caption.copyWith(
                             color: AppColors.creamBadgeBg,
                             fontSize: 11.5,

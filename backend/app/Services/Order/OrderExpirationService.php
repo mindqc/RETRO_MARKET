@@ -215,7 +215,7 @@ class OrderExpirationService
             return;
         }
 
-        $items = $order->items ?? OrderItem::where('order_id', $order->id)->get();
+        $items = OrderItem::where('order_id', $order->id)->get();
         $productIds = $items->pluck('product_id')->unique()->sort()->values()->all();
 
         if (empty($productIds)) {
@@ -233,12 +233,14 @@ class OrderExpirationService
             /** @var Product|null $product */
             $product = $products->get($item->product_id);
             if ($product) {
-                $newQty = min((int) $product->total_quantity, (int) $product->available_quantity + (int) $item->quantity);
+                $restoreQty = max(1, (int) $item->quantity);
+                $maxQty = max((int) $product->total_quantity, (int) $product->available_quantity);
+                $newQty = min($maxQty, (int) $product->available_quantity + $restoreQty);
                 $prodStatusVal = $product->status instanceof ProductStatus
                     ? $product->status->value
                     : (string) $product->status;
 
-                $newStatus = ($prodStatusVal === 'SOLD')
+                $newStatus = ($prodStatusVal === 'SOLD' && $newQty > 0)
                     ? ProductStatus::APPROVED
                     : $product->status;
 

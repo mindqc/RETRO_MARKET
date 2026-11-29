@@ -382,7 +382,10 @@ class UserProfileAndCatalogTest extends TestCase
                 'followers_count',
                 'is_following',
                 'is_owner',
+                'in_stock_count',
+                'sold_out_count',
                 'products',
+                'auctions',
                 'meta' => [
                     'current_page',
                     'total',
@@ -393,16 +396,27 @@ class UserProfileAndCatalogTest extends TestCase
         $this->assertTrue($response->json('success'));
         $this->assertEquals('gau.vintage@izithrift.local', $seller->email);
 
-        // Verify all returned storefront products are APPROVED
+        // Verify storefront returns only public statuses (APPROVED and SOLD) and exposes clear fixed-price vs auction metadata
         foreach ($response->json('data.products') as $item) {
-            $this->assertEquals('APPROVED', $item['status']);
+            $this->assertContains($item['status'], ['APPROVED', 'SOLD']);
+            $this->assertArrayHasKey('listing_type', $item);
+            $this->assertArrayHasKey('is_auction', $item);
+            $this->assertArrayHasKey('auction_id', $item);
+            $this->assertArrayHasKey('auction_status', $item);
+
+            if ($item['listing_type'] === 'AUCTION') {
+                $this->assertTrue($item['is_auction']);
+            }
         }
 
         // 8.2. Sold tab
         $soldRes = $this->getJson("/api/v1/sellers/{$seller->id}?tab=sold");
         $soldRes->assertStatus(200);
         foreach ($soldRes->json('data.products') as $item) {
-            $this->assertEquals('SOLD', $item['status']);
+            $this->assertTrue(
+                $item['status'] === 'SOLD' || ((int) ($item['available_quantity'] ?? 0) <= 0),
+                'Expected sold tab product to be SOLD or have available_quantity <= 0.'
+            );
         }
 
         // 8.3. Verified Reviews Pagination

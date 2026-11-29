@@ -14,6 +14,18 @@ class ProductDetailResource extends JsonResource
         $isStaff = $viewer && $viewer->isInternalStaff();
         $canSeeInternalDetails = $isOwner || $isStaff;
 
+        $statusValue = $this->status?->value ?? (string) $this->status;
+        $availableQty = (int) $this->available_quantity;
+
+        $auction = null;
+        if ($this->relationLoaded('activeAuction') && $this->activeAuction) {
+            $auction = $this->activeAuction;
+        } elseif ($this->relationLoaded('latestAuction') && $this->latestAuction) {
+            $auction = $this->latestAuction;
+        }
+        $auctionStatus = $auction ? ($auction->status?->value ?? (string) $auction->status) : null;
+        $isAuction = strtoupper((string) $this->listing_type) === 'AUCTION' || $auction !== null;
+
         return [
             'id' => $this->id,
             'product_code' => $this->product_code,
@@ -23,11 +35,16 @@ class ProductDetailResource extends JsonResource
             'condition' => $this->condition?->value ?? (string) $this->condition,
             'defect_info' => $this->defect_info,
             'listing_type' => $this->listing_type,
+            'is_auction' => $isAuction,
+            'auction_id' => $auction?->id,
+            'auction_status' => $auctionStatus,
             'price' => (float) $this->price,
             'total_quantity' => (int) $this->total_quantity,
-            'available_quantity' => (int) $this->available_quantity,
+            'available_quantity' => $availableQty,
+            'stock_quantity' => $availableQty,
             'verification_level' => $this->verification_level,
-            'status' => $this->status?->value ?? (string) $this->status,
+            'status' => $statusValue,
+            'is_sold_out' => ($statusValue === 'SOLD' || $availableQty <= 0),
             'rejection_reason' => $canSeeInternalDetails ? $this->rejection_reason : null,
             'favorite_count' => (int) $this->favorite_count,
             'is_owner' => (bool) ($this->resource->is_owner ?? $isOwner),

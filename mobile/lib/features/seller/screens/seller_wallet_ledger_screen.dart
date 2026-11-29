@@ -108,7 +108,7 @@ class _SellerWalletLedgerScreenState
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Sổ cái tài chính bất biến (Append-Only Ledger): Mọi biến động số dư và giải ngân ký quỹ Escrow được lưu vĩnh viễn, không bao giờ sửa đổi hoặc xóa.',
+                  'Sổ cái tài chính bất biến: Mọi biến động số dư và giao dịch Tạm giữ tiền an toàn được lưu vĩnh viễn, không bao giờ sửa đổi hoặc xóa.',
                   style: AppTypography.caption.copyWith(
                     color: AppColors.pineDeep,
                     fontWeight: FontWeight.w600,
@@ -235,7 +235,7 @@ class _SellerWalletLedgerScreenState
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Ký quỹ đang giữ (Escrow):',
+                      'Tạm giữ tiền an toàn:',
                       style: AppTypography.caption.copyWith(
                         color: AppColors.textLight.withValues(alpha: 0.88),
                       ),

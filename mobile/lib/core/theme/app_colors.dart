@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 /// Color tokens for RETRO MARKET (izithrift).
 ///
-/// Visual identity: Warm Cream Vintage Marketplace × Cozy Seasonal Editorial
-/// - Background: Warm Cream (#F6F1E9)
-/// - Surface: Warm Ivory White (#FFFDF9)
+/// Visual identity: Clean Soft White Vintage Marketplace × Cozy Seasonal Editorial
+/// - Background: Soft Clean White (#FAFAFA)
+/// - Surface: Crisp White (#FFFFFF)
 /// - Primary Brand: Deep Pine Green (#174D38)
 /// - Primary CTA: Terracotta (#C65335)
 /// - Accent: Vintage Gold (#D6AE55)
@@ -21,18 +21,18 @@ class AppColors {
   /// Base legacy cream token (preserved verbatim for tests).
   static const Color warmIvory = Color(0xFFFBF8F3);
 
-  /// Warm Vintage Cream scaffold canvas (#F6F1E9).
-  static const Color canvasParchment = Color(0xFFF6F1E9);
-  static const Color backgroundGray = Color(0xFFF6F1E9);
+  /// Clean soft white scaffold canvas (#FAFAFA).
+  static const Color canvasParchment = Color(0xFFFAFAFA);
+  static const Color backgroundGray = Color(0xFFFAFAFA);
 
-  /// Warm ivory-white elevated card & header surface (#FFFDF9).
-  static const Color surfaceCard = Color(0xFFFFFDF9);
+  /// Crisp white elevated card & header surface (#FFFFFF).
+  static const Color surfaceCard = Color(0xFFFFFFFF);
 
-  /// Soft warm linen secondary surface (chips, nested inputs, subtle pills).
-  static const Color surfaceWarm = Color(0xFFEDE4D5);
+  /// Soft neutral secondary surface (chips, nested inputs, subtle pills).
+  static const Color surfaceWarm = Color(0xFFF3F3F1);
 
-  /// Clean elevated section container surface.
-  static const Color surfaceSection = Color(0xFFFFFDF9);
+  /// Clean elevated section container surface (#FFFFFF).
+  static const Color surfaceSection = Color(0xFFFFFFFF);
 
   /// Warm vintage gold badge / timer tile fill ("Like New", "95%", "01:24:32").
   static const Color creamBadgeBg = Color(0xFFF8EED6);

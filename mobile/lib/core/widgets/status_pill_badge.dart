@@ -157,7 +157,7 @@ class StatusPillBadge extends StatelessWidget {
       case 'HELD':
       case 'ESCROW_HELD':
         return const _StatusConfig(
-          'Đang giữ ký quỹ',
+          'Tạm giữ tiền an toàn',
           AppColors.verifiedLeafBg,
           AppColors.pineDeep,
           Color(0xFFB7DEC4),

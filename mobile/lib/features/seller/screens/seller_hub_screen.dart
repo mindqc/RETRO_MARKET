@@ -358,7 +358,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Ký quỹ đang giữ (Escrow):',
+                      'Tạm giữ tiền an toàn:',
                       style: AppTypography.caption.copyWith(
                         color: AppColors.textLight.withValues(alpha: 0.88),
                       ),
@@ -612,7 +612,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
           const Divider(height: 1, indent: 64, color: AppColors.borderSubtle),
           _buildQuickMenuTile(
             icon: Icons.account_balance_wallet_outlined,
-            title: 'Sổ cái ví & Giao dịch ký quỹ',
+            title: 'Sổ cái ví & Tạm giữ tiền an toàn',
             subtitle: 'Lịch sử biến động số dư, đối soát giao dịch bán hàng',
             onTap: () => context.push(AppRoutes.sellerWallet),
           ),

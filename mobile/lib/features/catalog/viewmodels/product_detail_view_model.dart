@@ -147,7 +147,7 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
           if (reviewCount == 0) reviewCount = reviews.length;
         }
         otherProducts = storefront.activeListings
-            .where((item) => item.id != product.id)
+            .where((item) => item.id != product.id && !item.isSoldOut)
             .toList();
       } catch (_) {
         // Non-fatal: fallback handled below
@@ -245,12 +245,19 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
     final currentProduct = state.data;
     if (currentProduct == null) return false;
 
+    final authVM = ref.read(authViewModelProvider);
+    final currentUserId = authVM.currentUser?.id;
+    final bool isOwnProduct = currentProduct.isOwner ||
+        (currentUserId != null &&
+            currentProduct.sellerId != null &&
+            currentProduct.sellerId == currentUserId);
+
     // BR-AC-02: Self-transaction forbidden
-    if (currentProduct.isOwner) {
+    if (isOwnProduct) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Bạn không thể mua hoặc thêm vào giỏ hàng sản phẩm của chính mình (BR-AC-02).'),
+            content: Text('Bạn không thể mua sản phẩm do chính mình đăng bán.'),
             backgroundColor: AppColors.statusDanger,
           ),
         );
@@ -258,9 +265,20 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
       return false;
     }
 
-    final authVM = ref.read(authViewModelProvider);
     if (!authVM.isAuthenticated) {
       showGuestLoginPrompt(context);
+      return false;
+    }
+
+    if (currentProduct.isSoldOut) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sản phẩm đã bán hết'),
+            backgroundColor: AppColors.statusDanger,
+          ),
+        );
+      }
       return false;
     }
 

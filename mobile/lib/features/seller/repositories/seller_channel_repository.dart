@@ -93,8 +93,8 @@ class SellerChannelRepository {
     return SellerProductItemModel.fromJson(productMap);
   }
 
-  /// Updates or resubmits a rejected product listing (M-SL-04 / DEC-05)
-  /// PUT /api/v1/seller/products/{id}
+  /// Updates or resubmits a product listing (M-SL-04 / DEC-05)
+  /// PUT /api/v1/products/{id} (or multipart via /api/v1/seller/products/{id})
   Future<SellerProductItemModel> updateAndResubmitProduct(
     int productId,
     SellerProductFormPayload payload,
@@ -105,10 +105,13 @@ class SellerChannelRepository {
             formData: await _buildProductFormData(payload),
           )
         : await dioClient.put<Map<String, dynamic>>(
-            ApiEndpoints.sellerProductDetail(productId),
+            ApiEndpoints.productDetail(productId),
             data: payload.toMap(),
           );
-    final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+    final rawData = response.data?['data'] as Map<String, dynamic>? ?? {};
+    final data = rawData['product'] is Map<String, dynamic>
+        ? rawData['product'] as Map<String, dynamic>
+        : rawData;
     return SellerProductItemModel.fromJson(data);
   }
 

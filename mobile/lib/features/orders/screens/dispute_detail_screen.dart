@@ -234,7 +234,7 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Tiền ký quỹ đang đóng băng (FROZEN):',
+                        'Tiền tạm giữ đang khóa an toàn:',
                         style: AppTypography.caption.copyWith(
                           fontSize: 11.5,
                           color: AppColors.creamBadgeText,

@@ -622,9 +622,13 @@ void main() {
         expect(find.text('Đơn hàng ORD-20261115-101'), findsOneWidget);
         expect(find.text('Trạng thái đơn hàng'), findsOneWidget);
         expect(find.text('Trạng thái thanh toán'), findsOneWidget);
-        expect(find.text('Quỹ ký quỹ Escrow'), findsOneWidget);
+        expect(find.text('Tạm giữ tiền an toàn'), findsWidgets);
         expect(find.text('Trạng thái khiếu nại'), findsOneWidget);
         expect(find.byType(PriceBreakdownCard), findsOneWidget);
+        expect(
+          find.textContaining('Tiền thanh toán được giữ trung gian tại Escrow'),
+          findsNothing,
+        );
         expect(find.text('Đã nhận được hàng & Hài lòng'), findsOneWidget);
         expect(find.text('Khiếu nại / Trả hàng'), findsOneWidget);
       },
@@ -752,7 +756,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(
-          find.text('Xác nhận nhận hàng & Giải ngân Escrow?'),
+          find.text('Xác nhận nhận hàng & Chuyển tiền cho shop?'),
           findsOneWidget,
         );
 
@@ -1038,7 +1042,7 @@ void main() {
         expect(find.text('Hồ sơ khiếu nại DSP-20261115-99'), findsOneWidget);
         expect(find.text('Mã khiếu nại: DSP-20261115-99'), findsOneWidget);
         expect(
-          find.text('Tiền ký quỹ đang đóng băng (FROZEN):'),
+          find.text('Tiền tạm giữ đang khóa an toàn:'),
           findsOneWidget,
         );
         expect(

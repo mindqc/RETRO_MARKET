@@ -27,6 +27,13 @@ class ProductSummaryModel {
   final int? brandId;
   final String? brandName;
   final DateTime? approvedAt;
+  final bool isAuctionFlag;
+  final int? auctionId;
+  final String? auctionStatus;
+  final double? auctionStartingPrice;
+  final double? auctionCurrentBid;
+  final int? auctionBidCount;
+  final DateTime? auctionEndsAt;
 
   const ProductSummaryModel({
     required this.id,
@@ -54,10 +61,29 @@ class ProductSummaryModel {
     this.brandId,
     this.brandName,
     this.approvedAt,
+    this.isAuctionFlag = false,
+    this.auctionId,
+    this.auctionStatus,
+    this.auctionStartingPrice,
+    this.auctionCurrentBid,
+    this.auctionBidCount,
+    this.auctionEndsAt,
   });
 
-  bool get isAuction => listingType.toUpperCase() == 'AUCTION';
-  bool get isFixedPrice => listingType.toUpperCase() == 'FIXED_PRICE';
+  bool get isAuction =>
+      isAuctionFlag ||
+      listingType.toUpperCase() == 'AUCTION' ||
+      (auctionId != null && auctionId! > 0);
+  bool get isFixedPrice => !isAuction;
+  int get stockQuantity => availableQuantity;
+  bool get isSoldOut {
+    final normalized = status.trim().toUpperCase();
+    return normalized == 'SOLD' ||
+        normalized == 'SOLD_OUT' ||
+        availableQuantity <= 0;
+  }
+
+  bool get isInStock => !isSoldOut;
 
   /// True when a string looks like a raw technical identifier or username slug
   /// (e.g. `prd_d95a1879`, `PRD-2026-0001`, `seller_a1b2c3`, `usr_99`).
@@ -250,22 +276,54 @@ class ProductSummaryModel {
       bName = SafeJsonParser.toNullableString(bMap['name']);
     }
 
+    // Auction metadata parsing (for storefront classification & navigation)
+    final Map? activeAuctionMap = json['active_auction'] is Map
+        ? json['active_auction'] as Map
+        : null;
+    final int? parsedAuctionId = SafeJsonParser.toNullableInt(
+      json['auction_id'] ?? activeAuctionMap?['id'],
+    );
+    final String? parsedAuctionStatus = SafeJsonParser.toNullableString(
+      json['auction_status'] ?? activeAuctionMap?['status'],
+    );
+    final double? parsedAuctionStart = SafeJsonParser.toNullableDouble(
+      activeAuctionMap?['starting_price'],
+    );
+    final double? parsedAuctionCurrent = SafeJsonParser.toNullableDouble(
+      activeAuctionMap?['current_highest_bid'] ??
+          activeAuctionMap?['current_bid'] ??
+          parsedAuctionStart,
+    );
+    final int? parsedAuctionBidCount = SafeJsonParser.toNullableInt(
+      activeAuctionMap?['bid_count'],
+    );
+    final DateTime? parsedAuctionEndsAt = SafeJsonParser.toNullableDateTime(
+      activeAuctionMap?['auction_ends_at'] ?? activeAuctionMap?['ends_at'],
+    );
+    final String parsedListingType = SafeJsonParser.toStringValue(
+      json['listing_type'],
+      defaultValue: 'FIXED_PRICE',
+    );
+    final bool parsedIsAuction = SafeJsonParser.toBool(
+      json['is_auction'],
+      defaultValue: parsedListingType.toUpperCase() == 'AUCTION' ||
+          (parsedAuctionId != null && parsedAuctionId > 0),
+    );
+    sId ??= SafeJsonParser.toNullableInt(json['seller_id']);
+
     return ProductSummaryModel(
       id: SafeJsonParser.toInt(json['id']),
       productCode: SafeJsonParser.toStringValue(json['product_code']),
       title: SafeJsonParser.toStringValue(json['title']),
       slug: SafeJsonParser.toStringValue(json['slug']),
-      listingType: SafeJsonParser.toStringValue(
-        json['listing_type'],
-        defaultValue: 'FIXED_PRICE',
-      ),
+      listingType: parsedListingType,
       condition: SafeJsonParser.toStringValue(
         json['condition'],
         defaultValue: 'GOOD',
       ),
       price: SafeJsonParser.toDouble(json['price']),
       availableQuantity: SafeJsonParser.toInt(
-        json['available_quantity'],
+        json['stock_quantity'] ?? json['available_quantity'],
         defaultValue: 1,
       ),
       favoriteCount: SafeJsonParser.toInt(
@@ -294,6 +352,13 @@ class ProductSummaryModel {
       brandId: bId,
       brandName: bName,
       approvedAt: SafeJsonParser.toNullableDateTime(json['approved_at']),
+      isAuctionFlag: parsedIsAuction,
+      auctionId: parsedAuctionId,
+      auctionStatus: parsedAuctionStatus,
+      auctionStartingPrice: parsedAuctionStart,
+      auctionCurrentBid: parsedAuctionCurrent,
+      auctionBidCount: parsedAuctionBidCount,
+      auctionEndsAt: parsedAuctionEndsAt,
     );
   }
 
@@ -323,6 +388,13 @@ class ProductSummaryModel {
     int? brandId,
     String? brandName,
     DateTime? approvedAt,
+    bool? isAuctionFlag,
+    int? auctionId,
+    String? auctionStatus,
+    double? auctionStartingPrice,
+    double? auctionCurrentBid,
+    int? auctionBidCount,
+    DateTime? auctionEndsAt,
   }) {
     return ProductSummaryModel(
       id: id ?? this.id,
@@ -350,6 +422,13 @@ class ProductSummaryModel {
       brandId: brandId ?? this.brandId,
       brandName: brandName ?? this.brandName,
       approvedAt: approvedAt ?? this.approvedAt,
+      isAuctionFlag: isAuctionFlag ?? this.isAuctionFlag,
+      auctionId: auctionId ?? this.auctionId,
+      auctionStatus: auctionStatus ?? this.auctionStatus,
+      auctionStartingPrice: auctionStartingPrice ?? this.auctionStartingPrice,
+      auctionCurrentBid: auctionCurrentBid ?? this.auctionCurrentBid,
+      auctionBidCount: auctionBidCount ?? this.auctionBidCount,
+      auctionEndsAt: auctionEndsAt ?? this.auctionEndsAt,
     );
   }
 
@@ -360,6 +439,9 @@ class ProductSummaryModel {
       'title': title,
       'slug': slug,
       'listing_type': listingType,
+      'is_auction': isAuction,
+      'auction_id': auctionId,
+      'auction_status': auctionStatus,
       'condition': condition,
       'price': price,
       'available_quantity': availableQuantity,

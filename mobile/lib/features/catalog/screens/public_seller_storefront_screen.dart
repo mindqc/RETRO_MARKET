@@ -13,6 +13,7 @@ import '../../../core/widgets/retro_product_card.dart';
 import '../../../core/widgets/retro_shop_avatar.dart';
 import '../../../core/widgets/seasonal_decor_overlay.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../models/product_summary_model.dart';
 import '../models/review_item_model.dart';
 import '../models/seller_public_profile_model.dart';
 import '../viewmodels/seller_storefront_view_model.dart';
@@ -35,6 +36,7 @@ class _PublicSellerStorefrontScreenState
     extends ConsumerState<PublicSellerStorefrontScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  bool _showSoldOutSection = false;
 
   @override
   void initState() {
@@ -345,7 +347,10 @@ class _PublicSellerStorefrontScreenState
                   fontSize: 13,
                 ),
                 tabs: [
-                  Tab(text: 'Đang bán (${seller.activeListings.length})'),
+                  Tab(
+                    text:
+                        'Đang bán (${seller.activeListings.where((p) => !p.isAuction && !p.isSoldOut).length})',
+                  ),
                   Tab(text: 'Đấu giá (${seller.auctions.length})'),
                   Tab(text: 'Đã bán (${seller.soldListings.length})'),
                   Tab(text: 'Đánh giá (${seller.reviewCount})'),
@@ -371,39 +376,225 @@ class _PublicSellerStorefrontScreenState
     BuildContext context,
     SellerPublicProfileModel seller,
   ) {
-    if (seller.activeListings.isEmpty) {
+    final inStockProducts = seller.activeListings
+        .where((p) => !p.isAuction && !p.isSoldOut)
+        .toList();
+
+    final seenSoldIds = <int>{};
+    final soldOutProducts = <ProductSummaryModel>[];
+    for (final p in seller.activeListings.where((p) => !p.isAuction && p.isSoldOut)) {
+      if (seenSoldIds.add(p.id)) {
+        soldOutProducts.add(p);
+      }
+    }
+    for (final p in seller.soldListings) {
+      if (seenSoldIds.add(p.id)) {
+        soldOutProducts.add(p);
+      }
+    }
+
+    if (inStockProducts.isEmpty && soldOutProducts.isEmpty) {
       return const RetroEmptyStateView(
         title: 'Chưa có sản phẩm mở bán',
         message: 'Tiệm hiện tại chưa đăng sản phẩm nào mới.',
       );
     }
 
-    return GridView.builder(
-      padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        childAspectRatio: 0.70,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-      ),
-      itemCount: seller.activeListings.length,
-      itemBuilder: (context, idx) {
-        final prod = seller.activeListings[idx];
-        return RetroProductCard(
-          id: prod.id,
-          title: prod.displayTitle,
-          price: prod.price,
-          condition: prod.condition,
-          categoryName: prod.categoryName,
-          primaryImageUrl: prod.primaryImageUrl,
-          isLiked: prod.isFavorited,
-          isOwner: prod.isOwner,
-          sellerId: prod.sellerId ?? seller.userId,
-          sellerName: prod.displaySellerName,
-          sellerAvatarUrl: prod.sellerAvatarUrl ?? seller.avatarUrl,
-          onTap: () => context.push(AppRoutes.productDetailPath(prod.id)),
-        );
-      },
+    return CustomScrollView(
+      slivers: [
+        if (inStockProducts.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                childAspectRatio: 0.70,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, idx) {
+                  final prod = inStockProducts[idx];
+                  return RetroProductCard(
+                    id: prod.id,
+                    title: prod.displayTitle,
+                    price: prod.price,
+                    condition: prod.condition,
+                    categoryName: prod.categoryName,
+                    primaryImageUrl: prod.primaryImageUrl,
+                    isLiked: prod.isFavorited,
+                    isOwner: prod.isOwner,
+                    isSoldOut: false,
+                    showListingTypeBadge: true,
+                    isAuction: false,
+                    sellerId: prod.sellerId ?? seller.userId,
+                    sellerName: prod.displaySellerName,
+                    sellerAvatarUrl: prod.sellerAvatarUrl ?? seller.avatarUrl,
+                    onTap: () =>
+                        context.push(AppRoutes.productDetailPath(prod.id)),
+                  );
+                },
+                childCount: inStockProducts.length,
+              ),
+            ),
+          )
+        else
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceCard,
+                  borderRadius: DesignTokens.borderRadiusLg,
+                  border: Border.all(color: AppColors.borderWarm),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.inventory_2_outlined,
+                      color: AppColors.textMuted,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Hiện tại các sản phẩm của tiệm đều đã bán hết.',
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (soldOutProducts.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Material(
+                color: AppColors.surfaceCard,
+                borderRadius: DesignTokens.borderRadiusLg,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const Key('storefront_sold_out_dropdown_toggle'),
+                  onTap: () {
+                    setState(() {
+                      _showSoldOutSection = !_showSoldOutSection;
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: DesignTokens.borderRadiusLg,
+                      border: Border.all(color: AppColors.borderWarm),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: AppColors.creamBadgeSoft,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: AppColors.creamBadgeBorder,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 16,
+                            color: AppColors.pineDeep,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            'Xem sản phẩm hết hàng',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.pineDeep,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceSection,
+                            borderRadius: DesignTokens.borderRadiusFull,
+                            border: Border.all(color: AppColors.borderWarm),
+                          ),
+                          child: Text(
+                            '${soldOutProducts.length}',
+                            style: AppTypography.caption.copyWith(
+                              color: AppColors.textMuted,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        AnimatedRotation(
+                          turns: _showSoldOutSection ? 0.5 : 0.0,
+                          duration: const Duration(milliseconds: 220),
+                          child: const Icon(
+                            Icons.keyboard_arrow_down,
+                            color: AppColors.pineDeep,
+                            size: 22,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (_showSoldOutSection)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  childAspectRatio: 0.70,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, idx) {
+                    final prod = soldOutProducts[idx];
+                    return RetroProductCard(
+                      id: prod.id,
+                      title: prod.displayTitle,
+                      price: prod.price,
+                      condition: prod.condition,
+                      categoryName: prod.categoryName,
+                      primaryImageUrl: prod.primaryImageUrl,
+                      isLiked: prod.isFavorited,
+                      isOwner: prod.isOwner,
+                      isSoldOut: true,
+                      sellerId: prod.sellerId ?? seller.userId,
+                      sellerName: prod.displaySellerName,
+                      sellerAvatarUrl: prod.sellerAvatarUrl ?? seller.avatarUrl,
+                      onTap: () =>
+                          context.push(AppRoutes.productDetailPath(prod.id)),
+                    );
+                  },
+                  childCount: soldOutProducts.length,
+                ),
+              ),
+            ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 20)),
+      ],
     );
   }
 
@@ -418,21 +609,44 @@ class _PublicSellerStorefrontScreenState
       );
     }
 
-    return ListView.separated(
+    return GridView.builder(
       padding: const EdgeInsets.all(16),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        childAspectRatio: 0.62,
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 10,
+      ),
       itemCount: seller.auctions.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 12),
       itemBuilder: (context, idx) {
         final auc = seller.auctions[idx];
         return RetroAuctionCard(
           id: auc.id,
           title: auc.title,
           currentBid: auc.currentBid,
+          startingPrice: auc.startingPrice,
           bidCount: auc.bidCount,
+          watchCount: auc.watchCount,
+          startsAt: auc.startsAt,
           endsAt: auc.endsAt,
           primaryImageUrl: auc.primaryImageUrl,
+          categoryName: auc.categoryName,
           status: auc.status,
-          onTap: () => context.push(AppRoutes.auctionRoomPath(auc.id)),
+          extendedCount: auc.extendedCount,
+          isOwner: auc.isOwner,
+          showAuctionTypeBadge: true,
+          onTap: () {
+            if (auc.id > 0) {
+              context.push(AppRoutes.auctionRoomPath(auc.id));
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Phiên đấu giá hiện chưa khả dụng.'),
+                  backgroundColor: AppColors.statusWarning,
+                ),
+              );
+            }
+          },
         );
       },
     );
@@ -461,22 +675,20 @@ class _PublicSellerStorefrontScreenState
       itemCount: seller.soldListings.length,
       itemBuilder: (context, idx) {
         final prod = seller.soldListings[idx];
-        return Opacity(
-          opacity: 0.72,
-          child: RetroProductCard(
-            id: prod.id,
-            title: prod.displayTitle,
-            price: prod.price,
-            condition: prod.condition,
-            categoryName: prod.categoryName,
-            primaryImageUrl: prod.primaryImageUrl,
-            isLiked: prod.isFavorited,
-            isOwner: prod.isOwner,
-            sellerId: prod.sellerId ?? seller.userId,
-            sellerName: prod.displaySellerName,
-            sellerAvatarUrl: prod.sellerAvatarUrl ?? seller.avatarUrl,
-            onTap: () => context.push(AppRoutes.productDetailPath(prod.id)),
-          ),
+        return RetroProductCard(
+          id: prod.id,
+          title: prod.displayTitle,
+          price: prod.price,
+          condition: prod.condition,
+          categoryName: prod.categoryName,
+          primaryImageUrl: prod.primaryImageUrl,
+          isLiked: prod.isFavorited,
+          isOwner: prod.isOwner,
+          isSoldOut: true,
+          sellerId: prod.sellerId ?? seller.userId,
+          sellerName: prod.displaySellerName,
+          sellerAvatarUrl: prod.sellerAvatarUrl ?? seller.avatarUrl,
+          onTap: () => context.push(AppRoutes.productDetailPath(prod.id)),
         );
       },
     );

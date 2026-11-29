@@ -1,4 +1,5 @@
 import '../../../core/utils/safe_json_parser.dart';
+import '../../seller/models/seller_product_item_model.dart';
 import 'product_image_model.dart';
 import 'product_summary_model.dart';
 
@@ -216,6 +217,7 @@ class ProductDetailModel {
   final int favoriteCount;
   final String primaryImageUrl;
   final List<ProductImageModel> images;
+  final int? rawSellerId;
   final ProductSellerInfo? seller;
   final ProductCategoryBrief? category;
   final ProductBrandBrief? brand;
@@ -251,6 +253,7 @@ class ProductDetailModel {
     this.favoriteCount = 0,
     required this.primaryImageUrl,
     this.images = const [],
+    this.rawSellerId,
     this.seller,
     this.category,
     this.brand,
@@ -265,6 +268,59 @@ class ProductDetailModel {
     this.legOpening,
     this.material,
   });
+
+  int? get sellerId => seller?.id ?? rawSellerId;
+
+  bool get isAuction =>
+      listingType.toUpperCase() == 'AUCTION' ||
+      (activeAuction != null && activeAuction!.id > 0);
+
+  int get stockQuantity => availableQuantity;
+
+  bool get isSoldOut {
+    final normalized = status.trim().toUpperCase();
+    return normalized == 'SOLD' ||
+        normalized == 'SOLD_OUT' ||
+        availableQuantity <= 0;
+  }
+
+  /// Converts this detail snapshot into a [SellerProductItemModel] to pre-fill
+  /// the product edit form without an extra loading flicker.
+  SellerProductItemModel toSellerProductItemModel() {
+    final urls = <String>[];
+    if (primaryImageUrl.trim().isNotEmpty) {
+      urls.add(primaryImageUrl.trim());
+    }
+    for (final img in images) {
+      final url = img.imageUrl.trim();
+      if (url.isNotEmpty && !urls.contains(url)) {
+        urls.add(url);
+      }
+    }
+    return SellerProductItemModel(
+      id: id,
+      productCode: productCode,
+      title: title,
+      slug: slug,
+      price: price,
+      listingType: listingType,
+      condition: condition,
+      defectInfo: defectInfo,
+      description: description,
+      status: status,
+      availableQuantity: availableQuantity,
+      totalQuantity: totalQuantity,
+      primaryImageUrl: primaryImageUrl.trim().isNotEmpty ? primaryImageUrl.trim() : null,
+      imageUrls: urls,
+      rejectionReason: rejectionReason,
+      categoryId: category?.id,
+      categoryName: category?.name,
+      brandId: brand?.id,
+      brandName: brand?.name,
+      startingPrice: activeAuction?.startingPrice,
+      auctionEndsAt: activeAuction?.auctionEndsAt,
+    );
+  }
 
   /// Human-readable product title avoiding raw technical codes like `prd_...`.
   String get displayTitle {
@@ -372,10 +428,14 @@ class ProductDetailModel {
       status: SafeJsonParser.toStringValue(data['status'], defaultValue: 'APPROVED'),
       rejectionReason: SafeJsonParser.toNullableString(data['rejection_reason']),
       totalQuantity: SafeJsonParser.toInt(data['total_quantity'], defaultValue: 1),
-      availableQuantity: SafeJsonParser.toInt(data['available_quantity'], defaultValue: 1),
+      availableQuantity: SafeJsonParser.toInt(
+        data['stock_quantity'] ?? data['available_quantity'],
+        defaultValue: 1,
+      ),
       favoriteCount: SafeJsonParser.toInt(data['favorite_count']),
       primaryImageUrl: primaryUrl,
       images: parsedImages,
+      rawSellerId: SafeJsonParser.toNullableInt(data['seller_id']),
       seller: data['seller'] is Map<String, dynamic>
           ? ProductSellerInfo.fromJson(data['seller'] as Map<String, dynamic>)
           : null,
@@ -439,6 +499,7 @@ class ProductDetailModel {
       favoriteCount: favoriteCount ?? this.favoriteCount,
       primaryImageUrl: primaryImageUrl,
       images: images,
+      rawSellerId: rawSellerId,
       seller: seller,
       category: category,
       brand: brand,

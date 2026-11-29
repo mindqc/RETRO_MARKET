@@ -160,6 +160,7 @@ class _PurchaseOrderDetailScreenState
           shippingFee: order.shippingFee,
           customBuyerProtectionFee: order.buyerProtectionFee,
           showSellerNetAmount: false,
+          showEscrowNotice: false,
         ),
         const SizedBox(height: DesignTokens.spaceMd),
         _buildEscrowSecurityCard(order),
@@ -424,7 +425,7 @@ class _PurchaseOrderDetailScreenState
           const SizedBox(height: 8),
           _buildStateRow('Trạng thái thanh toán', order.paymentStatus),
           const SizedBox(height: 8),
-          _buildStateRow('Quỹ ký quỹ Escrow', order.escrowStatus),
+          _buildStateRow('Tạm giữ tiền an toàn', order.escrowStatus),
           const SizedBox(height: 8),
           _buildStateRow('Trạng thái khiếu nại', order.disputeStatus),
         ],
@@ -781,7 +782,7 @@ class _PurchaseOrderDetailScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Cam Kết Bảo Vệ Escrow izithrift',
+                  'izithrift Đảm Bảo',
                   style: TextStyle(
                     fontWeight: FontWeight.w800,
                     color: AppColors.pineDeep,
@@ -790,7 +791,7 @@ class _PurchaseOrderDetailScreenState
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  'Tiền hàng của bạn được bảo vệ trung gian và chỉ giải ngân cho Người bán khi bạn bấm xác nhận đã nhận hàng hoặc hết thời gian chờ tự động hoàn thành mà không có khiếu nại.',
+                  'Tiền hàng của bạn được tạm giữ tiền an toàn và chỉ chuyển cho Người bán khi bạn bấm xác nhận đã nhận hàng hoặc hết thời gian chờ tự động hoàn thành mà không có khiếu nại.',
                   style: AppTypography.caption.copyWith(
                     color: AppColors.pineBanner,
                     height: 1.45,
@@ -993,7 +994,7 @@ class _PurchaseOrderDetailScreenState
           borderRadius: DesignTokens.borderRadiusBanner,
         ),
         title: Text(
-          'Xác nhận nhận hàng & Giải ngân Escrow?',
+          'Xác nhận nhận hàng & Chuyển tiền cho shop?',
           style: AppTypography.headingSmall.copyWith(color: AppColors.pineDeep),
         ),
         content: Text(

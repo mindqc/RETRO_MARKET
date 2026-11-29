@@ -101,7 +101,7 @@ class _OpenDisputeScreenState extends ConsumerState<OpenDisputeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Cơ chế Đóng Băng Quỹ Escrow (DEC-03)',
+                            'Cơ chế izithrift Đảm Bảo — Khóa tạm giữ tiền',
                             style: AppTypography.labelStrong.copyWith(
                               fontSize: 13.5,
                               color: AppColors.creamBadgeText,
@@ -109,7 +109,7 @@ class _OpenDisputeScreenState extends ConsumerState<OpenDisputeScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Khi bạn gửi yêu cầu, toàn bộ tiền đơn hàng sẽ được ĐÓNG BĂNG (FROZEN) tại quỹ Escrow izithrift. Thời hạn tự động giải ngân sẽ tạm dừng cho đến khi hai bên đối chất hoặc Admin phân xử.',
+                            'Khi bạn gửi yêu cầu, toàn bộ tiền đơn hàng sẽ được tạm khóa trong hệ thống Tạm giữ tiền an toàn của izithrift Đảm Bảo. Thời hạn tự động chuyển tiền sẽ tạm dừng cho đến khi hai bên đối chất hoặc Admin phân xử.',
                             style: AppTypography.caption.copyWith(
                               color: AppColors.creamBadgeText,
                               height: 1.45,
@@ -383,7 +383,7 @@ class _OpenDisputeScreenState extends ConsumerState<OpenDisputeScreen> {
                   key: const Key('btn_submit_dispute'),
                   icon: const Icon(Icons.shield_outlined, size: 20),
                   label: const Text(
-                    'Gửi yêu cầu khiếu nại & Khóa Escrow',
+                    'Gửi yêu cầu khiếu nại & Tạm khóa tiền',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   style: ElevatedButton.styleFrom(
@@ -408,7 +408,7 @@ class _OpenDisputeScreenState extends ConsumerState<OpenDisputeScreen> {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  'Đã mở hồ sơ khiếu nại thành công! Tiền Escrow đã được khóa.',
+                                  'Đã mở hồ sơ khiếu nại thành công! Tiền đơn hàng đã được tạm khóa an toàn.',
                                 ),
                               ),
                             );

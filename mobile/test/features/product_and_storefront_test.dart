@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:izithrift/core/network/api_envelope.dart';
 import 'package:izithrift/core/network/dio_client.dart';
+import 'package:izithrift/core/router/app_routes.dart';
 import 'package:izithrift/core/services/secure_token_storage.dart';
 import 'package:izithrift/core/services/server_time_service.dart';
+import 'package:izithrift/core/theme/app_colors.dart';
 import 'package:izithrift/core/theme/seasonal_decor_provider.dart';
 import 'package:izithrift/core/widgets/price_breakdown_card.dart';
+import 'package:izithrift/core/widgets/retro_auction_card.dart';
 import 'package:izithrift/core/widgets/retro_product_card.dart';
 import 'package:izithrift/features/auth/models/user_model.dart';
 import 'package:izithrift/features/auth/repositories/auth_repository.dart';
@@ -475,15 +479,27 @@ void main() {
     });
 
     // -------------------------------------------------------------------------
-    // Test 3: Enforcing BR-AC-02 (Self-Transaction Forbidden)
+    // Test 3: Enforcing BR-AC-02 (Self-Transaction Forbidden & Edit Product CTA)
     // -------------------------------------------------------------------------
-    testWidgets('3. Enforce BR-AC-02: When isOwner is true, buy and add to cart buttons are hidden and owner management banner is displayed', (tester) async {
+    testWidgets('3. Enforce BR-AC-02: When isOwner is true or sellerId matches currentUser.id, buy/cart buttons are hidden and Chỉnh sửa sản phẩm button is displayed', (tester) async {
       final mockRepo = MockHomeCatalogRepository();
-      mockRepo.stubProduct = (await mockRepo.fetchProductDetail(201)).copyWith(isOwner: true);
+      // Even if backend flag isOwner is false, seller.id == currentUser.id (10) must identify own product
+      mockRepo.stubProduct = (await mockRepo.fetchProductDetail(201)).copyWith(isOwner: false);
+      final fakeAuthOwner = FakeAuthViewModel(
+        fakeAuthenticated: true,
+        fakeUser: const UserModel(
+          id: 10,
+          email: 'owner@izithrift.vn',
+          displayName: 'Tiệm Đồ Si Chú Bảy',
+          role: 'registered_user',
+          status: 'ACTIVE',
+        ),
+      );
 
       final container = ProviderContainer(
         overrides: [
           homeCatalogRepositoryProvider.overrideWithValue(mockRepo),
+          authViewModelProvider.overrideWith((ref) => fakeAuthOwner),
         ],
       );
       addTearDown(container.dispose);
@@ -503,10 +519,10 @@ void main() {
       expect(find.text('Thêm vào giỏ'), findsNothing);
       expect(find.text('Mua ngay'), findsNothing);
 
-      // Owner restriction banner must be displayed
-      expect(find.text('Đây là sản phẩm của bạn'), findsOneWidget);
-      expect(find.text('Bạn không thể mua hàng của chính mình (BR-AC-02).'), findsOneWidget);
-      expect(find.text('Quản lý'), findsOneWidget);
+      // Edit product button must be displayed
+      expect(find.byKey(const Key('btn_edit_own_product')), findsOneWidget);
+      expect(find.text('Chỉnh sửa sản phẩm'), findsOneWidget);
+      expect(AppColors.canvasParchment, const Color(0xFFFAFAFA));
     });
 
     // -------------------------------------------------------------------------
@@ -649,11 +665,27 @@ void main() {
       expect(find.text('Trust 98/100'), findsOneWidget);
       expect(find.text('+ Theo dõi'), findsOneWidget);
 
-      // Verify 4 Tab labels
+      // Verify 4 Tab labels & 'Đang bán' badge on fixed-price items
       expect(find.text('Đang bán (1)'), findsOneWidget);
       expect(find.text('Đấu giá (1)'), findsOneWidget);
       expect(find.text('Đã bán (1)'), findsOneWidget);
       expect(find.text('Đánh giá (38)'), findsOneWidget);
+      expect(find.text('Đang bán'), findsOneWidget);
+
+      // Verify collapsible 'Xem sản phẩm hết hàng' dropdown expands to show 'Bán hết' overlay
+      expect(find.text('Xem sản phẩm hết hàng'), findsOneWidget);
+      expect(find.text('Bán hết'), findsNothing);
+      await tester.tap(find.byKey(const Key('storefront_sold_out_dropdown_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('Bán hết'), findsOneWidget);
+
+      // Tap on 'Đấu giá (1)' tab -> renders RetroAuctionCard in bounded GridView without crashing
+      await tester.tap(find.text('Đấu giá (1)'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RetroAuctionCard), findsOneWidget);
+      expect(find.text('Đấu giá'), findsOneWidget);
+      expect(find.text('Đồng hồ cơ Seiko 5 Automatic 1978'), findsOneWidget);
+      expect(tester.takeException(), isNull);
 
       // Tap on 'Đánh giá' tab
       await tester.tap(find.text('Đánh giá (38)'));
@@ -663,6 +695,142 @@ void main() {
       expect(find.text('Thanh Tùng'), findsOneWidget);
       expect(find.text('Đã mua hàng'), findsOneWidget);
       expect(find.text('Áo da đẹp hơn mong đợi, form chuẩn vintage 90s, đóng gói cẩn thận!'), findsOneWidget);
+    });
+
+    // -------------------------------------------------------------------------
+    // Test 6c: Storefront separates auction items & routes taps to auction room vs product detail
+    // -------------------------------------------------------------------------
+    testWidgets('6c. Storefront cleanly separates auction items in JSON parsing and routes auction taps to auction room', (tester) async {
+      final parsedProfile = SellerPublicProfileModel.fromJson({
+        'seller': {
+          'id': 10,
+          'display_name': 'Tiệm Đồ Si Chú Bảy',
+          'shop_slug': 'tiem-chu-bay',
+        },
+        'products': [
+          {
+            'id': 501,
+            'product_code': 'PRD-501',
+            'title': 'Áo khoác da Bomber',
+            'slug': 'ao-khoac-da-bomber',
+            'listing_type': 'FIXED_PRICE',
+            'is_auction': false,
+            'condition': 'LIKE_NEW',
+            'price': 650000,
+            'available_quantity': 1,
+            'status': 'APPROVED',
+          },
+          {
+            'id': 502,
+            'product_code': 'PRD-502',
+            'title': 'Đồng hồ cơ Seiko 5 Automatic 1978',
+            'slug': 'dong-ho-seiko-5',
+            'listing_type': 'AUCTION',
+            'is_auction': true,
+            'auction_id': 601,
+            'auction_status': 'LIVE',
+            'condition': 'GOOD',
+            'price': 950000,
+            'available_quantity': 1,
+            'status': 'APPROVED',
+          },
+        ],
+        'auctions': [],
+      });
+
+      expect(parsedProfile.activeListings.length, 1);
+      expect(parsedProfile.activeListings.first.id, 501);
+      expect(parsedProfile.auctions.length, 1);
+      expect(parsedProfile.auctions.first.id, 601);
+
+      final mockSellerRepo = MockSellerStorefrontRepository();
+      String? pushedRoute;
+      final router = GoRouter(
+        initialLocation: AppRoutes.sellerStorefrontPath(10),
+        routes: [
+          GoRoute(
+            path: AppRoutes.sellerStorefront,
+            builder: (context, state) => const PublicSellerStorefrontScreen(sellerId: 10),
+          ),
+          GoRoute(
+            path: AppRoutes.auctionRoom,
+            builder: (context, state) {
+              pushedRoute = state.uri.toString();
+              return const Scaffold(body: Text('Auction Room Mock'));
+            },
+          ),
+          GoRoute(
+            path: AppRoutes.productDetail,
+            builder: (context, state) {
+              pushedRoute = state.uri.toString();
+              return const Scaffold(body: Text('Product Detail Mock'));
+            },
+          ),
+        ],
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          sellerStorefrontRepositoryProvider.overrideWithValue(mockSellerRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to 'Đấu giá (1)' tab and tap the auction card
+      await tester.tap(find.text('Đấu giá (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(RetroAuctionCard));
+      await tester.pumpAndSettle();
+
+      expect(pushedRoute, '/auctions/601');
+      expect(find.text('Auction Room Mock'), findsOneWidget);
+    });
+
+    // -------------------------------------------------------------------------
+    // Test 6b: Sold-out product detail renders disabled 'Đã bán hết' button
+    // -------------------------------------------------------------------------
+    testWidgets('6b. Sold-out ProductDetailScreen still opens details and replaces buy/cart buttons with disabled Đã bán hết button', (tester) async {
+      final mockRepo = MockHomeCatalogRepository();
+      mockRepo.stubProduct = (await mockRepo.fetchProductDetail(201)).copyWith(
+        availableQuantity: 0,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          homeCatalogRepositoryProvider.overrideWithValue(mockRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: ProductDetailScreen(productId: 201),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Product details are still viewable
+      expect(find.text('Áo khoác da cừu Vintage Bomber 1980s'), findsOneWidget);
+
+      // Add to cart & Buy now buttons are replaced by disabled 'Đã bán hết' button
+      expect(find.text('Thêm vào giỏ'), findsNothing);
+      expect(find.text('Mua ngay'), findsNothing);
+      final soldOutBtnFinder = find.byKey(const Key('btn_product_sold_out'));
+      expect(soldOutBtnFinder, findsOneWidget);
+      final soldOutBtn = tester.widget<ElevatedButton>(soldOutBtnFinder);
+      expect(soldOutBtn.onPressed, isNull);
     });
 
     // -------------------------------------------------------------------------

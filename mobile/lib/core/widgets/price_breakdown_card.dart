@@ -385,7 +385,7 @@ class _PriceBreakdownCardState extends State<PriceBreakdownCard> {
       value: VndFormatter.format(widget.buyerProtectionFee),
       icon: Icons.shield_outlined,
       tooltip: widget.showEscrowNotice
-          ? 'DEC-04: 6% giá trị hàng + 7.000đ phí giao dịch an toàn ký quỹ Escrow.'
+          ? '6% giá trị hàng + 7.000đ phí bảo vệ giao dịch izithrift Đảm Bảo.'
           : '6% giá trị hàng + 7.000đ phí bảo vệ quyền lợi người mua.',
     );
   }
@@ -518,8 +518,8 @@ class _PriceBreakdownCardState extends State<PriceBreakdownCard> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Tiền thanh toán được giữ trung gian tại '
-              'Escrow. Người bán chỉ nhận tiền sau khi '
+              'Tiền thanh toán được tạm giữ tiền an toàn qua '
+              'izithrift Đảm Bảo. Người bán chỉ nhận tiền sau khi '
               'đơn hàng hoàn tất theo quy trình của ứng dụng.',
               style: AppTypography.caption.copyWith(
                 color: AppColors.pineDeep,

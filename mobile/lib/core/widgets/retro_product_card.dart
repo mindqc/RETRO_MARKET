@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
@@ -26,6 +28,9 @@ class RetroProductCard extends StatelessWidget {
   final String? sellerAvatarUrl;
   final bool isOwner;
   final bool isLiked;
+  final bool isSoldOut;
+  final bool showListingTypeBadge;
+  final bool isAuction;
   final VoidCallback? onTap;
   final VoidCallback? onLikeToggle;
 
@@ -45,6 +50,9 @@ class RetroProductCard extends StatelessWidget {
     this.sellerAvatarUrl,
     this.isOwner = false,
     this.isLiked = false,
+    this.isSoldOut = false,
+    this.showListingTypeBadge = false,
+    this.isAuction = false,
     this.onTap,
     this.onLikeToggle,
   });
@@ -96,8 +104,48 @@ class RetroProductCard extends StatelessWidget {
                           productId: id,
                           fit: BoxFit.cover,
                         ),
-                        // Top-left category tag or verification emblem
-                        if (categoryName != null &&
+                        // Top-left listing type badge (storefront) or category/verification tag
+                        if (showListingTypeBadge)
+                          Positioned(
+                            top: 5,
+                            left: 5,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isAuction
+                                    ? AppColors.ctaTerracotta
+                                    : AppColors.pineDeep,
+                                borderRadius: DesignTokens.borderRadiusFull,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isAuction
+                                        ? Icons.timer_outlined
+                                        : Icons.sell_outlined,
+                                    size: 10,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    isAuction ? 'Đấu giá' : 'Đang bán',
+                                    style: const TextStyle(
+                                      fontFamily: AppTypography.fontBody,
+                                      fontSize: 9.4,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else if (categoryName != null &&
                             categoryName!.trim().isNotEmpty)
                           Positioned(
                             top: 5,
@@ -207,6 +255,47 @@ class RetroProductCard extends StatelessWidget {
                               ),
                             ),
                           ),
+                        if (isSoldOut) ...[
+                          Positioned.fill(
+                            child: ClipRect(
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(
+                                  sigmaX: 1.8,
+                                  sigmaY: 1.8,
+                                ),
+                                child: Container(
+                                  color: Colors.black.withValues(alpha: 0.28),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: Container(
+                              width: 68,
+                              height: 68,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.74),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.28),
+                                  width: 1,
+                                ),
+                              ),
+                              child: const Text(
+                                'Bán hết',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: AppTypography.fontBody,
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

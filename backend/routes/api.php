@@ -79,12 +79,21 @@ Route::prefix('v1')->group(function () {
     });
 
     // 5. Seller Product Management Routes (P6-04)
+    Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
+        Route::put('/products/{id}', [SellerProductController::class, 'update'])
+            ->middleware('throttle:transactional');
+        Route::patch('/products/{id}', [SellerProductController::class, 'update'])
+            ->middleware('throttle:transactional');
+    });
+
     Route::middleware(['auth:sanctum', 'active.user'])->prefix('seller')->group(function () {
         Route::get('/dashboard', [SellerProductController::class, 'dashboard']);
         Route::get('/products', [SellerProductController::class, 'index']);
         Route::post('/products', [SellerProductController::class, 'store'])
             ->middleware('throttle:transactional');
         Route::put('/products/{id}', [SellerProductController::class, 'update'])
+            ->middleware('throttle:transactional');
+        Route::patch('/products/{id}', [SellerProductController::class, 'update'])
             ->middleware('throttle:transactional');
         Route::post('/products/{id}', [SellerProductController::class, 'update'])
             ->middleware('throttle:transactional');

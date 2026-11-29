@@ -162,8 +162,8 @@ void main() {
       expect(find.text('37.000đ'), findsOneWidget);
       // Verify total
       expect(find.text('537.000đ'), findsOneWidget);
-      // Verify Escrow notice
-      expect(find.textContaining('Tiền thanh toán được giữ trung gian tại Escrow'), findsOneWidget);
+      // Verify payment protection notice
+      expect(find.textContaining('tạm giữ tiền an toàn qua izithrift Đảm Bảo'), findsOneWidget);
       // Verify seller net amount row
       expect(find.text('Thực nhận của người bán'), findsOneWidget);
     });

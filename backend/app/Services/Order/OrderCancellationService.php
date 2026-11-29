@@ -436,7 +436,7 @@ class OrderCancellationService
             return;
         }
 
-        $items = $order->items ?? OrderItem::where('order_id', $order->id)->get();
+        $items = OrderItem::where('order_id', $order->id)->get();
         $productIds = $items->pluck('product_id')->unique()->sort()->values()->all();
 
         if (empty($productIds)) {
@@ -454,12 +454,14 @@ class OrderCancellationService
             /** @var Product|null $product */
             $product = $products->get($item->product_id);
             if ($product) {
+                $restoreQty = max(1, (int) $item->quantity);
+                $maxQty = max((int) $product->total_quantity, (int) $product->available_quantity);
                 $product->available_quantity = min(
-                    (int) $product->total_quantity,
-                    (int) $product->available_quantity + (int) $item->quantity
+                    $maxQty,
+                    (int) $product->available_quantity + $restoreQty
                 );
                 $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
-                if ($status === 'SOLD' && $product->available_quantity > 0) {
+                if ($status === 'SOLD' && (int) $product->available_quantity > 0) {
                     $product->status = ProductStatus::APPROVED;
                 }
                 $product->save();

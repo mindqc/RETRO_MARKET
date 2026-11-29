@@ -16,6 +16,7 @@ class SellerProductItemModel {
   final int availableQuantity;
   final int totalQuantity;
   final String? primaryImageUrl;
+  final List<String> imageUrls;
   final String? rejectionReason;
   final bool canRelist;
   final int? categoryId;
@@ -44,6 +45,7 @@ class SellerProductItemModel {
     this.availableQuantity = 1,
     this.totalQuantity = 1,
     this.primaryImageUrl,
+    this.imageUrls = const [],
     this.rejectionReason,
     this.canRelist = false,
     this.categoryId,
@@ -61,13 +63,33 @@ class SellerProductItemModel {
     String? imgUrl = SafeJsonParser.toNullableString(
       json['primary_image_url'] ?? json['image_url'],
     );
-    if (imgUrl == null &&
-        json['images'] is List &&
-        (json['images'] as List).isNotEmpty) {
-      final first = (json['images'] as List).first;
-      if (first is Map<String, dynamic>) {
-        imgUrl = SafeJsonParser.toNullableString(first['image_url']);
+    final rawPrimary = json['primary_image'];
+    if (imgUrl == null && rawPrimary is Map) {
+      imgUrl = SafeJsonParser.toNullableString(
+        rawPrimary['image_url'] ?? rawPrimary['url'],
+      );
+    } else if (imgUrl == null && rawPrimary is String && rawPrimary.trim().isNotEmpty) {
+      imgUrl = rawPrimary.trim();
+    }
+
+    final List<String> parsedImageUrls = [];
+    if (json['images'] is List) {
+      for (final item in (json['images'] as List)) {
+        String? url;
+        if (item is Map) {
+          url = SafeJsonParser.toNullableString(item['image_url'] ?? item['url']);
+        } else if (item is String && item.trim().isNotEmpty) {
+          url = item.trim();
+        }
+        if (url != null && url.isNotEmpty && !parsedImageUrls.contains(url)) {
+          parsedImageUrls.add(url);
+        }
       }
+    }
+    if (imgUrl == null && parsedImageUrls.isNotEmpty) {
+      imgUrl = parsedImageUrls.first;
+    } else if (imgUrl != null && !parsedImageUrls.contains(imgUrl)) {
+      parsedImageUrls.insert(0, imgUrl);
     }
 
     int? catId = SafeJsonParser.toNullableInt(json['category_id']);
@@ -148,14 +170,15 @@ class SellerProductItemModel {
       description: SafeJsonParser.toNullableString(json['description']),
       status: rawStatus,
       availableQuantity: SafeJsonParser.toInt(
-        json['available_quantity'],
+        json['stock_quantity'] ?? json['available_quantity'],
         defaultValue: 1,
       ),
       totalQuantity: SafeJsonParser.toInt(
-        json['total_quantity'],
+        json['total_quantity'] ?? json['stock_quantity'] ?? json['available_quantity'],
         defaultValue: 1,
       ),
       primaryImageUrl: imgUrl,
+      imageUrls: parsedImageUrls,
       rejectionReason: SafeJsonParser.toNullableString(
         json['rejection_reason'],
       ),
@@ -192,6 +215,7 @@ class SellerProductItemModel {
       availableQuantity: availableQuantity ?? this.availableQuantity,
       totalQuantity: totalQuantity,
       primaryImageUrl: primaryImageUrl,
+      imageUrls: imageUrls,
       rejectionReason: rejectionReason ?? this.rejectionReason,
       canRelist: canRelist ?? this.canRelist,
       categoryId: categoryId,

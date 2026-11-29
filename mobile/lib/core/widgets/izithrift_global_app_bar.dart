@@ -191,7 +191,7 @@ class IzithriftGlobalAppBar extends ConsumerWidget
                 ref,
                 featureTitle: 'Đăng nhập để mở giỏ hàng',
                 description:
-                    'Xem các món đồ vintage bạn đã chọn và tiến hành thanh toán an toàn qua Escrow.',
+                    'Xem các món đồ vintage bạn đã chọn và tiến hành thanh toán cùng izithrift Đảm Bảo.',
                 icon: Icons.shopping_cart_outlined,
                 intendedTarget: const PendingNavigationTarget(
                   route: AppRoutes.cart,

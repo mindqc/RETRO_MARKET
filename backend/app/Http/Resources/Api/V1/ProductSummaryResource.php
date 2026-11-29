@@ -9,17 +9,44 @@ class ProductSummaryResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $statusValue = $this->status?->value ?? (string) $this->status;
+        $availableQty = (int) $this->available_quantity;
+
+        $auction = null;
+        if ($this->relationLoaded('activeAuction') && $this->activeAuction) {
+            $auction = $this->activeAuction;
+        } elseif ($this->relationLoaded('latestAuction') && $this->latestAuction) {
+            $auction = $this->latestAuction;
+        }
+
+        $auctionStatus = $auction ? ($auction->status?->value ?? (string) $auction->status) : null;
+        $isAuction = strtoupper((string) $this->listing_type) === 'AUCTION' || $auction !== null;
+
         return [
             'id' => $this->id,
             'product_code' => $this->product_code,
             'title' => $this->title,
             'slug' => $this->slug,
             'listing_type' => $this->listing_type,
+            'is_auction' => $isAuction,
+            'auction_id' => $auction?->id,
+            'auction_status' => $auctionStatus,
+            'active_auction' => $auction ? [
+                'id' => $auction->id,
+                'auction_code' => $auction->auction_code,
+                'starting_price' => (float) $auction->starting_price,
+                'current_highest_bid' => (float) ($auction->current_highest_bid ?? $auction->starting_price),
+                'bid_count' => (int) $auction->bid_count,
+                'auction_ends_at' => $auction->auction_ends_at?->toIso8601String(),
+                'status' => $auctionStatus,
+            ] : null,
             'condition' => $this->condition?->value ?? (string) $this->condition,
             'price' => (float) $this->price,
-            'available_quantity' => (int) $this->available_quantity,
+            'available_quantity' => $availableQty,
+            'stock_quantity' => $availableQty,
             'favorite_count' => (int) $this->favorite_count,
-            'status' => $this->status?->value ?? (string) $this->status,
+            'status' => $statusValue,
+            'is_sold_out' => ($statusValue === 'SOLD' || $availableQty <= 0),
             'is_favorited' => (bool) ($this->is_favorited ?? false),
             'is_owner' => (bool) ($this->is_owner ?? false),
             'primary_image' => $this->primaryImage ? [

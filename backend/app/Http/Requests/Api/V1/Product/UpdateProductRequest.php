@@ -22,11 +22,14 @@ class UpdateProductRequest extends FormRequest
             'defect_info' => ['sometimes', 'string', 'regex:/\S/'],
             'price' => ['sometimes', 'numeric', 'gt:0'],
             'total_quantity' => ['nullable', 'integer', 'min:1'],
+            'stock_quantity' => ['nullable', 'integer', 'min:1'],
+            'available_quantity' => ['nullable', 'integer', 'min:1'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
             'submit_for_review' => ['nullable', 'boolean'],
             'images' => ['nullable', 'array', 'max:8'],
             'images.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
-            'image_urls' => ['nullable', 'array'],
-            'image_urls.*' => ['string'],
+            'image_urls' => ['nullable', 'array', 'max:8'],
+            'image_urls.*' => ['string', 'max:2048', 'regex:/^(https?:\/\/|\/)/i'],
         ];
     }
 

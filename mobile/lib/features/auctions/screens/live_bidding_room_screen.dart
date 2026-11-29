@@ -972,7 +972,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           const SizedBox(height: 6),
           _buildRuleRow(
             Icons.shield_outlined,
-            'Tiền thanh toán được bảo vệ bởi ký quỹ Escrow cho đến khi bạn nhận hàng đúng mô tả.',
+            'Tiền thanh toán được bảo vệ bởi izithrift Đảm Bảo (Tạm giữ tiền an toàn) cho đến khi bạn nhận hàng đúng mô tả.',
           ),
         ],
       ),

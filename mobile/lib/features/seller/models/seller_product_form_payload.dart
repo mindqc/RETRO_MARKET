@@ -109,17 +109,17 @@ class SellerProductFormPayload {
   }
 
   Map<String, dynamic> toMap() {
+    final resolvedQty = listingType.toUpperCase() == 'AUCTION'
+        ? 1
+        : availableQuantity;
     final map = <String, dynamic>{
       'title': title.trim(),
       'category_id': categoryId,
       'listing_type': listingType,
       'price': price,
-      'total_quantity': listingType.toUpperCase() == 'AUCTION'
-          ? 1
-          : availableQuantity,
-      'available_quantity': listingType.toUpperCase() == 'AUCTION'
-          ? 1
-          : availableQuantity,
+      'total_quantity': resolvedQty,
+      'available_quantity': resolvedQty,
+      'stock_quantity': resolvedQty,
       'condition': condition.toUpperCase(),
       'defect_info': defectInfo.trim(),
       'submit_for_review': submitForReview,

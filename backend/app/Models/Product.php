@@ -114,6 +114,11 @@ class Product extends Model
         return $this->hasOne(Auction::class, 'product_id')->whereIn('status', ['SCHEDULED', 'LIVE']);
     }
 
+    public function latestAuction(): HasOne
+    {
+        return $this->hasOne(Auction::class, 'product_id')->latestOfMany('id');
+    }
+
     public function favorites(): HasMany
     {
         return $this->hasMany(Favorite::class, 'product_id');

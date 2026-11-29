@@ -78,9 +78,18 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     super.dispose();
   }
 
+  bool _isOwnProduct(ProductDetailModel product, int? currentUserId) {
+    return product.isOwner ||
+        (currentUserId != null &&
+            product.sellerId != null &&
+            product.sellerId == currentUserId);
+  }
+
   @override
   Widget build(BuildContext context) {
     final viewModel = ref.watch(productDetailViewModelProvider);
+    final authVM = ref.watch(authViewModelProvider);
+    final currentUserId = authVM.currentUser?.id;
     final state = viewModel.state;
 
     return Scaffold(
@@ -132,10 +141,11 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
           errorMessage: msg,
           onRetry: () => viewModel.loadProductDetail(widget.productId),
         ),
-        success: (product) => _buildProductContent(context, product, viewModel),
+        success: (product) =>
+            _buildProductContent(context, product, viewModel, currentUserId),
       ),
       bottomNavigationBar: state.data != null
-          ? _buildBottomActionBar(context, state.data!, viewModel)
+          ? _buildBottomActionBar(context, state.data!, viewModel, currentUserId)
           : null,
     );
   }
@@ -144,7 +154,9 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     BuildContext context,
     ProductDetailModel product,
     ProductDetailViewModel viewModel,
+    int? currentUserId,
   ) {
+    final isOwnProduct = _isOwnProduct(product, currentUserId);
     final images = product.images.isNotEmpty
         ? product.images
         : [
@@ -212,10 +224,10 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                       const SizedBox(width: 8),
                       _buildMetaChip(
                         Icons.inventory_2_outlined,
-                        product.availableQuantity > 0
+                        !product.isSoldOut
                             ? 'Còn ${product.availableQuantity} sản phẩm'
-                            : 'Hết hàng',
-                        color: product.availableQuantity > 0
+                            : 'Đã bán hết',
+                        color: !product.isSoldOut
                             ? AppColors.verifiedLeaf
                             : AppColors.priceCrimson,
                       ),
@@ -314,7 +326,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
               itemSubtotal: product.price,
               shippingFee: 25000,
               customBuyerProtectionFee: product.buyerProtectionFee,
-              showSellerNetAmount: product.isOwner,
+              showSellerNetAmount: isOwnProduct,
               showEscrowNotice: false,
               isCompact: true,
               collapsible: true,
@@ -578,9 +590,15 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                   sellerAvatarUrl: item.sellerAvatarUrl ?? seller?.avatarUrl,
                   isOwner: item.isOwner,
                   isLiked: item.isFavorited,
-                  onTap: () => context.push(
-                    AppRoutes.productDetailPath(item.id),
-                  ),
+                  onTap: () {
+                    if (item.isAuction &&
+                        item.auctionId != null &&
+                        item.auctionId! > 0) {
+                      context.push(AppRoutes.auctionRoomPath(item.auctionId!));
+                    } else {
+                      context.push(AppRoutes.productDetailPath(item.id));
+                    }
+                  },
                 ),
               );
             },
@@ -781,7 +799,13 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     BuildContext context,
     ProductDetailModel product,
     ProductDetailViewModel viewModel,
+    int? currentUserId,
   ) {
+    final bool isOwnProduct = _isOwnProduct(product, currentUserId);
+    final bool isActiveAuction = product.isAuction &&
+        product.activeAuction != null &&
+        product.activeAuction!.id > 0;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: BoxDecoration(
@@ -792,143 +816,165 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
       ),
       child: SafeArea(
         top: false,
-        child: product.isOwner
-            ? Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.priceCrimsonSoft,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.priceCrimsonBorder),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.info_outline_rounded,
-                      color: AppColors.priceCrimson,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Đây là sản phẩm của bạn',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                              color: AppColors.priceCrimson,
-                            ),
-                          ),
-                          Text(
-                            'Bạn không thể mua hàng của chính mình (BR-AC-02).',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: AppColors.textCharcoal,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.ctaTerracotta,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        shape: const StadiumBorder(),
-                      ),
-                      onPressed: () => context.push(AppRoutes.sellerListings),
-                      child: const Text(
-                        'Quản lý',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            : Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.pineDeep,
-                        side: const BorderSide(
-                          color: AppColors.pineBanner,
-                          width: 1.4,
-                        ),
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      onPressed: viewModel.isAddingToCart
-                          ? null
-                          : () => viewModel.addToCart(context),
-                      icon: viewModel.isAddingToCart
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.pineDeep,
-                              ),
-                            )
-                          : const Icon(Icons.add_shopping_cart_rounded,
-                              size: 18),
-                      label: const Text(
-                        'Thêm vào giỏ',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13.5,
-                        ),
-                      ),
+        child: isOwnProduct
+            ? SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  key: const Key('btn_edit_own_product'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.pineDeep,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  onPressed: () async {
+                    final updated = await context.push<bool>(
+                      AppRoutes.sellerEditListingPath(product.id),
+                      extra: product.toSellerProductItemModel(),
+                    );
+                    if (updated == true && mounted) {
+                      viewModel.loadProductDetail(widget.productId);
+                    }
+                  },
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text(
+                    'Chỉnh sửa sản phẩm',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
+                ),
+              )
+            : isActiveAuction
+                ? SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      key: const Key('btn_open_auction_room'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.ctaTerracotta,
                         foregroundColor: Colors.white,
+                        elevation: 0,
                         shape: const StadiumBorder(),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      onPressed: product.availableQuantity <= 0
-                          ? null
-                          : () {
-                              final authVM = ref.read(authViewModelProvider);
-                              if (!authVM.isAuthenticated) {
-                                viewModel.showGuestLoginPrompt(
-                                  context,
-                                  featureTitle: 'Đăng nhập để mua ngay',
-                                  description:
-                                      'Đăng nhập tài khoản izithrift để chọn số lượng, áp dụng bảo vệ người mua và thanh toán nhanh chóng.',
-                                  icon: Icons.shopping_cart_checkout_rounded,
-                                );
-                                return;
-                              }
-                              _showBuyNowQuantitySheet(
-                                context,
-                                product,
-                                viewModel,
-                              );
-                            },
-                      child: Text(
-                        product.availableQuantity > 0 ? 'Mua ngay' : 'Hết hàng',
-                        style: const TextStyle(
+                      onPressed: () => context.push(
+                        AppRoutes.auctionRoomPath(product.activeAuction!.id),
+                      ),
+                      icon: const Icon(Icons.gavel_rounded, size: 18),
+                      label: const Text(
+                        'Vào phòng đấu giá',
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14.5,
                         ),
                       ),
                     ),
+                  )
+                : product.isSoldOut
+                ? SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      key: const Key('btn_product_sold_out'),
+                      style: ElevatedButton.styleFrom(
+                        disabledBackgroundColor: AppColors.borderWarm,
+                        disabledForegroundColor: AppColors.textMuted,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onPressed: null,
+                      child: const Text(
+                        'Đã bán hết',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                    ),
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.pineDeep,
+                            side: const BorderSide(
+                              color: AppColors.pineBanner,
+                              width: 1.4,
+                            ),
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: viewModel.isAddingToCart
+                              ? null
+                              : () => viewModel.addToCart(context),
+                          icon: viewModel.isAddingToCart
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.pineDeep,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.add_shopping_cart_rounded,
+                                  size: 18,
+                                ),
+                          label: const Text(
+                            'Thêm vào giỏ',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.ctaTerracotta,
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: product.availableQuantity <= 0
+                              ? null
+                              : () {
+                                  final authVM =
+                                      ref.read(authViewModelProvider);
+                                  if (!authVM.isAuthenticated) {
+                                    viewModel.showGuestLoginPrompt(
+                                      context,
+                                      featureTitle: 'Đăng nhập để mua ngay',
+                                      description:
+                                          'Đăng nhập tài khoản izithrift để chọn số lượng, áp dụng bảo vệ người mua và thanh toán nhanh chóng.',
+                                      icon: Icons.shopping_cart_checkout_rounded,
+                                    );
+                                    return;
+                                  }
+                                  _showBuyNowQuantitySheet(
+                                    context,
+                                    product,
+                                    viewModel,
+                                  );
+                                },
+                          child: Text(
+                            product.availableQuantity > 0
+                                ? 'Mua ngay'
+                                : 'Đã bán hết',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
       ),
     );
   }
@@ -1067,17 +1113,17 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     ProductSellerInfo seller,
     ProductDetailModel product,
   ) async {
-    if (product.isOwner) {
+    final authVM = ref.read(authViewModelProvider);
+    if (_isOwnProduct(product, authVM.currentUser?.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Đây là gian hàng của bạn, không thể tự nhắn tin (BR-AC-02).'),
+          content: Text('Đây là gian hàng của bạn, không thể tự nhắn tin.'),
           backgroundColor: AppColors.statusDanger,
         ),
       );
       return;
     }
 
-    final authVM = ref.read(authViewModelProvider);
     if (!authVM.isAuthenticated) {
       ref.read(productDetailViewModelProvider).showGuestLoginPrompt(
         context,

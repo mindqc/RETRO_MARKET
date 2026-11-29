@@ -298,7 +298,7 @@ void main() {
       // Swipe to slide 3
       await tester.drag(find.byType(PageView), const Offset(-400, 0));
       await tester.pumpAndSettle();
-      expect(find.text('Bảo vệ người mua 100% qua Escrow'), findsOneWidget);
+      expect(find.text('izithrift Đảm Bảo 100% cho người mua'), findsOneWidget);
     });
   });
 

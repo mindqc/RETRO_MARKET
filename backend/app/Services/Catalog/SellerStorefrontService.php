@@ -5,6 +5,7 @@ namespace App\Services\Catalog;
 use App\Enums\ProductStatus;
 use App\Enums\UserStatus;
 use App\Exceptions\ResourceNotAvailableException;
+use App\Models\Auction;
 use App\Models\Product;
 use App\Models\Review;
 use App\Models\SellerFollow;
@@ -36,17 +37,52 @@ class SellerStorefrontService
 
         $productQuery = Product::query()
             ->where('seller_id', $sellerId)
-            ->with(['primaryImage', 'category', 'brand']);
+            ->with(['primaryImage', 'category', 'brand', 'activeAuction', 'latestAuction']);
 
-        // Strict BR-PR-02: Never expose DRAFT, PENDING_REVIEW, REJECTED, or HIDDEN products to public storefront
+        // Strict BR-PR-02: Never expose DRAFT, PENDING_REVIEW, REJECTED, HIDDEN, or ARCHIVED products to public storefront.
+        // Include both in-stock (APPROVED) and sold-out (SOLD) items by default so Shop UI can display active items and "Xem sản phẩm hết hàng".
         match (strtolower($tab)) {
-            'auction' => $productQuery->where('status', ProductStatus::APPROVED)->where('listing_type', 'AUCTION'),
-            'sold' => $productQuery->where('status', ProductStatus::SOLD),
-            'fixed_price' => $productQuery->where('status', ProductStatus::APPROVED)->where('listing_type', 'FIXED_PRICE'),
-            default => $productQuery->where('status', ProductStatus::APPROVED),
+            'auction' => $productQuery
+                ->where('status', ProductStatus::APPROVED)
+                ->where('listing_type', 'AUCTION'),
+            'sold', 'sold_out', 'out_of_stock' => $productQuery->where(function ($q) {
+                $q->where('status', ProductStatus::SOLD)
+                    ->orWhere(function ($q2) {
+                        $q2->where('status', ProductStatus::APPROVED)
+                            ->where('available_quantity', '<=', 0);
+                    });
+            }),
+            'in_stock', 'active' => $productQuery
+                ->where('status', ProductStatus::APPROVED)
+                ->where('available_quantity', '>', 0),
+            'fixed_price' => $productQuery
+                ->whereIn('status', [ProductStatus::APPROVED, ProductStatus::SOLD])
+                ->where('listing_type', 'FIXED_PRICE'),
+            default => $productQuery
+                ->whereIn('status', [ProductStatus::APPROVED, ProductStatus::SOLD]),
         };
 
-        $products = $productQuery->latest('id')->paginate($perPage);
+        $products = $productQuery
+            ->orderByRaw("CASE WHEN status = 'APPROVED' AND available_quantity > 0 THEN 0 ELSE 1 END ASC")
+            ->latest('id')
+            ->paginate($perPage);
+
+        $inStockCount = Product::query()
+            ->where('seller_id', $sellerId)
+            ->where('status', ProductStatus::APPROVED)
+            ->where('available_quantity', '>', 0)
+            ->count();
+
+        $soldOutCount = Product::query()
+            ->where('seller_id', $sellerId)
+            ->where(function ($q) {
+                $q->where('status', ProductStatus::SOLD)
+                    ->orWhere(function ($q2) {
+                        $q2->where('status', ProductStatus::APPROVED)
+                            ->where('available_quantity', '<=', 0);
+                    });
+            })
+            ->count();
 
         if ($viewer) {
             $favoritedIds = $viewer->favorites()->pluck('product_id')->flip()->toArray();
@@ -56,12 +92,22 @@ class SellerStorefrontService
             });
         }
 
+        $auctions = Auction::query()
+            ->where('seller_id', $sellerId)
+            ->whereIn('status', ['SCHEDULED', 'LIVE'])
+            ->with(['product.primaryImage', 'product.category', 'seller.sellerProfile', 'leadingBidder'])
+            ->orderBy('auction_ends_at', 'asc')
+            ->get();
+
         return [
             'seller' => $seller,
             'followers_count' => $followersCount,
             'is_following' => $isFollowing,
             'is_owner' => $isOwner,
+            'in_stock_count' => $inStockCount,
+            'sold_out_count' => $soldOutCount,
             'products' => $products,
+            'auctions' => $auctions,
         ];
     }
 

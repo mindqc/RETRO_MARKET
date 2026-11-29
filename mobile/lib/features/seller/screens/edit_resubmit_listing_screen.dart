@@ -991,20 +991,53 @@ class _EditResubmitListingScreenState
     SellerProductFormViewModel vm, {
     required bool submitForReview,
   }) async {
+    // Always sync all text controllers into ViewModel before submitting
+    vm.title = _titleController.text.trim();
+    vm.description = _descriptionController.text.trim();
+    vm.defectInfo = _defectController.text.trim();
+    vm.brandName = _brandController.text.trim();
+
+    if (vm.listingType == 'AUCTION') {
+      final parsedStart = double.tryParse(_startPriceController.text.trim());
+      if (parsedStart != null && parsedStart > 0) {
+        vm.startingPrice = parsedStart;
+        vm.price = parsedStart;
+      }
+      vm.quantity = 1;
+    } else {
+      final parsedPrice = double.tryParse(_priceController.text.trim());
+      if (parsedPrice != null) {
+        vm.price = parsedPrice;
+      }
+      final parsedQty = int.tryParse(_quantityController.text.trim());
+      if (parsedQty != null) {
+        vm.quantity = parsedQty;
+      }
+    }
+
     if (submitForReview) {
       if (!_formKey.currentState!.validate()) {
         return;
       }
     } else {
-      if (_titleController.text.trim().isEmpty) {
+      if (vm.title.length < 5) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Vui lòng nhập tên sản phẩm')),
+          const SnackBar(content: Text('Tên sản phẩm phải có ít nhất 5 ký tự')),
         );
         return;
       }
-      vm.title = _titleController.text.trim();
-      vm.description = _descriptionController.text.trim();
-      vm.defectInfo = _defectController.text.trim();
+      if (vm.price <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Giá sản phẩm phải lớn hơn 0')),
+        );
+        return;
+      }
+      if (vm.listingType != 'AUCTION' && vm.quantity < 1) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Số lượng tồn kho phải >= 1')),
+        );
+        return;
+      }
     }
 
     final res = await vm.submit(submitForReview: submitForReview);
@@ -1014,12 +1047,16 @@ class _EditResubmitListingScreenState
           SnackBar(
             content: Text(
               submitForReview
-                  ? 'Đã gửi duyệt lại sản phẩm "${res.title}". Lý do từ chối đã được xóa!'
-                  : 'Đã lưu thay đổi sản phẩm.',
+                  ? 'Đã gửi duyệt lại sản phẩm "${res.title}".'
+                  : 'Đã lưu thay đổi sản phẩm "${res.title}".',
             ),
           ),
         );
-        context.pushReplacement(AppRoutes.sellerListings);
+        if (!submitForReview && context.canPop()) {
+          context.pop(true);
+        } else {
+          context.pushReplacement(AppRoutes.sellerListings);
+        }
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

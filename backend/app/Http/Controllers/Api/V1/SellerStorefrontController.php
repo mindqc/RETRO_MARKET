@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\Api\V1\AuctionCardResource;
 use App\Http\Resources\Api\V1\ProductSummaryResource;
 use App\Http\Resources\Api\V1\ReviewResource;
 use App\Http\Resources\Api\V1\SellerPublicProfileResource;
@@ -39,7 +40,10 @@ class SellerStorefrontController extends Controller
             'followers_count' => $result['followers_count'],
             'is_following' => $result['is_following'],
             'is_owner' => $result['is_owner'],
+            'in_stock_count' => $result['in_stock_count'],
+            'sold_out_count' => $result['sold_out_count'],
             'products' => ProductSummaryResource::collection($paginator->items()),
+            'auctions' => AuctionCardResource::collection($result['auctions']),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'per_page' => $paginator->perPage(),

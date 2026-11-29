@@ -64,6 +64,8 @@ class CartService
                 'price' => (float) $product->price,
                 'quantity' => (int) $item->quantity,
                 'available_quantity' => (int) $product->available_quantity,
+                'stock_quantity' => (int) $product->available_quantity,
+                'is_sold_out' => ($productStatus === 'SOLD' || (int) $product->available_quantity <= 0),
                 'is_selected' => (bool) $item->is_selected,
                 'is_available' => $isAvailable,
                 'primary_image_url' => $product->primaryImage?->image_url,
@@ -102,12 +104,20 @@ class CartService
 
         // BR-AC-02: Self transaction forbidden
         if ($product->seller_id === $buyer->id) {
-            throw new SelfTransactionForbiddenException('Bạn không thể tự thêm sản phẩm của chính mình vào giỏ hàng (BR-AC-02).');
+            throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
         }
 
         $productStatus = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
-        if ($product->listing_type !== 'FIXED_PRICE' || $productStatus !== 'APPROVED') {
-            throw new InvalidStateTransitionException('Chỉ có thể thêm sản phẩm Giá cố định đã được duyệt vào giỏ hàng.');
+        if ($product->listing_type !== 'FIXED_PRICE') {
+            throw new InvalidStateTransitionException('Chỉ có thể thêm sản phẩm Giá cố định vào giỏ hàng.');
+        }
+
+        if ($productStatus === 'SOLD' || (int) $product->available_quantity <= 0) {
+            throw new ProductOutOfStockException('Sản phẩm đã bán hết');
+        }
+
+        if ($productStatus !== 'APPROVED') {
+            throw new InvalidStateTransitionException('Chỉ có thể thêm sản phẩm đã được duyệt vào giỏ hàng.');
         }
 
         $cart = Cart::firstOrCreate(['user_id' => $buyer->id]);
@@ -118,7 +128,7 @@ class CartService
         $currentQty = $existingItem ? $existingItem->quantity : 0;
         $targetQty = $currentQty + $quantity;
 
-        if ($product->available_quantity <= 0 || $targetQty > $product->available_quantity) {
+        if ($targetQty > (int) $product->available_quantity) {
             throw new ProductOutOfStockException("Sản phẩm '{$product->title}' không đủ tồn kho (Còn lại: {$product->available_quantity}).");
         }
 
@@ -144,6 +154,7 @@ class CartService
      * Update item quantity or selected state in cart.
      *
      * @throws ValidationException
+     * @throws SelfTransactionForbiddenException
      * @throws ProductOutOfStockException
      */
     public function updateItem(User $buyer, int $cartItemId, array $data): CartItem
@@ -151,14 +162,26 @@ class CartService
         $cart = Cart::firstOrCreate(['user_id' => $buyer->id]);
         $item = CartItem::where('cart_id', $cart->id)->where('id', $cartItemId)->firstOrFail();
 
+        $product = $item->product;
+        if ($product && $product->seller_id === $buyer->id) {
+            throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
+        }
+
         if (isset($data['quantity'])) {
             $qty = (int) $data['quantity'];
             if ($qty < 1) {
                 throw ValidationException::withMessages(['quantity' => ['Số lượng sản phẩm tối thiểu là 1.']]);
             }
 
-            $product = $item->product;
-            if ($qty > $product->available_quantity) {
+            if (! $product) {
+                throw new ProductOutOfStockException('Sản phẩm đã bán hết');
+            }
+
+            $productStatus = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
+            if ($productStatus === 'SOLD' || (int) $product->available_quantity <= 0) {
+                throw new ProductOutOfStockException('Sản phẩm đã bán hết');
+            }
+            if ($qty > (int) $product->available_quantity) {
                 throw new ProductOutOfStockException("Sản phẩm '{$product->title}' không đủ tồn kho (Còn lại: {$product->available_quantity}).");
             }
 

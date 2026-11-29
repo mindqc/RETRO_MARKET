@@ -65,15 +65,15 @@ class CheckoutService
             $product = Product::with(['primaryImage', 'seller.profile', 'seller.sellerProfile'])->findOrFail($productId);
 
             if ($product->seller_id === $buyer->id) {
-                throw new SelfTransactionForbiddenException('Bạn không thể tự mua sản phẩm của chính mình (BR-AC-02).');
+                throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
             }
 
             $productStatus = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
             if ($product->listing_type !== 'FIXED_PRICE') {
                 throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' là sản phẩm đấu giá, không khả dụng để mua ngay.");
             }
-            if ($productStatus === 'SOLD' || $product->available_quantity <= 0) {
-                throw new ProductOutOfStockException("Sản phẩm '{$product->title}' đã hết hàng hoặc đã được bán.");
+            if ($productStatus === 'SOLD' || (int) $product->available_quantity <= 0) {
+                throw new ProductOutOfStockException('Sản phẩm đã bán hết');
             }
             if ($productStatus !== 'APPROVED') {
                 throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' hiện chưa được phê duyệt để mua ngay.");
@@ -117,14 +117,14 @@ class CheckoutService
                     throw new ProductOutOfStockException('Một sản phẩm trong giỏ hàng không còn tồn tại.');
                 }
                 if ($p->seller_id === $buyer->id) {
-                    throw new SelfTransactionForbiddenException("Bạn không thể tự mua sản phẩm '{$p->title}' của chính mình (BR-AC-02).");
+                    throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
                 }
                 $pStatus = $p->status instanceof ProductStatus ? $p->status->value : (string) $p->status;
                 if ($p->listing_type !== 'FIXED_PRICE') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$p->title}' là sản phẩm đấu giá, không khả dụng để mua ngay.");
                 }
-                if ($pStatus === 'SOLD' || $p->available_quantity <= 0) {
-                    throw new ProductOutOfStockException("Sản phẩm '{$p->title}' đã hết hàng hoặc đã được bán.");
+                if ($pStatus === 'SOLD' || (int) $p->available_quantity <= 0) {
+                    throw new ProductOutOfStockException('Sản phẩm đã bán hết');
                 }
                 if ($pStatus !== 'APPROVED') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$p->title}' không còn khả dụng để thanh toán.");
@@ -300,7 +300,7 @@ class CheckoutService
                 }
 
                 foreach ($cartItems as $ci) {
-                    $requestedQuantities[$ci->product_id] = $ci->quantity;
+                    $requestedQuantities[$ci->product_id] = ($requestedQuantities[$ci->product_id] ?? 0) + max(1, (int) $ci->quantity);
                 }
             }
 
@@ -326,21 +326,21 @@ class CheckoutService
 
                 // BR-AC-02: Self transaction forbidden
                 if ($product->seller_id === $buyer->id) {
-                    throw new SelfTransactionForbiddenException("Bạn không thể tự mua sản phẩm '{$product->title}' của chính mình (BR-AC-02).");
+                    throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
                 }
 
                 $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
                 if ($product->listing_type !== 'FIXED_PRICE') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' là sản phẩm đấu giá, không hỗ trợ đặt mua ngay.");
                 }
-                if ($status === 'SOLD' || $product->available_quantity <= 0) {
-                    throw new ProductOutOfStockException("Sản phẩm '{$product->title}' đã hết hàng hoặc đã được bán.");
+                if ($status === 'SOLD' || (int) $product->available_quantity <= 0) {
+                    throw new ProductOutOfStockException('Sản phẩm đã bán hết');
                 }
                 if ($status !== 'APPROVED') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' không còn khả dụng để đặt mua.");
                 }
 
-                if ($product->available_quantity < $qty) {
+                if ((int) $product->available_quantity < $qty) {
                     throw new ProductOutOfStockException("Sản phẩm '{$product->title}' không đủ tồn kho (Còn lại: {$product->available_quantity}, Yêu cầu: {$qty}).");
                 }
             }
@@ -348,9 +348,9 @@ class CheckoutService
             // 5. Decrement Stock & Update Status if Sold Out
             foreach ($requestedQuantities as $pid => $qty) {
                 $product = $products->get($pid);
-                $newAvailable = $product->available_quantity - $qty;
+                $newAvailable = max(0, (int) $product->available_quantity - $qty);
                 $product->available_quantity = $newAvailable;
-                if ($newAvailable === 0) {
+                if ($newAvailable <= 0) {
                     $product->status = ProductStatus::SOLD;
                 }
                 $product->save();

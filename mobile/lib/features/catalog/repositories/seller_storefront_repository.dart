@@ -17,7 +17,7 @@ class SellerStorefrontRepository {
     int sellerId, {
     String tab = 'approved',
     int page = 1,
-    int perPage = 12,
+    int perPage = 50,
   }) async {
     final response = await dioClient.get<Map<String, dynamic>>(
       ApiEndpoints.sellerDetail(sellerId),

@@ -97,9 +97,9 @@ class SellerProductFormViewModel
     quantity = product.listingType == 'AUCTION' ? 1 : product.availableQuantity;
     condition = product.condition;
     defectInfo = product.defectInfo ?? '';
-    imageUrls = product.primaryImageUrl != null
-        ? [product.primaryImageUrl!]
-        : [];
+    imageUrls = product.imageUrls.isNotEmpty
+        ? List<String>.from(product.imageUrls)
+        : (product.primaryImageUrl != null ? [product.primaryImageUrl!] : []);
     imageFiles = [];
     startingPrice = product.startingPrice;
     minBidIncrement = product.bidIncrement;
@@ -216,6 +216,27 @@ class SellerProductFormViewModel
   }) async {
     final composedDescription = _composeEnrichedDescription();
 
+    final resolvedDefectInfo = (editingProductId != null &&
+            !submitForReview &&
+            defectInfo.trim().length < 5)
+        ? (defectInfo.trim().isNotEmpty
+            ? defectInfo.trim()
+            : 'Không có khuyết điểm đáng kể')
+        : defectInfo;
+
+    final validImageUrls = imageUrls
+        .map((u) => u.trim())
+        .where(
+          (u) =>
+              u.isNotEmpty &&
+              !u.startsWith('assets/') &&
+              (u.startsWith('http://') ||
+                  u.startsWith('https://') ||
+                  u.startsWith('/')),
+        )
+        .take(8)
+        .toList();
+
     final payload = SellerProductFormPayload(
       title: title,
       description: composedDescription,
@@ -225,8 +246,8 @@ class SellerProductFormViewModel
       price: listingType == 'AUCTION' ? (startingPrice ?? price) : price,
       availableQuantity: listingType == 'AUCTION' ? 1 : quantity,
       condition: condition,
-      defectInfo: defectInfo,
-      imageUrls: imageUrls.where((u) => !u.startsWith('assets/')).toList(),
+      defectInfo: resolvedDefectInfo,
+      imageUrls: validImageUrls,
       imageFiles: imageFiles,
       submitForReview: submitForReview,
       startingPrice: startingPrice,
@@ -293,6 +314,9 @@ class SellerProductFormViewModel
   }
 
   String _composeEnrichedDescription() {
+    if (editingProductId != null) {
+      return description.trim();
+    }
     final buffer = StringBuffer(description.trim());
     if (location.isNotEmpty && !description.contains('Khu vực:')) {
       if (buffer.isNotEmpty) buffer.write('\n\n');

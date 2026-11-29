@@ -398,7 +398,7 @@ class OrderModel {
       if (isPaidStep) {
         events.add(
           ShipmentTimelineEventModel(
-            title: 'Thanh toán & Giữ tiền Escrow',
+            title: 'Thanh toán & Tạm giữ tiền an toàn',
             description:
                 'Đơn hàng đã thanh toán trước khi hủy. Tiền sẽ được hoàn trả theo quy định.',
             timestamp: paidAt,
@@ -422,9 +422,9 @@ class OrderModel {
 
     events.add(
       ShipmentTimelineEventModel(
-        title: 'Thanh toán & Giữ tiền Escrow',
+        title: 'Thanh toán & Tạm giữ tiền an toàn',
         description: isPaidStep
-            ? 'Tiền đã được giữ an toàn trong quỹ Escrow của izithrift.'
+            ? 'Tiền đã được tạm giữ tiền an toàn bởi izithrift Đảm Bảo.'
             : 'Chờ người mua hoàn tất thanh toán chuyển khoản QR.',
         timestamp: paidAt,
         isCompleted: isPaidStep,
@@ -485,7 +485,7 @@ class OrderModel {
     final bool isCompleteStep = completedAt != null || isCompleted;
     events.add(
       ShipmentTimelineEventModel(
-        title: 'Hoàn thành đơn hàng & Giải ngân Escrow',
+        title: 'Hoàn thành đơn hàng & Chuyển tiền cho shop',
         description: isCompleteStep
             ? 'Đơn hàng đã hoàn tất và tiền hàng đã được giải ngân cho tiệm.'
             : 'Tiền hàng sẽ được giải ngân sau khi bạn xác nhận đã nhận hàng.',

@@ -91,7 +91,7 @@ class SellerProductService
     {
         $query = Product::query()
             ->where('seller_id', $seller->id)
-            ->with(['primaryImage', 'category', 'brand']);
+            ->with(['primaryImage', 'category', 'brand', 'activeAuction', 'latestAuction']);
 
         if (! empty($filters['status'])) {
             $query->where('status', $filters['status']);
@@ -237,12 +237,19 @@ class SellerProductService
                 $product->price = (float) $data['price'];
             }
 
+            $quantityInput = $data['total_quantity']
+                ?? $data['stock_quantity']
+                ?? $data['available_quantity']
+                ?? $data['quantity']
+                ?? null;
+
             if ($product->listing_type === 'AUCTION') {
                 $product->total_quantity = 1;
                 $product->available_quantity = 1;
-            } elseif (isset($data['total_quantity'])) {
-                $product->total_quantity = (int) $data['total_quantity'];
-                $product->available_quantity = (int) $data['total_quantity'];
+            } elseif ($quantityInput !== null) {
+                $qty = max(1, (int) $quantityInput);
+                $product->total_quantity = $qty;
+                $product->available_quantity = $qty;
             }
 
             // Save new images if provided
@@ -267,7 +274,7 @@ class SellerProductService
 
             $product->save();
 
-            return $product->fresh(['images', 'primaryImage', 'category', 'brand']);
+            return $product->fresh(['images', 'primaryImage', 'category', 'brand', 'activeAuction', 'latestAuction']);
         });
     }
 

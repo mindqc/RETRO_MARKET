@@ -123,7 +123,7 @@ class _SellerOrderDetailScreenState
           const SizedBox(height: 8),
           _buildRow('Thanh toán người mua', order.paymentStatus),
           const SizedBox(height: 8),
-          _buildRow('Ký quỹ Escrow', order.escrowStatus),
+          _buildRow('Tạm giữ tiền an toàn', order.escrowStatus),
           const SizedBox(height: 8),
           _buildRow('Trạng thái khiếu nại', order.disputeStatus),
         ],

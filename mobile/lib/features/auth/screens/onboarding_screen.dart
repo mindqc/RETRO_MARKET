@@ -40,10 +40,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       accentColor: AppColors.ctaTerracotta,
     ),
     _OnboardingSlide(
-      eyebrow: 'AN TÂM KÝ QUỸ',
-      title: 'Bảo vệ người mua 100% qua Escrow',
+      eyebrow: 'IZITHRIFT ĐẢM BẢO',
+      title: 'izithrift Đảm Bảo 100% cho người mua',
       description:
-          'Tiền thanh toán được giữ an toàn tại tài khoản Ký quỹ Escrow cho đến khi bạn nhận hàng và xác nhận hài lòng.',
+          'Tạm giữ tiền an toàn cho đến khi bạn nhận hàng và xác nhận hài lòng.',
       icon: Icons.verified_user_outlined,
       accentColor: AppColors.verifiedLeaf,
     ),

@@ -123,6 +123,28 @@ class CartOrderAndPaymentTest extends TestCase
                 ]);
             $selfResponse->assertStatus(403);
             $this->assertEquals('SELF_TRANSACTION_FORBIDDEN', $selfResponse->json('error_code'));
+            $this->assertEquals('Bạn không thể mua sản phẩm do chính mình đăng bán', $selfResponse->json('message'));
+
+            // 4. Buyer tries to place BUY_NOW order for own product -> 403 SELF_TRANSACTION_FORBIDDEN
+            $buyerAddress = $buyer->addresses()->create([
+                'recipient_name' => 'Isolated Cart Buyer',
+                'recipient_phone' => '0909123456',
+                'province_city' => 'TP Hồ Chí Minh',
+                'district_ward' => 'Quận 1',
+                'street_address' => '12 Lê Lợi',
+                'is_default' => true,
+            ]);
+            $selfOrderResponse = $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson('/api/v1/orders', [
+                    'source' => 'BUY_NOW',
+                    'product_id' => $buyerOwnProduct->id,
+                    'quantity' => 1,
+                    'address_id' => $buyerAddress->id,
+                ]);
+            $selfOrderResponse->assertStatus(403);
+            $this->assertEquals('SELF_TRANSACTION_FORBIDDEN', $selfOrderResponse->json('error_code'));
+            $this->assertEquals('Bạn không thể mua sản phẩm do chính mình đăng bán', $selfOrderResponse->json('message'));
+            $buyerAddress->delete();
         } finally {
             if ($buyerOwnProduct) {
                 $buyerOwnProduct->delete();
@@ -257,9 +279,9 @@ class CartOrderAndPaymentTest extends TestCase
     }
 
     /**
-     * 3. Test placing order decrements stock, marks product SOLD, and blocks second purchase with 409 PRODUCT_OUT_OF_STOCK (OF-02).
+     * 3. Test placing order decrements stock, marks product SOLD, blocks second purchase/cart with 422 PRODUCT_OUT_OF_STOCK, and restores stock on cancellation (OF-02).
      */
-    public function test_placing_order_decrements_stock_marks_product_sold_and_blocks_second_purchase_with_409_out_of_stock(): void
+    public function test_placing_order_decrements_stock_marks_product_sold_and_blocks_second_purchase_with_422_out_of_stock(): void
     {
         $buyer1 = User::where('email', 'buyer.linh@izithrift.local')->firstOrFail();
         $buyer2 = User::where('email', 'buyer.kiet@izithrift.local')->firstOrFail();
@@ -305,15 +327,37 @@ class CartOrderAndPaymentTest extends TestCase
             $this->assertEquals(0, $product->available_quantity);
             $this->assertEquals(ProductStatus::SOLD, $product->status);
 
-            // Buyer 2 tries to purchase the same product -> 409 PRODUCT_OUT_OF_STOCK
+            // Buyer 2 tries to add the sold-out product to cart -> 422 PRODUCT_OUT_OF_STOCK ("Sản phẩm đã bán hết")
+            $cartFailResponse = $this->withHeader('Authorization', "Bearer {$token2}")
+                ->postJson('/api/v1/cart/items', [
+                    'product_id' => $product->id,
+                    'quantity' => 1,
+                ]);
+            $cartFailResponse->assertStatus(422);
+            $this->assertEquals('PRODUCT_OUT_OF_STOCK', $cartFailResponse->json('error_code'));
+            $this->assertEquals('Sản phẩm đã bán hết', $cartFailResponse->json('message'));
+
+            // Buyer 2 tries to purchase the same product -> 422 PRODUCT_OUT_OF_STOCK ("Sản phẩm đã bán hết")
             $failResponse = $this->withHeader('Authorization', "Bearer {$token2}")
                 ->postJson('/api/v1/orders', [
                     'source' => 'BUY_NOW',
                     'product_id' => $product->id,
                     'quantity' => 1,
                 ]);
-            $failResponse->assertStatus(409);
-            $this->assertContains($failResponse->json('error_code'), ['PRODUCT_OUT_OF_STOCK', 'INVALID_STATE_TRANSITION']);
+            $failResponse->assertStatus(422);
+            $this->assertEquals('PRODUCT_OUT_OF_STOCK', $failResponse->json('error_code'));
+            $this->assertEquals('Sản phẩm đã bán hết', $failResponse->json('message'));
+
+            // Buyer 1 cancels the pending order -> stock restores to 1 and status returns to APPROVED
+            $cancelResponse = $this->withHeader('Authorization', "Bearer {$token1}")
+                ->postJson("/api/v1/orders/{$createdOrder->id}/cancel", [
+                    'reason' => 'Đổi ý không mua nữa',
+                ]);
+            $cancelResponse->assertStatus(200);
+
+            $product->refresh();
+            $this->assertEquals(1, $product->available_quantity);
+            $this->assertEquals(ProductStatus::APPROVED, $product->status);
         } finally {
             $buyer1->tokens()->delete();
             $buyer2->tokens()->delete();

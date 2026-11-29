@@ -19,7 +19,7 @@ class ProductDiscoveryService
         $query = Product::query()
             ->where('status', ProductStatus::APPROVED)
             ->where('available_quantity', '>', 0)
-            ->with(['primaryImage', 'seller.profile', 'seller.sellerProfile', 'category', 'brand', 'activeAuction']);
+            ->with(['primaryImage', 'seller.profile', 'seller.sellerProfile', 'category', 'brand', 'activeAuction', 'latestAuction']);
 
         // 1. Text Search (title, description, product_code) - ILIKE on PostgreSQL
         if (! empty($filters['q'])) {
@@ -113,6 +113,7 @@ class ProductDiscoveryService
                 'category',
                 'brand',
                 'activeAuction',
+                'latestAuction',
                 'moderationLogs.moderator',
             ])
             ->find($productId);

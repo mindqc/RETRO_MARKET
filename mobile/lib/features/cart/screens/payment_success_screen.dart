@@ -120,7 +120,7 @@ class PaymentSuccessScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             escrowHeld
-                ? 'Khoản thanh toán đã được ghi nhận và giữ trong Escrow.'
+                ? 'Khoản thanh toán đã được ghi nhận và tạm giữ tiền an toàn.'
                 : 'Kết quả thanh toán đã được ghi nhận.',
             textAlign: TextAlign.center,
             style: AppTypography.bodySmall.copyWith(
@@ -200,7 +200,7 @@ class PaymentSuccessScreen extends StatelessWidget {
             children: [
               const Expanded(
                 child: Text(
-                  'Trạng thái Escrow',
+                  'Tạm giữ tiền an toàn',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 13),
                 ),
               ),

@@ -181,7 +181,7 @@ class _ShipmentTrackingScreenState
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Quỹ Escrow bảo vệ tiền hàng cho đến khi giao phát thành công.',
+                        'izithrift Đảm Bảo tạm giữ tiền an toàn cho đến khi giao phát thành công.',
                         style: TextStyle(
                           color: AppColors.creamBadgeBg,
                           fontSize: 11.5,
@@ -211,7 +211,7 @@ class _ShipmentTrackingScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Hành trình đơn hàng & Tiến trình Escrow',
+                'Hành trình đơn hàng & izithrift Đảm Bảo',
                 style: AppTypography.headingSmall.copyWith(
                   fontSize: 15.5,
                   color: AppColors.pineDeep,

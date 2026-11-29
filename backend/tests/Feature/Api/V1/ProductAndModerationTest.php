@@ -519,4 +519,76 @@ class ProductAndModerationTest extends TestCase
             $soldProduct->delete();
         }
     }
+
+    /**
+     * 9. Test owner can update product via PUT/PATCH /api/v1/products/{id} while non-owner receives 403.
+     */
+    public function test_owner_can_update_product_via_put_and_patch_products_endpoint_while_non_owner_gets_403(): void
+    {
+        $seller = User::where('email', 'gau.vintage@izithrift.local')->firstOrFail();
+        $otherUser = User::where('email', 'buyer.linh@izithrift.local')->firstOrFail();
+        $category = Category::firstOrFail();
+
+        $product = Product::create([
+            'product_code' => 'PRD-EDIT-OWNER-' . time(),
+            'seller_id' => $seller->id,
+            'category_id' => $category->id,
+            'title' => 'Áo Khoác Nhung Tăm Cổ Điển Trước Khi Sửa',
+            'slug' => 'ao-khoac-nhung-tam-edit-' . time(),
+            'description' => 'Mô tả ban đầu',
+            'condition' => 'GOOD',
+            'defect_info' => 'Sờn nhẹ cổ tay',
+            'listing_type' => 'FIXED_PRICE',
+            'price' => 350000,
+            'total_quantity' => 1,
+            'available_quantity' => 1,
+            'status' => 'APPROVED',
+        ]);
+
+        $sellerToken = $seller->createToken('edit_owner_test')->plainTextToken;
+        $otherToken = $otherUser->createToken('edit_other_test')->plainTextToken;
+
+        try {
+            // Non-owner attempts PUT /api/v1/products/{id} -> 403
+            $forbiddenPut = $this->withHeader('Authorization', "Bearer {$otherToken}")
+                ->putJson("/api/v1/products/{$product->id}", [
+                    'title' => 'Tên bị người khác cố ý sửa đổi',
+                    'price' => 10000,
+                ]);
+            $forbiddenPut->assertStatus(403);
+            $this->assertEquals('ROLE_PERMISSION_DENIED', $forbiddenPut->json('error_code'));
+
+            // Owner updates via PUT /api/v1/products/{id}
+            $putResponse = $this->withHeader('Authorization', "Bearer {$sellerToken}")
+                ->putJson("/api/v1/products/{$product->id}", [
+                    'title' => 'Áo Khoác Nhung Tăm Cổ Điển Đã Cập Nhật',
+                    'description' => 'Mô tả chi tiết mới đã cập nhật',
+                    'price' => 420000,
+                    'stock_quantity' => 3,
+                    'condition' => 'LIKE_NEW',
+                    'defect_info' => 'Không còn lỗi đáng kể sau khi vệ sinh',
+                    'image_urls' => ['https://example.com/vintage-corduroy.jpg'],
+                ]);
+            $putResponse->assertStatus(200);
+            $this->assertEquals('Áo Khoác Nhung Tăm Cổ Điển Đã Cập Nhật', $putResponse->json('data.title'));
+            $this->assertEquals(420000.0, $putResponse->json('data.price'));
+            $this->assertEquals(3, $putResponse->json('data.stock_quantity'));
+            $this->assertEquals('LIKE_NEW', $putResponse->json('data.condition'));
+
+            // Owner partially updates via PATCH /api/v1/products/{id}
+            $patchResponse = $this->withHeader('Authorization', "Bearer {$sellerToken}")
+                ->patchJson("/api/v1/products/{$product->id}", [
+                    'price' => 390000,
+                    'quantity' => 2,
+                ]);
+            $patchResponse->assertStatus(200);
+            $this->assertEquals(390000.0, $patchResponse->json('data.price'));
+            $this->assertEquals(2, $patchResponse->json('data.available_quantity'));
+        } finally {
+            $seller->tokens()->delete();
+            $otherUser->tokens()->delete();
+            DB::table('product_images')->where('product_id', $product->id)->delete();
+            $product->delete();
+        }
+    }
 }

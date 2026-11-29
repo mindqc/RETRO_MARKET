@@ -658,7 +658,7 @@ void main() {
       expect(find.text('Sổ Cái Ví & Giao Dịch'), findsOneWidget);
       expect(find.textContaining('Sổ cái tài chính bất biến'), findsOneWidget);
       expect(find.text('Số dư ví khả dụng'), findsOneWidget);
-      expect(find.textContaining('Ký quỹ đang giữ'), findsOneWidget);
+      expect(find.textContaining('Tạm giữ tiền an toàn'), findsWidgets);
     });
 
     // -------------------------------------------------------------

@@ -144,7 +144,7 @@ void main() {
 
         expect(find.text('Thanh toán thành công!'), findsOneWidget);
         expect(
-          find.text('Khoản thanh toán đã được ghi nhận và giữ trong Escrow.'),
+          find.text('Khoản thanh toán đã được ghi nhận và tạm giữ tiền an toàn.'),
           findsOneWidget,
         );
         expect(
@@ -152,9 +152,9 @@ void main() {
           findsOneWidget,
         ); // StatusPillBadge for PAID
         expect(
-          find.text('Đang giữ ký quỹ'),
-          findsOneWidget,
-        ); // StatusPillBadge for HELD
+          find.text('Tạm giữ tiền an toàn'),
+          findsWidgets,
+        ); // StatusPillBadge for HELD + row label
       },
     );
 
