@@ -630,6 +630,42 @@ void main() {
       },
     );
 
+    testWidgets(
+      'MyPurchasesScreen and PurchaseOrderDetailScreen display Mua lại CTA for CANCELLED orders',
+      (tester) async {
+        final cancelledOrder = _createDummyOrder(
+          id: 109,
+          orderStatus: 'CANCELLED',
+          paymentStatus: 'PENDING',
+          escrowStatus: 'PENDING',
+          disputeStatus: 'NONE',
+        );
+        mockRepo.stubBuyerOrders = [cancelledOrder];
+        mockRepo.stubBuyerOrderDetail = cancelledOrder;
+
+        await tester.pumpWidget(createTestWidget(const MyPurchasesScreen()));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byKey(const Key('btn_rebuy_order_109')), findsOneWidget);
+        expect(find.text('Mua lại'), findsOneWidget);
+
+        await tester.pumpWidget(
+          createTestWidget(
+            PurchaseOrderDetailScreen(
+              orderId: 109,
+              initialOrder: cancelledOrder,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byKey(const Key('btn_rebuy_order_detail')), findsOneWidget);
+        expect(find.text('Mua lại'), findsOneWidget);
+      },
+    );
+
     testWidgets('OrderCancellationDialog 3-Tier logic operates properly', (
       tester,
     ) async {

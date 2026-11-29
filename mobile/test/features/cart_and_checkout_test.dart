@@ -690,7 +690,26 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        // Verify payment method selector at top of screen
+        // Verify 3-step progress bar at step 3 (Thanh toán)
+        expect(find.byKey(const Key('checkout_progress_stepper')), findsOneWidget);
+        expect(find.text('Giỏ hàng'), findsOneWidget);
+        expect(find.text('Xác nhận'), findsOneWidget);
+        expect(find.text('Thanh toán'), findsOneWidget);
+
+        // Verify block order: Progress stepper -> Pending summary -> Method selector
+        final stepperY = tester
+            .getTopLeft(find.byKey(const Key('checkout_progress_stepper')))
+            .dy;
+        final summaryY = tester
+            .getTopLeft(find.text('Đơn hàng đang chờ thanh toán'))
+            .dy;
+        final selectorY = tester
+            .getTopLeft(find.text('Phương thức thanh toán'))
+            .dy;
+        expect(stepperY, lessThan(summaryY));
+        expect(summaryY, lessThan(selectorY));
+
+        // Verify payment method selector options
         expect(find.text('Phương thức thanh toán'), findsOneWidget);
         expect(find.text('Cổng thanh toán VNPay'), findsOneWidget);
         expect(
@@ -699,6 +718,10 @@ void main() {
         );
         expect(find.text('Chuyển khoản ngân hàng (QR)'), findsOneWidget);
         expect(find.text('Quét mã QR ngân hàng'), findsOneWidget);
+        expect(
+          find.byKey(const Key('btn_cancel_payment_order')),
+          findsOneWidget,
+        );
 
         // Default selection: VNPay visible, QR & demo panel hidden
         expect(find.text('Thanh toán đơn hàng'), findsOneWidget);

@@ -16,6 +16,7 @@ import '../models/cart_item_model.dart';
 import '../models/checkout_preview_model.dart';
 import '../viewmodels/cart_view_model.dart';
 import '../viewmodels/checkout_view_model.dart';
+import '../widgets/checkout_progress_stepper.dart';
 
 /// M-OR-01: Order Confirmation & Checkout.
 class CheckoutScreen extends ConsumerStatefulWidget {
@@ -137,7 +138,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         DesignTokens.spaceXl,
       ),
       children: [
-        _buildCheckoutProgress(),
+        const CheckoutProgressStepper(currentStep: 2),
         const SizedBox(height: DesignTokens.spaceMd),
         _buildAddressCard(vm.selectedAddress),
         const SizedBox(height: DesignTokens.spaceMd),
@@ -160,102 +161,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           showEscrowNotice: false,
         ),
       ],
-    );
-  }
-
-  Widget _buildCheckoutProgress() {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: DesignTokens.spaceSm,
-        vertical: DesignTokens.spaceMd,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
-        borderRadius: DesignTokens.borderRadiusLg,
-        border: Border.all(color: AppColors.borderWarm),
-        boxShadow: DesignTokens.cardElevation,
-      ),
-      child: Row(
-        children: [
-          _buildProgressStep(number: '1', title: 'Giỏ hàng', completed: true),
-          _buildProgressConnector(completed: true),
-          _buildProgressStep(number: '2', title: 'Xác nhận', active: true),
-          _buildProgressConnector(),
-          _buildProgressStep(number: '3', title: 'Thanh toán'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProgressStep({
-    required String number,
-    required String title,
-    bool active = false,
-    bool completed = false,
-  }) {
-    final color = active
-        ? AppColors.ctaTerracotta
-        : completed
-            ? AppColors.pineDeep
-            : AppColors.textMuted;
-
-    return Expanded(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: completed
-                  ? AppColors.pineDeep
-                  : active
-                      ? AppColors.ctaTerracotta
-                      : AppColors.surfaceWarm,
-              shape: BoxShape.circle,
-              border: active
-                  ? Border.all(
-                      color: AppColors.ctaTerracotta.withValues(alpha: 0.22),
-                      width: 4,
-                    )
-                  : null,
-            ),
-            alignment: Alignment.center,
-            child: completed
-                ? const Icon(Icons.check_rounded, color: Colors.white, size: 17)
-                : Text(
-                    number,
-                    style: TextStyle(
-                      color: active ? Colors.white : AppColors.textMuted,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12,
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 7),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 11,
-              color: color,
-              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProgressConnector({bool completed = false}) {
-    return Container(
-      width: 24,
-      height: 2,
-      margin: const EdgeInsets.only(bottom: 20),
-      decoration: BoxDecoration(
-        color: completed ? AppColors.pineDeep : AppColors.borderWarm,
-        borderRadius: BorderRadius.circular(2),
-      ),
     );
   }
 

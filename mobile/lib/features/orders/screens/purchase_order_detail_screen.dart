@@ -16,6 +16,7 @@ import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../models/order_model.dart';
+import '../utils/order_rebuy_helper.dart';
 import '../viewmodels/buyer_order_view_model.dart';
 import 'order_cancellation_dialog.dart';
 
@@ -36,6 +37,8 @@ class PurchaseOrderDetailScreen extends ConsumerStatefulWidget {
 
 class _PurchaseOrderDetailScreenState
     extends ConsumerState<PurchaseOrderDetailScreen> {
+  bool _isRebuying = false;
+
   @override
   void initState() {
     super.initState();
@@ -64,6 +67,22 @@ class _PurchaseOrderDetailScreenState
     final hour = local.hour.toString().padLeft(2, '0');
     final minute = local.minute.toString().padLeft(2, '0');
     return '$day/$month/$year $hour:$minute';
+  }
+
+  Future<void> _handleRebuyOrder(OrderModel order) async {
+    if (_isRebuying) return;
+    setState(() => _isRebuying = true);
+    try {
+      await OrderRebuyHelper.rebuyOrder(
+        context: context,
+        ref: ref,
+        order: order,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isRebuying = false);
+      }
+    }
   }
 
   @override
@@ -813,12 +832,36 @@ class _PurchaseOrderDetailScreenState
                   side: const BorderSide(color: AppColors.priceCrimson),
                   shape: const StadiumBorder(),
                 ),
-                onPressed: () => OrderCancellationDialog.show(
-                  context,
-                  order: order,
-                  onConfirmCancel: (reason) =>
-                      vm.submitCancelOrder(order.id, reason: reason),
-                ),
+                onPressed: () async {
+                  final confirmed = await OrderCancellationDialog.show(
+                    context,
+                    order: order,
+                    onConfirmCancel: (reason) async {
+                      final updated = await vm.submitCancelOrder(
+                        order.id,
+                        reason: reason,
+                      );
+                      if (updated == null) {
+                        throw Exception(
+                          vm.actionErrorMessage ?? 'Không thể huỷ đơn hàng.',
+                        );
+                      }
+                    },
+                  );
+                  if (confirmed == true && mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: AppColors.pineDeep,
+                        duration: const Duration(seconds: 4),
+                        content: Text(
+                          order.isPreparing
+                              ? 'Đã gửi yêu cầu xin huỷ đơn hàng ${order.orderCode}.'
+                              : 'Đã huỷ đơn hàng ${order.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
+                        ),
+                      ),
+                    );
+                  }
+                },
                 child: Text(order.isPreparing ? 'Xin hủy đơn' : 'Hủy đơn hàng'),
               ),
             if (order.canBuyerOpenDispute)
@@ -906,6 +949,34 @@ class _PurchaseOrderDetailScreenState
                         }
                       });
                 },
+              ),
+            if (order.isCancelled)
+              ElevatedButton.icon(
+                key: const Key('btn_rebuy_order_detail'),
+                icon: _isRebuying
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.replay_rounded, size: 18),
+                label: Text(
+                  _isRebuying ? 'Đang xử lý...' : 'Mua lại',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.ctaTerracotta,
+                  foregroundColor: AppColors.textLight,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 11,
+                  ),
+                ),
+                onPressed: _isRebuying ? null : () => _handleRebuyOrder(order),
               ),
           ],
         ),

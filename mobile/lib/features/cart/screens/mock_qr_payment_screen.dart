@@ -16,10 +16,14 @@ import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../orders/models/order_model.dart';
+import '../../orders/repositories/order_fulfillment_repository.dart';
+import '../../orders/screens/order_cancellation_dialog.dart';
 import '../../orders/viewmodels/buyer_order_view_model.dart';
 import '../models/payment_session_model.dart';
 import '../viewmodels/cart_view_model.dart';
 import '../viewmodels/payment_view_model.dart';
+import '../widgets/checkout_progress_stepper.dart';
 
 /// M-PM-01: Mock QR Payment Screen.
 /// Locally generated demo QR. Not VietQR and not for real transfers.
@@ -230,6 +234,64 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     }
   }
 
+  Future<void> _handleCancelOrder(PaymentSessionModel session) async {
+    if (session.orderId <= 0) return;
+
+    final pendingOrder = OrderModel(
+      id: session.orderId,
+      orderCode: session.orderCode,
+      buyerId: 0,
+      buyerName: '',
+      sellerId: 0,
+      shopName: '',
+      recipientName: '',
+      recipientPhone: '',
+      fullAddress: '',
+      orderStatus: 'PENDING_PAYMENT',
+      paymentStatus: session.paymentStatus,
+      escrowStatus: session.escrowStatus,
+      disputeStatus: 'NONE',
+      itemSubtotal: session.amount,
+      buyerProtectionFee: 0.0,
+      totalAmount: session.amount,
+      sellerNetPayout: session.amount,
+      paymentId: session.paymentId,
+    );
+
+    final confirmed = await OrderCancellationDialog.show(
+      context,
+      order: pendingOrder,
+      onConfirmCancel: (reason) async {
+        await ref
+            .read(orderFulfillmentRepositoryProvider)
+            .cancelOrder(session.orderId, reason: reason);
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    _hasNavigatedAfterPaid = true;
+    _stopStatusPolling();
+    _refreshCartAndOrdersAfterPayment();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: AppColors.pineDeep,
+        duration: const Duration(seconds: 4),
+        content: Text(
+          'Đã huỷ đơn hàng ${session.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
+        ),
+      ),
+    );
+
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.go('${AppRoutes.myPurchases}?tab=CANCELLED');
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(paymentViewModelProvider);
@@ -265,6 +327,12 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   }
 
   Widget _buildPaymentBody(PaymentSessionModel session, PaymentViewModel vm) {
+    final canCancelOrder =
+        session.orderId > 0 &&
+        !session.isPaid &&
+        !session.isFailed &&
+        !session.isExpired;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spaceLg,
@@ -273,9 +341,11 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
         DesignTokens.space3xl,
       ),
       children: [
-        _buildPaymentMethodSelector(),
-        const SizedBox(height: DesignTokens.spaceLg),
+        const CheckoutProgressStepper(currentStep: 3),
+        const SizedBox(height: DesignTokens.spaceMd),
         _buildPaymentSummary(session),
+        const SizedBox(height: DesignTokens.spaceLg),
+        _buildPaymentMethodSelector(),
         const SizedBox(height: DesignTokens.spaceLg),
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
@@ -300,7 +370,32 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                   ),
                 ),
         ),
+        if (canCancelOrder) ...[
+          const SizedBox(height: DesignTokens.spaceLg),
+          _buildCancelOrderSection(session),
+        ],
       ],
+    );
+  }
+
+  Widget _buildCancelOrderSection(PaymentSessionModel session) {
+    return SizedBox(
+      width: double.infinity,
+      height: 48,
+      child: OutlinedButton.icon(
+        key: const Key('btn_cancel_payment_order'),
+        icon: const Icon(Icons.cancel_outlined, size: 18),
+        label: const Text(
+          'Huỷ đơn hàng',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.priceCrimson,
+          side: const BorderSide(color: AppColors.priceCrimson, width: 1.2),
+          shape: const StadiumBorder(),
+        ),
+        onPressed: () => _handleCancelOrder(session),
+      ),
     );
   }
 

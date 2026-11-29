@@ -12,6 +12,7 @@ import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../models/order_model.dart';
+import '../utils/order_rebuy_helper.dart';
 import '../viewmodels/buyer_order_view_model.dart';
 import 'order_cancellation_dialog.dart';
 
@@ -29,6 +30,7 @@ class MyPurchasesScreen extends ConsumerStatefulWidget {
 class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  int? _rebuyingOrderId;
 
   static const List<Map<String, String>> _orderTabs = [
     {'key': 'ALL', 'label': 'Tất cả'},
@@ -99,6 +101,22 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     context
         .push(AppRoutes.paymentQrPath(order.paymentId ?? order.id))
         .then((_) => _refreshOnReturn());
+  }
+
+  Future<void> _handleRebuyOrder(OrderModel order) async {
+    if (_rebuyingOrderId != null) return;
+    setState(() => _rebuyingOrderId = order.id);
+    try {
+      await OrderRebuyHelper.rebuyOrder(
+        context: context,
+        ref: ref,
+        order: order,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _rebuyingOrderId = null);
+      }
+    }
   }
 
   @override
@@ -464,12 +482,34 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
         children: [
           OutlinedButton(
             style: _outlinedActionStyle(),
-            onPressed: () => OrderCancellationDialog.show(
-              context,
-              order: order,
-              onConfirmCancel: (reason) =>
-                  vm.submitCancelOrder(order.id, reason: reason),
-            ),
+            onPressed: () async {
+              final confirmed = await OrderCancellationDialog.show(
+                context,
+                order: order,
+                onConfirmCancel: (reason) async {
+                  final updated = await vm.submitCancelOrder(
+                    order.id,
+                    reason: reason,
+                  );
+                  if (updated == null) {
+                    throw Exception(
+                      vm.actionErrorMessage ?? 'Không thể huỷ đơn hàng.',
+                    );
+                  }
+                },
+              );
+              if (confirmed == true && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: AppColors.pineDeep,
+                    duration: const Duration(seconds: 4),
+                    content: Text(
+                      'Đã huỷ đơn hàng ${order.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
+                    ),
+                  ),
+                );
+              }
+            },
             child: const Text('Hủy'),
           ),
           ElevatedButton(
@@ -501,6 +541,41 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
             child: const Text(
               'Đã nhận hàng',
               style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (order.isCancelled) {
+      final isRebuying = _rebuyingOrderId == order.id;
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(
+            style: _outlinedActionStyle(),
+            onPressed: () => _openOrderDetail(order),
+            child: const Text('Chi tiết'),
+          ),
+          ElevatedButton.icon(
+            key: Key('btn_rebuy_order_${order.id}'),
+            style: _primaryActionStyle(),
+            onPressed: isRebuying ? null : () => _handleRebuyOrder(order),
+            icon: isRebuying
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.replay_rounded, size: 16),
+            label: Text(
+              isRebuying ? 'Đang xử lý...' : 'Mua lại',
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
         ],
