@@ -38,11 +38,14 @@ class MockQrPaymentScreen extends ConsumerStatefulWidget {
       _MockQrPaymentScreenState();
 }
 
+enum _PaymentMethodOption { vnpay, bankQr }
+
 class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   Timer? _statusPollingTimer;
   bool _isPollingStatus = false;
   bool _isLaunchingVnPay = false;
   bool _hasNavigatedAfterPaid = false;
+  _PaymentMethodOption _selectedMethod = _PaymentMethodOption.vnpay;
 
   @override
   void initState() {
@@ -65,6 +68,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.paymentId != widget.paymentId) {
       _hasNavigatedAfterPaid = false;
+      _selectedMethod = _PaymentMethodOption.vnpay;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final vm = ref.read(paymentViewModelProvider);
@@ -269,25 +273,229 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
         DesignTokens.space3xl,
       ),
       children: [
+        _buildPaymentMethodSelector(),
+        const SizedBox(height: DesignTokens.spaceLg),
         _buildPaymentSummary(session),
-        if (session.hasPaymentUrl &&
-            !session.isPaid &&
-            !session.isFailed &&
-            !session.isExpired) ...[
-          const SizedBox(height: DesignTokens.spaceLg),
-          _buildVnPayPanel(session),
-        ],
         const SizedBox(height: DesignTokens.spaceLg),
-        _buildQrPanel(session),
-        const SizedBox(height: DesignTokens.spaceLg),
-        _buildTransferDetails(session),
-        const SizedBox(height: DesignTokens.spaceLg),
-        _buildDemoPanel(session, vm),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: _selectedMethod == _PaymentMethodOption.vnpay
+              ? KeyedSubtree(
+                  key: const ValueKey('payment_content_vnpay'),
+                  child: _buildVnPayPanel(session, vm),
+                )
+              : KeyedSubtree(
+                  key: const ValueKey('payment_content_bank_qr'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildQrPanel(session),
+                      const SizedBox(height: DesignTokens.spaceLg),
+                      _buildTransferDetails(session),
+                      const SizedBox(height: DesignTokens.spaceLg),
+                      _buildDemoPanel(session, vm),
+                    ],
+                  ),
+                ),
+        ),
       ],
     );
   }
 
-  Widget _buildVnPayPanel(PaymentSessionModel session) {
+  Widget _buildPaymentMethodSelector() {
+    return Container(
+      padding: const EdgeInsets.all(DesignTokens.spaceLg),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusBanner,
+        border: Border.all(color: AppColors.borderWarm),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.payments_outlined,
+                color: AppColors.pineDeep,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Phương thức thanh toán',
+                style: AppTypography.headingSmall.copyWith(
+                  color: AppColors.pineDeep,
+                  fontSize: 15.5,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: DesignTokens.spaceMd),
+          _buildPaymentMethodCard(
+            key: const Key('payment_method_vnpay'),
+            option: _PaymentMethodOption.vnpay,
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'Cổng thanh toán VNPay',
+            subtitle: 'Thanh toán qua thẻ nội địa / VNPay',
+            badgeText: 'Mặc định',
+          ),
+          const SizedBox(height: DesignTokens.spaceSm),
+          _buildPaymentMethodCard(
+            key: const Key('payment_method_bank_qr'),
+            option: _PaymentMethodOption.bankQr,
+            icon: Icons.qr_code_2_rounded,
+            title: 'Chuyển khoản ngân hàng (QR)',
+            subtitle: 'Quét mã QR ngân hàng',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentMethodCard({
+    required Key key,
+    required _PaymentMethodOption option,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? badgeText,
+  }) {
+    final isSelected = _selectedMethod == option;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: key,
+        borderRadius: DesignTokens.borderRadiusLg,
+        onTap: () {
+          if (_selectedMethod != option) {
+            setState(() => _selectedMethod = option);
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spaceMd,
+            vertical: 12,
+          ),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? AppColors.creamBadgeSoft
+                : AppColors.canvasParchment.withValues(alpha: 0.45),
+            borderRadius: DesignTokens.borderRadiusLg,
+            border: Border.all(
+              color: isSelected ? AppColors.pineDeep : AppColors.borderWarm,
+              width: isSelected ? 1.8 : 1.0,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.pineDeep
+                      : AppColors.creamBadgeBg,
+                  borderRadius: DesignTokens.borderRadiusMd,
+                ),
+                child: Icon(
+                  icon,
+                  color: isSelected ? Colors.white : AppColors.pineDeep,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            style: AppTypography.bodyMedium.copyWith(
+                              color: isSelected
+                                  ? AppColors.pineDeep
+                                  : AppColors.textCharcoal,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        if (badgeText != null) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? AppColors.ctaTerracotta
+                                  : AppColors.creamBadgeBg,
+                              borderRadius: DesignTokens.borderRadiusFull,
+                            ),
+                            child: Text(
+                              badgeText,
+                              style: TextStyle(
+                                color: isSelected
+                                    ? Colors.white
+                                    : AppColors.creamBadgeText,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: AppTypography.caption.copyWith(fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isSelected
+                        ? AppColors.ctaTerracotta
+                        : AppColors.borderWarm,
+                    width: 2,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: isSelected ? 10 : 0,
+                  height: isSelected ? 10 : 0,
+                  decoration: const BoxDecoration(
+                    color: AppColors.ctaTerracotta,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVnPayPanel(PaymentSessionModel session, PaymentViewModel vm) {
+    final canLaunchVnPay =
+        !session.isPaid && !session.isFailed && !session.isExpired;
+
     return Container(
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
       decoration: BoxDecoration(
@@ -336,63 +544,114 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
             ],
           ),
           const SizedBox(height: DesignTokens.spaceMd),
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton.icon(
-              key: const Key('btn_pay_with_vnpay'),
-              icon: _isLaunchingVnPay
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.open_in_new_rounded, size: 19),
-              label: Text(
-                _isLaunchingVnPay
-                    ? 'Đang mở VNPay...'
-                    : 'Thanh toán qua VNPay',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+          if (session.isPaid)
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.receipt_long_rounded, size: 20),
+                label: const Text(
+                  'Xem chi tiết & Theo dõi đơn hàng',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                 ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.pineDeep,
+                  foregroundColor: Colors.white,
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: () {
+                  if (session.orderId > 0) {
+                    context.pushReplacement(
+                      AppRoutes.orderDetailPath(session.orderId),
+                    );
+                  } else {
+                    context.go(AppRoutes.myPurchases);
+                  }
+                },
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.ctaTerracotta,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor:
-                    AppColors.ctaTerracotta.withValues(alpha: 0.5),
-                shape: const StadiumBorder(),
-              ),
-              onPressed: _isLaunchingVnPay
-                  ? null
-                  : () => _openVnPayUrl(session.paymentUrl!),
-            ),
-          ),
-          const SizedBox(height: DesignTokens.spaceSm),
-          Row(
-            children: [
-              const Icon(
-                Icons.sync_rounded,
-                size: 15,
-                color: AppColors.verifiedLeaf,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Đang tự động kiểm tra trạng thái thanh toán mỗi 3 giây...',
-                  style: AppTypography.caption.copyWith(
-                    color: AppColors.verifiedLeaf,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 11.5,
+            )
+          else ...[
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton.icon(
+                key: const Key('btn_pay_with_vnpay'),
+                icon: _isLaunchingVnPay
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.open_in_new_rounded, size: 19),
+                label: Text(
+                  _isLaunchingVnPay
+                      ? 'Đang mở VNPay...'
+                      : 'Thanh toán qua VNPay',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
                   ),
                 ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.ctaTerracotta,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      AppColors.ctaTerracotta.withValues(alpha: 0.5),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: (!canLaunchVnPay || _isLaunchingVnPay)
+                    ? null
+                    : () async {
+                        if (session.hasPaymentUrl) {
+                          await _openVnPayUrl(session.paymentUrl!);
+                          return;
+                        }
+                        final refreshed = await vm.pollPaymentStatus(
+                          session.paymentId,
+                        );
+                        if (!mounted) return;
+                        if (refreshed != null && refreshed.hasPaymentUrl) {
+                          await _openVnPayUrl(refreshed.paymentUrl!);
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Chưa nhận được liên kết thanh toán VNPay. Vui lòng thử lại hoặc chọn Chuyển khoản ngân hàng (QR).',
+                              ),
+                              backgroundColor: AppColors.priceCrimson,
+                            ),
+                          );
+                        }
+                      },
+              ),
+            ),
+            if (canLaunchVnPay) ...[
+              const SizedBox(height: DesignTokens.spaceSm),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.sync_rounded,
+                    size: 15,
+                    color: AppColors.verifiedLeaf,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Đang tự động kiểm tra trạng thái thanh toán mỗi 3 giây...',
+                      style: AppTypography.caption.copyWith(
+                        color: AppColors.verifiedLeaf,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
-          ),
+          ],
         ],
       ),
     );
@@ -599,7 +858,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    'QR mô phỏng RETRO MARKET. Không phải VietQR và không dùng để chuyển khoản thật.',
+                    'QR thanh toán này chỉ phục vụ cho demo app, không áp dụng chuyển khoản thật',
                     style: AppTypography.caption.copyWith(
                       color: AppColors.creamBadgeText,
                       fontWeight: FontWeight.w600,

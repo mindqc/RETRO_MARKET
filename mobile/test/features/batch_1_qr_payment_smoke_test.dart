@@ -46,6 +46,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Select Bank QR payment method
+        await tester.tap(find.byKey(const Key('payment_method_bank_qr')));
+        await tester.pumpAndSettle();
+
         // Verify QR visual container and QrImageView
         expect(find.byType(QrImageView), findsOneWidget);
         expect(find.text('350.000đ'), findsOneWidget);
@@ -90,10 +94,14 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Select Bank QR payment method
+        await tester.tap(find.byKey(const Key('payment_method_bank_qr')));
+        await tester.pumpAndSettle();
+
         // Verify explicit demo notice
         expect(
           find.text(
-            'QR mô phỏng RETRO MARKET. Không phải VietQR và không dùng để chuyển khoản thật.',
+            'QR thanh toán này chỉ phục vụ cho demo app, không áp dụng chuyển khoản thật',
           ),
           findsOneWidget,
         );

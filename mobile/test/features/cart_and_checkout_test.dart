@@ -652,64 +652,7 @@ void main() {
 
   group('P7-08 Mock QR Escrow Payment Tests (M-PM-01..03 & BR-FN-03)', () {
     testWidgets(
-      'MockQrPaymentScreen displays VietQR, transfer content, countdown timer, and Demo triggers',
-      (tester) async {
-        await tester.binding.setSurfaceSize(const Size(800, 1600));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-
-        final mockRepo = MockCartCheckoutRepository();
-        final session = PaymentSessionModel(
-          paymentId: 101,
-          paymentCode: 'PAY-20261115-001',
-          orderId: 501,
-          orderCode: 'ORD-20261115-001',
-          amount: 378000.0,
-          paymentStatus: 'PENDING',
-          escrowStatus: 'HELD',
-          paymentExpiresAt: DateTime.now().add(const Duration(minutes: 15)),
-          qrCodeUrl:
-              'https://img.vietqr.io/image/970422-RETROMARKET-compact2.png',
-          transferContent: 'IZI 101 PAY-20261115-001',
-        );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              cartCheckoutRepositoryProvider.overrideWithValue(mockRepo),
-            ],
-            child: MaterialApp(
-              home: MockQrPaymentScreen(
-                paymentId: 101,
-                initialSession: session,
-              ),
-            ),
-          ),
-        );
-
-        await tester.pumpAndSettle();
-
-        // Verify QR header & Payment Code
-        expect(find.text('Thanh toán đơn hàng'), findsOneWidget);
-        expect(find.text('PAY-20261115-001'), findsOneWidget);
-        expect(find.text('378.000đ'), findsOneWidget);
-
-        // Verify VietQR details
-        expect(find.text('IZI 101 PAY-20261115-001'), findsOneWidget);
-
-        // Verify Demo mode action buttons
-        expect(
-          find.byKey(const Key('btn_simulate_payment_success')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('btn_simulate_payment_failure')),
-          findsOneWidget,
-        );
-      },
-    );
-
-    testWidgets(
-      'MockQrPaymentScreen displays VNPay CTA and polling status when paymentUrl is provided',
+      'MockQrPaymentScreen defaults to VNPay and toggles cleanly to Bank QR with demo triggers',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(800, 1600));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -747,12 +690,61 @@ void main() {
 
         await tester.pumpAndSettle();
 
+        // Verify payment method selector at top of screen
+        expect(find.text('Phương thức thanh toán'), findsOneWidget);
+        expect(find.text('Cổng thanh toán VNPay'), findsOneWidget);
+        expect(
+          find.text('Thanh toán qua thẻ nội địa / VNPay'),
+          findsOneWidget,
+        );
+        expect(find.text('Chuyển khoản ngân hàng (QR)'), findsOneWidget);
+        expect(find.text('Quét mã QR ngân hàng'), findsOneWidget);
+
+        // Default selection: VNPay visible, QR & demo panel hidden
+        expect(find.text('Thanh toán đơn hàng'), findsOneWidget);
+        expect(find.text('378.000đ'), findsOneWidget);
         expect(find.byKey(const Key('btn_pay_with_vnpay')), findsOneWidget);
         expect(find.text('Thanh toán qua VNPay'), findsOneWidget);
         expect(
           find.textContaining('tự động kiểm tra trạng thái thanh toán mỗi 3 giây'),
           findsOneWidget,
         );
+        expect(find.text('QUÉT MÃ QR'), findsNothing);
+        expect(
+          find.byKey(const Key('btn_simulate_payment_success')),
+          findsNothing,
+        );
+
+        // Switch to Bank QR
+        await tester.tap(find.byKey(const Key('payment_method_bank_qr')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('btn_pay_with_vnpay')), findsNothing);
+        expect(find.text('QUÉT MÃ QR'), findsOneWidget);
+        expect(
+          find.text(
+            'QR thanh toán này chỉ phục vụ cho demo app, không áp dụng chuyển khoản thật',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('PAY-20261115-001'), findsOneWidget);
+        expect(find.text('IZI 101 PAY-20261115-001'), findsOneWidget);
+        expect(
+          find.byKey(const Key('btn_simulate_payment_success')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('btn_simulate_payment_failure')),
+          findsOneWidget,
+        );
+
+        // Switch back to VNPay smoothly without losing order data
+        await tester.tap(find.byKey(const Key('payment_method_vnpay')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('btn_pay_with_vnpay')), findsOneWidget);
+        expect(find.text('QUÉT MÃ QR'), findsNothing);
+        expect(find.text('378.000đ'), findsOneWidget);
       },
     );
 
