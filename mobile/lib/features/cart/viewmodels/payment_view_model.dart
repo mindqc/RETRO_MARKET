@@ -39,6 +39,23 @@ class PaymentViewModel extends BaseViewModel<PaymentSessionModel> {
     );
   }
 
+  /// Silently polls GET /api/v1/payments/{id} without triggering loading/error flashes.
+  Future<PaymentSessionModel?> pollPaymentStatus(int paymentId) async {
+    if (paymentId <= 0 || isSimulating) return null;
+    try {
+      final latest = await repository.fetchPaymentStatus(paymentId);
+      final current = state.data;
+      final merged = (latest.paymentUrl == null && current?.paymentUrl != null)
+          ? latest.copyWith(paymentUrl: current!.paymentUrl)
+          : latest;
+      setSuccess(merged);
+      return merged;
+    } catch (_) {
+      // Keep current session visible on transient polling network errors.
+      return null;
+    }
+  }
+
   /// Triggers Simulate Success (M-PM-01 -> M-PM-02 / BR-FN-03)
   Future<PaymentSessionModel?> simulateSuccess(int paymentId) async {
     isSimulating = true;

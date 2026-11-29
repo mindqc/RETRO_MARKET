@@ -228,5 +228,58 @@ class PlatformAndUsersSeeder extends Seeder
             // Cart
             Cart::firstOrCreate(['user_id' => $user->id]);
         }
+
+        // 3. Fixed Demo User Account (registered_user)
+        $demoUser = User::firstOrCreate(
+            ['email' => '23520310@gmail.com'],
+            [
+                'display_name' => 'Người Dùng Demo 23520310',
+                'phone' => '0903235210',
+                'password_hash' => Hash::make('12345678'),
+                'role' => UserRole::REGISTERED_USER,
+                'status' => UserStatus::ACTIVE,
+                'status_reason' => null,
+                'suspended_until' => null,
+                'last_login_at' => now(),
+            ]
+        );
+
+        UserProfile::firstOrCreate(
+            ['user_id' => $demoUser->id],
+            [
+                'avatar_url' => 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=200',
+                'bio' => 'Tài khoản demo cố định cho luồng mua bán trên izithrift',
+                'seasonal_decor_enabled' => true,
+            ]
+        );
+
+        SellerProfile::firstOrCreate(
+            ['user_id' => $demoUser->id],
+            [
+                'shop_slug' => 'demo-23520310',
+                'trust_score' => 100.00,
+                'average_rating' => 0.00,
+                'review_count' => 0,
+                'completed_orders_count' => 0,
+                'wallet_balance' => 0.00,
+                'escrow_held_balance' => 0.00,
+                'auction_default_count' => 0,
+                'dispute_lost_count' => 0,
+            ]
+        );
+
+        UserAddress::firstOrCreate(
+            ['user_id' => $demoUser->id, 'is_default' => true],
+            [
+                'recipient_name' => $demoUser->display_name,
+                'recipient_phone' => $demoUser->phone,
+                'province_city' => 'Thành phố Hồ Chí Minh',
+                'district_ward' => 'Phường Linh Trung, TP. Thủ Đức',
+                'street_address' => 'Khu phố 6, Phường Linh Trung, TP. Thủ Đức, TP. Hồ Chí Minh',
+                'is_default' => true,
+            ]
+        );
+
+        Cart::firstOrCreate(['user_id' => $demoUser->id]);
     }
 }

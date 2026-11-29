@@ -91,7 +91,11 @@ Route::prefix('v1')->group(function () {
         Route::patch('/products/{id}/status', [SellerProductController::class, 'updateStatus']);
     });
 
-    // 6. Cart, Checkout, QR Payment & Order Cancellation Routes (P6-05)
+    // 6. Cart, Checkout, QR/VNPay Payment & Order Cancellation Routes (P6-05)
+    // Public VNPay Sandbox Callback Routes (No auth:sanctum)
+    Route::get('/payments/vnpay/ipn', [PaymentController::class, 'vnpayIpn']);
+    Route::get('/payments/vnpay/return', [PaymentController::class, 'vnpayReturn']);
+
     Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
         // Shopping Cart
         Route::get('/cart', [CartController::class, 'index']);

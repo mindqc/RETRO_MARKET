@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/router/app_routes.dart';
 import '../../../core/services/server_time_service.dart';
@@ -36,6 +39,11 @@ class MockQrPaymentScreen extends ConsumerStatefulWidget {
 }
 
 class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
+  Timer? _statusPollingTimer;
+  bool _isPollingStatus = false;
+  bool _isLaunchingVnPay = false;
+  bool _hasNavigatedAfterPaid = false;
+
   @override
   void initState() {
     super.initState();
@@ -48,6 +56,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
       } else {
         vm.loadPayment(widget.paymentId);
       }
+      _startStatusPolling();
     });
   }
 
@@ -55,6 +64,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   void didUpdateWidget(covariant MockQrPaymentScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.paymentId != widget.paymentId) {
+      _hasNavigatedAfterPaid = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final vm = ref.read(paymentViewModelProvider);
@@ -64,7 +74,141 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
         } else {
           vm.loadPayment(widget.paymentId);
         }
+        _startStatusPolling();
       });
+    }
+  }
+
+  @override
+  void dispose() {
+    _stopStatusPolling();
+    super.dispose();
+  }
+
+  void _startStatusPolling() {
+    _stopStatusPolling();
+    final currentSession =
+        ref.read(paymentViewModelProvider).state.data ?? widget.initialSession;
+    if (currentSession != null &&
+        (currentSession.isPaid ||
+            currentSession.isFailed ||
+            currentSession.isExpired)) {
+      return;
+    }
+    _statusPollingTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _pollPaymentStatus(),
+    );
+  }
+
+  void _stopStatusPolling() {
+    _statusPollingTimer?.cancel();
+    _statusPollingTimer = null;
+  }
+
+  Future<void> _pollPaymentStatus() async {
+    if (!mounted || _isPollingStatus || _hasNavigatedAfterPaid) return;
+
+    final vm = ref.read(paymentViewModelProvider);
+    final currentSession = vm.state.data;
+    if (vm.isSimulating || currentSession == null) return;
+    if (currentSession.isPaid ||
+        currentSession.isFailed ||
+        currentSession.isExpired) {
+      _stopStatusPolling();
+      return;
+    }
+
+    final targetPaymentId = currentSession.paymentId > 0
+        ? currentSession.paymentId
+        : widget.paymentId;
+    if (targetPaymentId <= 0) return;
+
+    _isPollingStatus = true;
+    try {
+      final latest = await vm.pollPaymentStatus(targetPaymentId);
+      if (!mounted || _hasNavigatedAfterPaid || latest == null) return;
+
+      if (latest.isPaid || latest.orderStatus == 'PAID') {
+        _handlePaymentConfirmed(latest);
+      } else if (latest.isFailed || latest.isExpired) {
+        _stopStatusPolling();
+      }
+    } finally {
+      _isPollingStatus = false;
+    }
+  }
+
+  void _handlePaymentConfirmed(PaymentSessionModel confirmedSession) {
+    if (!mounted || _hasNavigatedAfterPaid) return;
+    _hasNavigatedAfterPaid = true;
+    _stopStatusPolling();
+    _refreshCartAndOrdersAfterPayment();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Thanh toán thành công!'),
+        backgroundColor: AppColors.pineDeep,
+      ),
+    );
+
+    if (confirmedSession.orderId > 0) {
+      context.pushReplacement(
+        AppRoutes.orderDetailPath(confirmedSession.orderId),
+      );
+    } else {
+      context.pushReplacement(
+        AppRoutes.paymentSuccessPath(confirmedSession.paymentId),
+        extra: confirmedSession,
+      );
+    }
+  }
+
+  Future<void> _openVnPayUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Liên kết thanh toán VNPay không hợp lệ.'),
+            backgroundColor: AppColors.priceCrimson,
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isLaunchingVnPay = true);
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Không thể mở trang thanh toán VNPay. Vui lòng thử lại.',
+            ),
+            backgroundColor: AppColors.priceCrimson,
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Không thể mở trình duyệt cho VNPay trên thiết bị này.',
+            ),
+            backgroundColor: AppColors.priceCrimson,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLaunchingVnPay = false);
+      }
     }
   }
 
@@ -126,6 +270,13 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
       ),
       children: [
         _buildPaymentSummary(session),
+        if (session.hasPaymentUrl &&
+            !session.isPaid &&
+            !session.isFailed &&
+            !session.isExpired) ...[
+          const SizedBox(height: DesignTokens.spaceLg),
+          _buildVnPayPanel(session),
+        ],
         const SizedBox(height: DesignTokens.spaceLg),
         _buildQrPanel(session),
         const SizedBox(height: DesignTokens.spaceLg),
@@ -133,6 +284,117 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
         const SizedBox(height: DesignTokens.spaceLg),
         _buildDemoPanel(session, vm),
       ],
+    );
+  }
+
+  Widget _buildVnPayPanel(PaymentSessionModel session) {
+    return Container(
+      padding: const EdgeInsets.all(DesignTokens.spaceLg),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusBanner,
+        border: Border.all(color: AppColors.pineDeep.withValues(alpha: 0.25)),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: AppColors.pineDeep.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: AppColors.pineDeep,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Cổng thanh toán VNPay Sandbox',
+                      style: AppTypography.headingSmall.copyWith(
+                        color: AppColors.pineDeep,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Mở trang VNPay ở trình duyệt ngoài, ứng dụng tự động cập nhật sau khi bạn thanh toán.',
+                      style: AppTypography.caption.copyWith(fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: DesignTokens.spaceMd),
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton.icon(
+              key: const Key('btn_pay_with_vnpay'),
+              icon: _isLaunchingVnPay
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.open_in_new_rounded, size: 19),
+              label: Text(
+                _isLaunchingVnPay
+                    ? 'Đang mở VNPay...'
+                    : 'Thanh toán qua VNPay',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.ctaTerracotta,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor:
+                    AppColors.ctaTerracotta.withValues(alpha: 0.5),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: _isLaunchingVnPay
+                  ? null
+                  : () => _openVnPayUrl(session.paymentUrl!),
+            ),
+          ),
+          const SizedBox(height: DesignTokens.spaceSm),
+          Row(
+            children: [
+              const Icon(
+                Icons.sync_rounded,
+                size: 15,
+                color: AppColors.verifiedLeaf,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Đang tự động kiểm tra trạng thái thanh toán mỗi 3 giây...',
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.verifiedLeaf,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -249,6 +511,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                     if (currentVm.isSimulating || latestSession.isPaid) {
                       return;
                     }
+                    _stopStatusPolling();
                     context.pushReplacement(
                       AppRoutes.paymentFailurePath(latestSession.paymentId),
                       extra: latestSession.copyWith(paymentStatus: 'EXPIRED'),
@@ -598,25 +861,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                           session.paymentId,
                         );
                         if (updated != null && mounted) {
-                          _refreshCartAndOrdersAfterPayment();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Thanh toán thành công! Đang chuyển sang theo dõi đơn hàng.',
-                              ),
-                              backgroundColor: AppColors.pineDeep,
-                            ),
-                          );
-                          if (updated.orderId > 0) {
-                            context.pushReplacement(
-                              AppRoutes.orderDetailPath(updated.orderId),
-                            );
-                          } else {
-                            context.pushReplacement(
-                              AppRoutes.paymentSuccessPath(session.paymentId),
-                              extra: updated,
-                            );
-                          }
+                          _handlePaymentConfirmed(updated);
                         }
                       },
               ),
@@ -648,6 +893,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                           reason: 'Giao dịch bị từ chối bởi ngân hàng mô phỏng.',
                         );
                         if (failed != null && mounted) {
+                          _stopStatusPolling();
                           context.pushReplacement(
                             AppRoutes.paymentFailurePath(session.paymentId),
                             extra: failed,

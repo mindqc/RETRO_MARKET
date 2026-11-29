@@ -6,25 +6,31 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\OrderResource;
 use App\Http\Resources\Api\V1\PaymentResource;
 use App\Services\Escrow\MockQrPaymentService;
+use App\Services\Escrow\VnPayService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 
 class PaymentController extends Controller
 {
     public function __construct(
-        protected MockQrPaymentService $paymentService
+        protected MockQrPaymentService $paymentService,
+        protected VnPayService $vnPayService
     ) {}
 
     /**
-     * Get payment QR session details (M-PM-01).
+     * Get payment QR / VNPay session details (M-PM-01).
      */
     public function show(Request $request, int $id): JsonResponse
     {
         $payment = $this->paymentService->getPaymentSession($request->user(), $id);
+        $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
+        $payment->generatedPaymentUrl = $paymentUrl;
 
         return ApiResponse::success([
             'payment' => new PaymentResource($payment),
+            'payment_url' => $paymentUrl,
             'order' => new OrderResource($payment->order),
         ], 'Lấy thông tin phiên thanh toán thành công.');
     }
@@ -53,10 +59,41 @@ class PaymentController extends Controller
         $reason = $request->input('reason');
         $result = $this->paymentService->simulateFailure($request->user(), $id, $reason);
 
+        $newPayment = $result['new_payment'];
+        $newPayment->setRelation('order', $result['order']);
+        $paymentUrl = $this->vnPayService->createPaymentUrl($newPayment, $request->ip());
+        $newPayment->generatedPaymentUrl = $paymentUrl;
+
         return ApiResponse::success([
             'failed_payment' => new PaymentResource($result['failed_payment']),
-            'new_payment' => new PaymentResource($result['new_payment']),
+            'new_payment' => new PaymentResource($newPayment),
+            'payment_url' => $paymentUrl,
             'order' => new OrderResource($result['order']),
         ], 'Đã ghi nhận giao dịch thanh toán thất bại. Bạn có thể quét mã QR mới để thanh toán lại.');
+    }
+
+    /**
+     * Public VNPay IPN callback (GET /api/v1/payments/vnpay/ipn).
+     * Verifies HMAC-SHA512 signature and confirms Payment + Order idempotently.
+     */
+    public function vnpayIpn(Request $request): JsonResponse
+    {
+        $payload = $this->vnPayService->handleIpn($request->query());
+
+        return response()->json($payload);
+    }
+
+    /**
+     * Public VNPay browser return callback (GET /api/v1/payments/vnpay/return).
+     * Verifies HMAC-SHA512 signature, confirms Payment + Order as local demo fallback,
+     * and returns a clean HTML confirmation page.
+     */
+    public function vnpayReturn(Request $request): Response
+    {
+        $viewData = $this->vnPayService->handleReturn($request->query());
+
+        return response()
+            ->view('payments.vnpay_return', $viewData, 200)
+            ->header('Content-Type', 'text/html; charset=UTF-8');
     }
 }

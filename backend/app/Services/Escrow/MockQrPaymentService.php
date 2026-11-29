@@ -147,6 +147,134 @@ class MockQrPaymentService
     }
 
     /**
+     * Confirm payment paid via external payment gateway callback (e.g. VNPay IPN / Return).
+     * Enforces idempotency, pessimistic row-locking (Order -> Payment -> SellerProfile),
+     * and append-only Escrow HOLD ledger integrity.
+     *
+     * @throws InvalidStateTransitionException
+     * @throws EscrowLedgerIntegrityException
+     */
+    public function completePaymentByGateway(int $paymentId, string $gatewayLabel = 'VNPay'): array
+    {
+        $locator = Payment::select('id', 'order_id')->findOrFail($paymentId);
+
+        return DB::transaction(function () use ($paymentId, $locator, $gatewayLabel) {
+            // Lock Hierarchy: Order -> Payment -> SellerProfile
+            /** @var Order $order */
+            $order = Order::where('id', $locator->order_id)->lockForUpdate()->firstOrFail();
+
+            /** @var Payment $payment */
+            $payment = Payment::where('id', $paymentId)->lockForUpdate()->firstOrFail();
+
+            if ((int) $payment->order_id !== (int) $order->id) {
+                throw new InvalidStateTransitionException('Dữ liệu thanh toán không hợp lệ với đơn hàng.');
+            }
+
+            $orderStatus = $order->order_status instanceof OrderStatus ? $order->order_status->value : (string) $order->order_status;
+            $paymentStatus = $payment->status instanceof PaymentStatus ? $payment->status->value : (string) $payment->status;
+
+            // Idempotent replay check (no duplicate Escrow hold or double seller balance credit)
+            if ($paymentStatus === 'PAID' && in_array($orderStatus, ['PAID', 'PREPARING', 'SHIPPED', 'DELIVERED', 'COMPLETED'], true)) {
+                return [
+                    'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
+                    'payment' => $payment->fresh(),
+                    'idempotent_replay' => true,
+                ];
+            }
+
+            if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'PENDING') {
+                throw new InvalidStateTransitionException("Không thể xác nhận thanh toán cho đơn hàng ở trạng thái '{$orderStatus}'.");
+            }
+
+            // 1. Mark Payment PAID
+            $payment->update([
+                'status' => PaymentStatus::PAID,
+                'paid_at' => now(),
+            ]);
+
+            // 2. Mark Order PAID and Escrow HELD
+            $order->update([
+                'order_status' => OrderStatus::PAID,
+                'payment_status' => PaymentStatus::PAID,
+                'escrow_status' => EscrowStatus::HELD,
+                'paid_at' => now(),
+            ]);
+
+            // 3. Record Immutable Append-Only Escrow HOLD Ledger Record
+            $escCode = 'ESC-HOLD-' . strtoupper(Str::random(8));
+            EscrowTransaction::create([
+                'transaction_code' => $escCode,
+                'order_id' => $order->id,
+                'payment_id' => $payment->id,
+                'buyer_id' => $order->buyer_id,
+                'seller_id' => $order->seller_id,
+                'transaction_type' => 'HOLD',
+                'gross_amount' => (float) $order->total_amount,
+                'item_subtotal_amount' => (float) $order->item_subtotal,
+                'buyer_protection_fee_amount' => (float) $order->buyer_protection_fee,
+                'seller_released_amount' => 0.00,
+                'buyer_refunded_amount' => 0.00,
+                'platform_fee_retained' => 0.00,
+                'triggered_by_user_id' => $order->buyer_id,
+                'note' => "Giữ tiền trung gian Escrow khi người mua thanh toán {$gatewayLabel} thành công.",
+            ]);
+
+            // 4. Update Seller Profile escrow_held_balance using BCMath (with safe decimal fallback)
+            $sellerProfile = SellerProfile::where('user_id', $order->seller_id)->lockForUpdate()->first();
+            if (! $sellerProfile) {
+                throw new EscrowLedgerIntegrityException('Không tìm thấy hồ sơ người bán để ký quỹ Escrow.');
+            }
+
+            $sellerProfile->escrow_held_balance = function_exists('bcadd')
+                ? bcadd((string) $sellerProfile->escrow_held_balance, (string) $order->item_subtotal, 2)
+                : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
+            $sellerProfile->save();
+
+            // 5. Notify Seller
+            Notification::create([
+                'user_id' => $order->seller_id,
+                'type' => 'ORDER_PAID',
+                'title' => 'Đơn hàng mới đã được thanh toán',
+                'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua {$gatewayLabel}. Vui lòng chuẩn bị hàng.",
+                'target_type' => 'orders',
+                'target_id' => $order->id,
+                'deep_link_route' => "/seller/orders/{$order->id}",
+                'is_read' => false,
+            ]);
+
+            return [
+                'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
+                'payment' => $payment->fresh(),
+                'idempotent_replay' => false,
+            ];
+        });
+    }
+
+    /**
+     * Mark a pending payment as failed when gateway reports non-success status.
+     */
+    public function markPaymentFailedByGateway(int $paymentId, string $reason): void
+    {
+        DB::transaction(function () use ($paymentId, $reason) {
+            /** @var Payment|null $payment */
+            $payment = Payment::where('id', $paymentId)->lockForUpdate()->first();
+            if (! $payment) {
+                return;
+            }
+
+            $paymentStatus = $payment->status instanceof PaymentStatus ? $payment->status->value : (string) $payment->status;
+            if ($paymentStatus !== 'PENDING') {
+                return;
+            }
+
+            $payment->update([
+                'status' => PaymentStatus::FAILED,
+                'failure_reason' => Str::limit(trim($reason), 250),
+            ]);
+        });
+    }
+
+    /**
      * Simulate QR payment failure and issue new pending payment session for retry (M-PM-02).
      *
      * @throws RolePermissionDeniedException

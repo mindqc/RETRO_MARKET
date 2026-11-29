@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api\V1;
 
+use App\Services\Escrow\VnPayService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -16,6 +17,8 @@ class PaymentResource extends JsonResource
             'payer_id' => $this->payer_id,
             'amount' => (float) $this->amount,
             'qr_payload' => $this->qr_payload,
+            'payment_url' => $this->resource->generatedPaymentUrl
+                ?? app(VnPayService::class)->createPaymentUrl($this->resource, $request->ip()),
             'status' => $this->status?->value ?? (string) $this->status,
             'failure_reason' => $this->failure_reason,
             'expires_at' => $this->expires_at?->toIso8601String(),

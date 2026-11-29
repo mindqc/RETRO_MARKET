@@ -9,6 +9,7 @@ class PaymentSessionModel {
   final double amount;
   final String? qrPayload;
   final String? qrCodeUrl;
+  final String? paymentUrl;
   final String transferContent;
   final String paymentStatus;
   final String orderStatus;
@@ -30,6 +31,7 @@ class PaymentSessionModel {
     required this.amount,
     this.qrPayload,
     this.qrCodeUrl,
+    this.paymentUrl,
     required this.transferContent,
     this.paymentStatus = 'PENDING',
     this.orderStatus = 'PENDING_PAYMENT',
@@ -44,6 +46,7 @@ class PaymentSessionModel {
   bool get isPaid => paymentStatus == 'PAID' || paymentStatus == 'SUCCESS';
   bool get isFailed => paymentStatus == 'FAILED';
   bool get isExpired => paymentStatus == 'EXPIRED';
+  bool get hasPaymentUrl => paymentUrl != null && paymentUrl!.trim().isNotEmpty;
 
   /// QR content is app-specific demo data. It is not a bank-transfer payload.
   String get qrDisplayData {
@@ -112,6 +115,10 @@ class PaymentSessionModel {
           root['qr_code_url'],
     );
 
+    final paymentUrl = SafeJsonParser.toNullableString(
+      paymentMap['payment_url'] ?? root['payment_url'],
+    );
+
     final transfer =
         SafeJsonParser.toNullableString(
           paymentMap['transfer_content'] ?? root['transfer_content'],
@@ -155,6 +162,7 @@ class PaymentSessionModel {
       amount: amt,
       qrPayload: qr,
       qrCodeUrl: null,
+      paymentUrl: paymentUrl,
       transferContent: transfer,
       paymentStatus: pStatus,
       orderStatus: oStatus,
@@ -184,12 +192,14 @@ class PaymentSessionModel {
         'order_id': orderId,
         'amount': amount,
         'qr_payload': qrPayload,
+        'payment_url': paymentUrl,
         'status': paymentStatus,
         'failure_reason': failureReason,
         'expires_at': paymentExpiresAt.toIso8601String(),
         'paid_at': paidAt?.toIso8601String(),
         'created_at': createdAt?.toIso8601String(),
       },
+      'payment_url': paymentUrl,
       'order': {
         'id': orderId,
         'order_code': orderCode,
@@ -208,6 +218,7 @@ class PaymentSessionModel {
     double? amount,
     String? qrPayload,
     String? qrCodeUrl,
+    String? paymentUrl,
     String? transferContent,
     String? paymentStatus,
     String? orderStatus,
@@ -226,6 +237,7 @@ class PaymentSessionModel {
       amount: amount ?? this.amount,
       qrPayload: qrPayload ?? this.qrPayload,
       qrCodeUrl: qrCodeUrl ?? this.qrCodeUrl,
+      paymentUrl: paymentUrl ?? this.paymentUrl,
       transferContent: transferContent ?? this.transferContent,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       orderStatus: orderStatus ?? this.orderStatus,

@@ -134,13 +134,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         DesignTokens.spaceMd,
         DesignTokens.spaceSm,
         DesignTokens.spaceMd,
-        140,
+        DesignTokens.spaceXl,
       ),
       children: [
         _buildCheckoutProgress(),
-        const SizedBox(height: DesignTokens.spaceLg),
+        const SizedBox(height: DesignTokens.spaceMd),
         _buildAddressCard(vm.selectedAddress),
-        const SizedBox(height: DesignTokens.spaceLg),
+        const SizedBox(height: DesignTokens.spaceMd),
         _buildSectionHeading(
           icon: Icons.shopping_bag_outlined,
           title: 'Sản phẩm đặt mua',
@@ -148,20 +148,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ),
         const SizedBox(height: DesignTokens.spaceSm),
         ...preview.orderGroups.map(_buildOrderStoreGroup),
-        const SizedBox(height: DesignTokens.spaceLg),
+        const SizedBox(height: DesignTokens.spaceMd),
         _buildOrderNoteCard(vm),
-        const SizedBox(height: DesignTokens.spaceLg),
+        const SizedBox(height: DesignTokens.spaceMd),
         PriceBreakdownCard(
           itemSubtotal: preview.totalItemSubtotal,
           shippingFee: preview.totalShippingFee,
           customBuyerProtectionFee: preview.totalBuyerProtectionFee,
           customGrandTotalAmount: preview.grandTotalAmount,
           showSellerNetAmount: false,
+          showEscrowNotice: false,
         ),
-        const SizedBox(height: DesignTokens.spaceMd),
-        _buildEscrowTrustCard(),
-        const SizedBox(height: DesignTokens.spaceMd),
-        _buildDemoPaymentNotice(),
       ],
     );
   }
@@ -780,95 +777,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             onChanged: (value) {
               vm.orderNote = value.trim();
             },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEscrowTrustCard() {
-    return Container(
-      padding: const EdgeInsets.all(DesignTokens.spaceMd),
-      decoration: BoxDecoration(
-        color: AppColors.verifiedLeafBg,
-        borderRadius: DesignTokens.borderRadiusLg,
-        border: Border.all(
-          color: AppColors.verifiedLeaf.withValues(alpha: 0.3),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: const BoxDecoration(
-              color: AppColors.surfaceCard,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.shield_rounded,
-              color: AppColors.verifiedLeaf,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: DesignTokens.spaceSm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Thanh toán an toàn với Escrow',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.pineDeep,
-                    fontSize: 13.5,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Tiền được giữ trung gian và chỉ giải ngân '
-                  'cho người bán khi bạn xác nhận đã nhận hàng.',
-                  style: AppTypography.caption.copyWith(
-                    color: AppColors.pineBanner,
-                    height: 1.45,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDemoPaymentNotice() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      decoration: BoxDecoration(
-        color: AppColors.creamBadgeSoft,
-        borderRadius: DesignTokens.borderRadiusMd,
-        border: Border.all(color: AppColors.creamBadgeBorder),
-      ),
-      child: const Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.info_outline_rounded,
-            size: 18,
-            color: AppColors.creamBadgeText,
-          ),
-          SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Thanh toán QR trong ứng dụng là mô phỏng '
-              'phục vụ demo. Không thực hiện giao dịch ngân hàng thật.',
-              style: TextStyle(
-                color: AppColors.creamBadgeText,
-                fontSize: 11.5,
-                height: 1.45,
-              ),
-            ),
           ),
         ],
       ),

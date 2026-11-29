@@ -472,6 +472,8 @@ void main() {
         'qr_code_url':
             'https://img.vietqr.io/image/970422-RETROMARKET-compact2.png',
         'transfer_content': 'IZI 101 PAY-20261115-001',
+        'payment_url':
+            'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=PAY-20261115-001',
       };
 
       final session = PaymentSessionModel.fromJson(json);
@@ -481,6 +483,13 @@ void main() {
       expect(session.paymentStatus, equals('PENDING'));
       expect(session.escrowStatus, equals('HELD'));
       expect(session.transferContent, equals('IZI 101 PAY-20261115-001'));
+      expect(session.hasPaymentUrl, isTrue);
+      expect(
+        session.paymentUrl,
+        equals(
+          'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=PAY-20261115-001',
+        ),
+      );
     });
   });
 
@@ -615,12 +624,24 @@ void main() {
         expect(find.textContaining('Trần Văn Đức'), findsOneWidget);
         expect(find.textContaining('0901234567'), findsOneWidget);
 
-        // Check PriceBreakdownCard
+        // Check Order Note & PriceBreakdownCard
+        expect(find.text('Lời nhắn cho cửa hàng'), findsOneWidget);
         expect(find.byType(PriceBreakdownCard), findsOneWidget);
         expect(find.text('Tiền hàng'), findsOneWidget);
         expect(find.textContaining('Phí bảo vệ người mua'), findsOneWidget);
         expect(find.text('Phí vận chuyển'), findsOneWidget);
         expect(find.text('Miễn phí'), findsOneWidget);
+
+        // Verify the 3 removed notice banners do not appear on CheckoutScreen
+        expect(
+          find.textContaining('Tiền thanh toán được giữ trung gian tại Escrow'),
+          findsNothing,
+        );
+        expect(find.text('Thanh toán an toàn với Escrow'), findsNothing);
+        expect(
+          find.textContaining('Thanh toán QR trong ứng dụng là mô phỏng'),
+          findsNothing,
+        );
 
         // Check Place Order CTA
         expect(find.byKey(const Key('btn_place_order')), findsOneWidget);
@@ -682,6 +703,54 @@ void main() {
         );
         expect(
           find.byKey(const Key('btn_simulate_payment_failure')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'MockQrPaymentScreen displays VNPay CTA and polling status when paymentUrl is provided',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(800, 1600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final mockRepo = MockCartCheckoutRepository();
+        final session = PaymentSessionModel(
+          paymentId: 101,
+          paymentCode: 'PAY-20261115-001',
+          orderId: 501,
+          orderCode: 'ORD-20261115-001',
+          amount: 378000.0,
+          paymentStatus: 'PENDING',
+          escrowStatus: 'HELD',
+          paymentExpiresAt: DateTime.now().add(const Duration(minutes: 15)),
+          qrCodeUrl:
+              'https://img.vietqr.io/image/970422-RETROMARKET-compact2.png',
+          transferContent: 'IZI 101 PAY-20261115-001',
+          paymentUrl:
+              'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_TxnRef=PAY-20261115-001',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              cartCheckoutRepositoryProvider.overrideWithValue(mockRepo),
+            ],
+            child: MaterialApp(
+              home: MockQrPaymentScreen(
+                paymentId: 101,
+                initialSession: session,
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('btn_pay_with_vnpay')), findsOneWidget);
+        expect(find.text('Thanh toán qua VNPay'), findsOneWidget);
+        expect(
+          find.textContaining('tự động kiểm tra trạng thái thanh toán mỗi 3 giây'),
           findsOneWidget,
         );
       },

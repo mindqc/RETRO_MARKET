@@ -14,6 +14,8 @@ class Payment extends Model
 
     protected $table = 'payments';
 
+    public ?string $generatedPaymentUrl = null;
+
     protected $fillable = [
         'payment_reference',
         'order_id',
