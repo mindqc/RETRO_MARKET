@@ -22,6 +22,8 @@ class AuthUserResource extends JsonResource
             'display_name' => $this->display_name,
             'email' => $this->email,
             'phone' => $this->phone,
+            'avatar_url' => $this->whenLoaded('profile', fn () => $this->profile?->avatar_url),
+            'bio' => $this->whenLoaded('profile', fn () => $this->profile?->bio),
             'role' => $this->role instanceof UserRole ? $this->role->value : (string) $this->role,
             'status' => $this->status instanceof UserStatus ? $this->status->value : (string) $this->status,
             'status_reason' => $this->status_reason,

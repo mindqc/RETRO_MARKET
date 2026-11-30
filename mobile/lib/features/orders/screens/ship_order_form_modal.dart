@@ -10,7 +10,7 @@ class ShipOrderFormModal extends StatefulWidget {
   final String orderCode;
   final Future<void> Function({
     required String carrierName,
-    required String trackingCode,
+    String? trackingCode,
     String? shippingNote,
   }) onConfirmShip;
 
@@ -27,7 +27,7 @@ class ShipOrderFormModal extends StatefulWidget {
     required String orderCode,
     required Future<void> Function({
       required String carrierName,
-      required String trackingCode,
+      String? trackingCode,
       String? shippingNote,
     }) onConfirmShip,
   }) {
@@ -129,7 +129,7 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Giao hàng cho vận chuyển',
+                          'Xác nhận giao hàng',
                           style:
                               AppTypography.headingSmall.copyWith(fontSize: 18),
                         ),
@@ -187,9 +187,9 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
               ),
               const SizedBox(height: 14),
 
-              // 2. Tracking Code Input
+              // 2. Tracking Code Input (optional)
               Text(
-                'Mã vận đơn (bắt buộc):',
+                'Mã vận đơn (tùy chọn):',
                 style: AppTypography.labelStrong.copyWith(fontSize: 13),
               ),
               const SizedBox(height: 8),
@@ -200,7 +200,7 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
                 decoration: InputDecoration(
                   filled: true,
                   fillColor: AppColors.surfaceWarm,
-                  hintText: 'Ví dụ: GHN-12345678VN',
+                  hintText: 'Ví dụ: GHN-12345678VN (có thể bỏ trống)',
                   prefixIcon: const Icon(
                     Icons.qr_code_2_rounded,
                     size: 19,
@@ -309,7 +309,7 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
                                 ),
                               )
                             : const Text(
-                                'Xác nhận gửi hàng',
+                                'Xác nhận giao hàng',
                                 style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                       ),
@@ -326,10 +326,6 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
 
   Future<void> _handleSubmit() async {
     final tracking = _trackingController.text.trim();
-    if (tracking.isEmpty) {
-      setState(() => _errorMessage = 'Vui lòng nhập mã vận đơn.');
-      return;
-    }
 
     setState(() {
       _isSubmitting = true;
@@ -339,7 +335,7 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
     try {
       await widget.onConfirmShip(
         carrierName: _selectedCarrier,
-        trackingCode: tracking,
+        trackingCode: tracking.isNotEmpty ? tracking : null,
         shippingNote: _noteController.text.trim().isNotEmpty
             ? _noteController.text.trim()
             : null,
@@ -349,7 +345,7 @@ class _ShipOrderFormModalState extends State<ShipOrderFormModal> {
       if (mounted) {
         setState(() {
           _isSubmitting = false;
-          _errorMessage = 'Không thể cập nhật vận đơn: $e';
+          _errorMessage = 'Không thể cập nhật giao hàng: $e';
         });
       }
     }

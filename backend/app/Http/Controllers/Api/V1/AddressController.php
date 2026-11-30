@@ -64,6 +64,19 @@ class AddressController extends Controller
     }
 
     /**
+     * Set shipping address as default.
+     */
+    public function setDefault(Request $request, int $id): JsonResponse
+    {
+        $address = $this->addressBookService->setDefaultAddress($request->user(), $id);
+
+        return ApiResponse::success(
+            new UserAddressResource($address),
+            'Đặt địa chỉ mặc định thành công.'
+        );
+    }
+
+    /**
      * Delete shipping address.
      */
     public function destroy(Request $request, int $id): JsonResponse

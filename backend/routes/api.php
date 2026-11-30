@@ -62,6 +62,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/', [ProfileController::class, 'show']);
         Route::post('/', [ProfileController::class, 'update']);
         Route::put('/', [ProfileController::class, 'update']);
+        Route::patch('/', [ProfileController::class, 'update']);
         Route::put('/settings', [ProfileController::class, 'updateSettings']);
         Route::put('/password', [ProfileController::class, 'changePassword']);
 
@@ -69,6 +70,9 @@ Route::prefix('v1')->group(function () {
         Route::get('/addresses', [AddressController::class, 'index']);
         Route::post('/addresses', [AddressController::class, 'store']);
         Route::put('/addresses/{id}', [AddressController::class, 'update']);
+        Route::patch('/addresses/{id}', [AddressController::class, 'update']);
+        Route::post('/addresses/{id}/default', [AddressController::class, 'setDefault']);
+        Route::patch('/addresses/{id}/default', [AddressController::class, 'setDefault']);
         Route::delete('/addresses/{id}', [AddressController::class, 'destroy']);
     });
 

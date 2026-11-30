@@ -21,7 +21,7 @@ class ProfileRepository {
     return ProfileSummaryModel.fromJson(data);
   }
 
-  /// Updates personal info, shop slug, and optional avatar image (M-PF-02)
+  /// Updates personal info, shop slug, and optional avatar image or URL (M-PF-02)
   /// Enforces NFR-SEC-05 file size check (max 5MB for avatars)
   Future<UserModel> updateProfile({
     required String displayName,
@@ -29,6 +29,7 @@ class ProfileRepository {
     String? bio,
     String? shopSlug,
     String? avatarFilePath,
+    String? avatarUrl,
   }) async {
     if (avatarFilePath != null && avatarFilePath.isNotEmpty) {
       final file = io.File(avatarFilePath);
@@ -60,14 +61,17 @@ class ProfileRepository {
       final userJson = response.data?['data'] as Map<String, dynamic>;
       return UserModel.fromJson(userJson);
     } else {
-      final response = await dioClient.post(
+      final response = await dioClient.put(
         ApiEndpoints.profile,
         data: {
-          '_method': 'PUT',
           'display_name': displayName.trim(),
-          if (phone != null) 'phone': phone.trim(),
-          if (bio != null) 'bio': bio.trim(),
-          if (shopSlug != null) 'shop_slug': shopSlug.trim(),
+          if (phone != null)
+            'phone': phone.trim().isNotEmpty ? phone.trim() : null,
+          if (bio != null) 'bio': bio.trim().isNotEmpty ? bio.trim() : null,
+          if (shopSlug != null && shopSlug.trim().isNotEmpty)
+            'shop_slug': shopSlug.trim(),
+          if (avatarUrl != null)
+            'avatar_url': avatarUrl.trim().isNotEmpty ? avatarUrl.trim() : null,
         },
       );
       final userJson = response.data?['data'] as Map<String, dynamic>;

@@ -443,53 +443,49 @@ class _SellerOrderDetailScreenState
   Widget _buildBottomPipelineBar(OrderModel order, SellerOrderViewModel vm) {
     Widget? actionButton;
 
-    if (order.isPaid) {
+    if (order.isPaid || order.isPreparing) {
       actionButton = ElevatedButton.icon(
-        key: const Key('btn_seller_detail_prepare'),
-        icon: const Icon(Icons.inventory_2_outlined),
+        key: const Key('btn_seller_detail_ship'),
+        icon: const Icon(Icons.local_shipping_outlined),
         label: const Text(
-          'Bắt đầu chuẩn bị & đóng gói hàng',
+          'Xác nhận giao hàng',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.ctaTerracotta,
           foregroundColor: AppColors.textLight,
+          elevation: 0,
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
-        onPressed: vm.isActionLoading ? null : () => vm.markPreparing(order.id),
-      );
-    } else if (order.isPreparing) {
-      actionButton = ElevatedButton.icon(
-        key: const Key('btn_seller_detail_ship'),
-        icon: const Icon(Icons.local_shipping_outlined),
-        label: const Text(
-          'Giao hàng cho đơn vị vận chuyển',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.pineDeep,
-          foregroundColor: AppColors.textLight,
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(vertical: 14),
-        ),
-        onPressed: () => ShipOrderFormModal.show(
-          context,
-          orderId: order.id,
-          orderCode: order.orderCode,
-          onConfirmShip: ({
-            required carrierName,
-            required trackingCode,
-            shippingNote,
-          }) {
-            return vm.shipOrder(
-              order.id,
-              carrierName: carrierName,
-              trackingCode: trackingCode,
-              shippingNote: shippingNote,
-            );
-          },
-        ),
+        onPressed: vm.isActionLoading
+            ? null
+            : () async {
+                final shipped = await ShipOrderFormModal.show(
+                  context,
+                  orderId: order.id,
+                  orderCode: order.orderCode,
+                  onConfirmShip: ({
+                    required carrierName,
+                    String? trackingCode,
+                    shippingNote,
+                  }) async {
+                    await vm.shipOrder(
+                      order.id,
+                      carrierName: carrierName,
+                      trackingCode: trackingCode,
+                      shippingNote: shippingNote,
+                    );
+                  },
+                );
+                if (shipped == true && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Đã xác nhận giao hàng thành công!'),
+                    ),
+                  );
+                }
+              },
       );
     } else if (order.isShipped) {
       actionButton = ElevatedButton.icon(

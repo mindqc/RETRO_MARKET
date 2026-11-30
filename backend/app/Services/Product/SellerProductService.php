@@ -26,9 +26,10 @@ class SellerProductService
      */
     public function getSellerDashboardMetrics(User $seller): array
     {
+        $seller->loadMissing('sellerProfile');
         $sellerProfile = $seller->sellerProfile;
 
-        // Action Counters
+        // Action & Quick Counters
         $ordersPendingShipment = Order::query()
             ->where('seller_id', $seller->id)
             ->where('order_status', OrderStatus::PAID)
@@ -65,13 +66,38 @@ class SellerProductService
             ->where('status', ProductStatus::SOLD)
             ->count();
 
+        $activeProductsCount = Product::query()
+            ->where('seller_id', $seller->id)
+            ->where('status', ProductStatus::APPROVED)
+            ->where('available_quantity', '>', 0)
+            ->count();
+
+        $soldOutProductsCount = Product::query()
+            ->where('seller_id', $seller->id)
+            ->where(function ($sub) {
+                $sub->where('available_quantity', '<=', 0)
+                    ->orWhere('status', ProductStatus::SOLD);
+            })
+            ->count();
+
+        $activeAuctionsCount = Auction::query()
+            ->where('seller_id', $seller->id)
+            ->where('status', 'LIVE')
+            ->where('auction_ends_at', '>', now())
+            ->count();
+
         return [
+            'shop_slug' => $sellerProfile?->shop_slug,
             'wallet_balance' => (float) ($sellerProfile?->wallet_balance ?? 0.0),
             'escrow_held_balance' => (float) ($sellerProfile?->escrow_held_balance ?? 0.0),
             'trust_score' => (float) ($sellerProfile?->trust_score ?? 100.0),
             'average_rating' => (float) ($sellerProfile?->average_rating ?? 0.0),
             'review_count' => (int) ($sellerProfile?->review_count ?? 0),
             'completed_orders_count' => (int) ($sellerProfile?->completed_orders_count ?? 0),
+            'pending_shipment_count' => $ordersPendingShipment,
+            'active_products_count' => $activeProductsCount,
+            'sold_out_products_count' => $soldOutProductsCount,
+            'active_auctions_count' => $activeAuctionsCount,
             'action_counters' => [
                 'orders_pending_shipment' => $ordersPendingShipment,
                 'cancellation_requests' => $cancellationRequests,
@@ -85,7 +111,7 @@ class SellerProductService
     }
 
     /**
-     * List all products belonging to seller with status filter (M-SL-02).
+     * List all products belonging to seller with status/tab/type filters (M-SL-02).
      */
     public function listSellerProducts(User $seller, array $filters = [], int $perPage = 12): LengthAwarePaginator
     {
@@ -93,12 +119,95 @@ class SellerProductService
             ->where('seller_id', $seller->id)
             ->with(['primaryImage', 'category', 'brand', 'activeAuction', 'latestAuction']);
 
-        if (! empty($filters['status'])) {
-            $query->where('status', $filters['status']);
+        $allowedStatuses = array_map(
+            static fn (ProductStatus $case): string => $case->value,
+            ProductStatus::cases()
+        );
+
+        $applyCategoryFilter = function (string $rawFilter) use ($query, $allowedStatuses): void {
+            $normalized = strtoupper(trim($rawFilter));
+            if ($normalized === '' || $normalized === 'ALL') {
+                return;
+            }
+
+            if (in_array($normalized, ['ACTIVE', 'ON_SALE', 'IN_STOCK', 'SELLING'], true)) {
+                $query->where('status', ProductStatus::APPROVED)
+                    ->where('available_quantity', '>', 0);
+
+                return;
+            }
+
+            if (in_array($normalized, ['SOLD_OUT', 'OUT_OF_STOCK'], true)) {
+                $query->where(function ($sub) {
+                    $sub->where('available_quantity', '<=', 0)
+                        ->orWhere('status', ProductStatus::SOLD);
+                });
+
+                return;
+            }
+
+            if ($normalized === 'AUCTION') {
+                $query->where(function ($sub) {
+                    $sub->where('listing_type', 'AUCTION')
+                        ->orWhereHas('auctions');
+                });
+
+                return;
+            }
+
+            if (in_array($normalized, $allowedStatuses, true)) {
+                $query->where('status', $normalized);
+
+                return;
+            }
+
+            // Reject unknown filter values safely without hitting PostgreSQL CHECK errors
+            $query->whereRaw('1 = 0');
+        };
+
+        $tabOrFilter = $filters['filter'] ?? $filters['tab'] ?? null;
+        if (is_string($tabOrFilter) && trim($tabOrFilter) !== '') {
+            $applyCategoryFilter($tabOrFilter);
         }
 
-        if (! empty($filters['listing_type'])) {
-            $query->where('listing_type', strtoupper($filters['listing_type']));
+        if (! empty($filters['status']) && is_string($filters['status'])) {
+            $applyCategoryFilter($filters['status']);
+        }
+
+        if (! empty($filters['listing_type']) && is_string($filters['listing_type'])) {
+            $listingType = strtoupper(trim($filters['listing_type']));
+            if ($listingType === 'AUCTION') {
+                $query->where(function ($sub) {
+                    $sub->where('listing_type', 'AUCTION')
+                        ->orWhereHas('auctions');
+                });
+            } elseif ($listingType === 'FIXED_PRICE') {
+                $query->where('listing_type', 'FIXED_PRICE');
+            } elseif ($listingType !== 'ALL') {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        if (array_key_exists('is_auction', $filters) && $filters['is_auction'] !== null && $filters['is_auction'] !== '') {
+            $isAuction = filter_var($filters['is_auction'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($isAuction === true) {
+                $query->where(function ($sub) {
+                    $sub->where('listing_type', 'AUCTION')
+                        ->orWhereHas('auctions');
+                });
+            } elseif ($isAuction === false) {
+                $query->where('listing_type', 'FIXED_PRICE');
+            }
+        }
+
+        if (! empty($filters['q']) && is_string($filters['q'])) {
+            $keyword = trim($filters['q']);
+            if ($keyword !== '') {
+                $query->where(function ($sub) use ($keyword) {
+                    $sub->where('title', 'ilike', "%{$keyword}%")
+                        ->orWhere('product_code', 'ilike', "%{$keyword}%");
+                });
+            }
         }
 
         return $query->latest('id')->paginate($perPage);

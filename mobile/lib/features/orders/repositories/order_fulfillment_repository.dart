@@ -135,21 +135,24 @@ class OrderFulfillmentRepository {
     return OrderModel.fromJson(data);
   }
 
-  /// Attaches shipping details and transitions order to SHIPPED (M-SL-07).
+  /// Attaches optional shipping details and transitions order to SHIPPED (M-SL-07).
   /// POST /api/v1/seller/orders/{id}/ship
   Future<OrderModel> shipOrder(
     int orderId, {
-    required String carrierName,
-    required String trackingCode,
+    String? carrierName,
+    String? trackingCode,
     String? shippingNote,
   }) async {
+    final trimmedCarrier = carrierName?.trim() ?? '';
+    final trimmedTracking = trackingCode?.trim() ?? '';
+    final trimmedNote = shippingNote?.trim() ?? '';
+
     final response = await dioClient.post<Map<String, dynamic>>(
       ApiEndpoints.sellerOrderShip(orderId),
       data: {
-        'carrier_name': carrierName,
-        'tracking_code': trackingCode,
-        if (shippingNote != null && shippingNote.isNotEmpty)
-          'shipping_note': shippingNote,
+        if (trimmedCarrier.isNotEmpty) 'carrier_name': trimmedCarrier,
+        if (trimmedTracking.isNotEmpty) 'tracking_code': trimmedTracking,
+        if (trimmedNote.isNotEmpty) 'shipping_note': trimmedNote,
       },
     );
     final data = _extractDataMap(response.data);

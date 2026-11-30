@@ -207,6 +207,22 @@ class UserProfileAndCatalogTest extends TestCase
             // Verify address 1 is no longer default
             $this->assertFalse(UserAddress::find($id1)->is_default);
 
+            // 4.2b. Explicitly set address 1 back to default via dedicated endpoint
+            $setDefaultRes = $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson("/api/v1/profile/addresses/{$id1}/default");
+
+            $setDefaultRes->assertStatus(200);
+            $this->assertTrue($setDefaultRes->json('data.is_default'));
+            $this->assertTrue(UserAddress::find($id1)->is_default);
+            $this->assertFalse(UserAddress::find($id2)->is_default);
+
+            // 4.2c. Switch default back to address 2 via PUT
+            $switchRes = $this->withHeader('Authorization', "Bearer {$token}")
+                ->putJson("/api/v1/profile/addresses/{$id2}", ['is_default' => true]);
+            $switchRes->assertStatus(200);
+            $this->assertTrue(UserAddress::find($id2)->is_default);
+            $this->assertFalse(UserAddress::find($id1)->is_default);
+
             // 4.3. Delete address 2 (default) -> address 1 must be promoted back to default
             $delRes = $this->withHeader('Authorization', "Bearer {$token}")
                 ->deleteJson("/api/v1/profile/addresses/{$id2}");
@@ -217,6 +233,55 @@ class UserProfileAndCatalogTest extends TestCase
             $user->addresses()->delete();
             $user->tokens()->delete();
             $user->delete();
+        }
+    }
+
+    /**
+     * 4b. Test PUT /api/v1/profile updates display_name, phone, bio, and safe avatar_url while rejecting unsafe URLs.
+     */
+    public function test_put_profile_updates_avatar_url_and_rejects_unsafe_url_schemes(): void
+    {
+        $user = User::where('email', 'buyer.linh@izithrift.local')->firstOrFail();
+        $originalName = $user->display_name;
+        $originalPhone = $user->phone;
+        $originalBio = $user->profile?->bio;
+        $originalAvatarUrl = $user->profile?->avatar_url;
+        $token = $user->createToken('avatar_url_test')->plainTextToken;
+
+        try {
+            $unsafeRes = $this->withHeader('Authorization', "Bearer {$token}")
+                ->putJson('/api/v1/profile', [
+                    'avatar_url' => 'javascript:alert(1)',
+                ]);
+            $unsafeRes->assertStatus(422);
+
+            $validUrl = 'https://cdn.izithrift.local/avatars/linh-vintage.jpg';
+            $updateRes = $this->withHeader('Authorization', "Bearer {$token}")
+                ->putJson('/api/v1/profile', [
+                    'display_name' => 'Linh Retro',
+                    'phone' => '0909888777',
+                    'bio' => 'Sưu tầm đồ vintage thủ công',
+                    'avatar_url' => $validUrl,
+                ]);
+
+            $updateRes->assertStatus(200);
+            $this->assertEquals('Linh Retro', $updateRes->json('data.display_name'));
+            $this->assertEquals('0909888777', $updateRes->json('data.phone'));
+            $this->assertEquals('Sưu tầm đồ vintage thủ công', $updateRes->json('data.bio'));
+            $this->assertEquals($validUrl, $updateRes->json('data.avatar_url'));
+            $this->assertEquals($validUrl, $updateRes->json('data.profile.avatar_url'));
+        } finally {
+            $user->update([
+                'display_name' => $originalName,
+                'phone' => $originalPhone,
+            ]);
+            if ($user->profile) {
+                $user->profile->update([
+                    'bio' => $originalBio,
+                    'avatar_url' => $originalAvatarUrl,
+                ]);
+            }
+            $user->tokens()->delete();
         }
     }
 
@@ -250,6 +315,14 @@ class UserProfileAndCatalogTest extends TestCase
             $updateRes->assertStatus(403);
             $this->assertFalse($updateRes->json('success'));
             $this->assertEquals('ROLE_PERMISSION_DENIED', $updateRes->json('error_code'));
+
+            // User B attempts to set User A's address as default -> 403
+            $defaultRes = $this->withHeader('Authorization', "Bearer {$tokenB}")
+                ->postJson("/api/v1/profile/addresses/{$addressA->id}/default");
+
+            $defaultRes->assertStatus(403);
+            $this->assertFalse($defaultRes->json('success'));
+            $this->assertEquals('ROLE_PERMISSION_DENIED', $defaultRes->json('error_code'));
 
             // User B attempts to delete User A's address -> 403
             $deleteRes = $this->withHeader('Authorization', "Bearer {$tokenB}")

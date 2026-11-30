@@ -27,13 +27,14 @@ class ProfileViewModel extends BaseViewModel<ProfileSummaryModel?> {
     });
   }
 
-  /// Updates profile details and optional avatar file (M-PF-02)
+  /// Updates profile details and optional avatar file or URL (M-PF-02)
   Future<UserModel?> updateProfile({
     required String displayName,
     String? phone,
     String? bio,
     String? shopSlug,
     String? avatarFilePath,
+    String? avatarUrl,
   }) async {
     UserModel? updatedUser;
     await runCatching(() async {
@@ -43,6 +44,7 @@ class ProfileViewModel extends BaseViewModel<ProfileSummaryModel?> {
         bio: bio,
         shopSlug: shopSlug,
         avatarFilePath: avatarFilePath,
+        avatarUrl: avatarUrl,
       );
 
       if (_profileSummary != null && updatedUser != null) {

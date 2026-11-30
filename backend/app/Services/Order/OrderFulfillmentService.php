@@ -29,23 +29,38 @@ class OrderFulfillmentService
         $query = Order::where('seller_id', $seller->id)
             ->with(['items.product.primaryImage', 'buyer.profile', 'shipment', 'dispute']);
 
-        if (!empty($filters['status'])) {
+        if (! empty($filters['status']) && is_string($filters['status'])) {
             $status = strtoupper(trim($filters['status']));
-            if ($status === 'DISPUTED') {
+            if ($status === 'ALL') {
+                // No status filter
+            } elseif ($status === 'DISPUTED') {
                 $query->where('dispute_status', '!=', DisputeStatus::NONE);
+            } elseif (in_array($status, ['SHIPPING', 'SHIPPED'], true)) {
+                $query->where('order_status', OrderStatus::SHIPPED);
             } else {
-                $query->where('order_status', $status);
+                $allowedStatuses = array_map(
+                    static fn (OrderStatus $case): string => $case->value,
+                    OrderStatus::cases()
+                );
+
+                if (in_array($status, $allowedStatuses, true)) {
+                    $query->where('order_status', $status);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
             }
         }
 
-        if (!empty($filters['q'])) {
+        if (! empty($filters['q']) && is_string($filters['q'])) {
             $q = trim($filters['q']);
-            $query->where(function ($sub) use ($q) {
-                $sub->where('order_code', 'ilike', "%{$q}%")
-                    ->orWhereHas('items', function ($itemSub) use ($q) {
-                        $itemSub->where('product_title_snapshot', 'ilike', "%{$q}%");
-                    });
-            });
+            if ($q !== '') {
+                $query->where(function ($sub) use ($q) {
+                    $sub->where('order_code', 'ilike', "%{$q}%")
+                        ->orWhereHas('items', function ($itemSub) use ($q) {
+                            $itemSub->where('product_title_snapshot', 'ilike', "%{$q}%");
+                        });
+                });
+            }
         }
 
         return $query->orderByDesc('created_at')->paginate($perPage);
@@ -100,7 +115,7 @@ class OrderFulfillmentService
     }
 
     /**
-     * Seller ships order and provides shipment tracking info (PREPARING -> SHIPPED).
+     * Seller ships order and provides optional shipment tracking info (PAID / PREPARING -> SHIPPED).
      *
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
@@ -119,40 +134,54 @@ class OrderFulfillmentService
                 ? $lockedOrder->order_status->value
                 : (string) $lockedOrder->order_status;
 
-            if ($orderStatus !== 'PREPARING') {
-                throw new InvalidStateTransitionException('Chỉ có thể giao vận đơn hàng đang ở trạng thái chuẩn bị hàng (PREPARING).');
+            $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
+                ? $lockedOrder->payment_status->value
+                : (string) $lockedOrder->payment_status;
+
+            if (! in_array($orderStatus, ['PAID', 'PREPARING'], true) || $paymentStatus !== 'PAID') {
+                throw new InvalidStateTransitionException('Chỉ có thể giao hàng cho đơn đã thanh toán (PAID) hoặc đang chuẩn bị hàng (PREPARING).');
             }
 
             if ($lockedOrder->cancellation_requested) {
                 throw new InvalidStateTransitionException('Đơn hàng đang có yêu cầu hủy từ người mua. Vui lòng phản hồi yêu cầu hủy trước khi giao vận.');
             }
 
-            $carrierName = trim($shipmentData['carrier_name'] ?? 'Giao Hàng Nhanh');
-            $trackingCode = trim($shipmentData['tracking_code'] ?? 'TRK-' . strtoupper(substr(md5((string) time()), 0, 10)));
-            $shippingNote = isset($shipmentData['shipping_note']) ? trim($shipmentData['shipping_note']) : null;
+            $now = now();
+            $rawCarrier = isset($shipmentData['carrier_name']) ? trim((string) $shipmentData['carrier_name']) : '';
+            $rawTracking = isset($shipmentData['tracking_code']) ? trim((string) $shipmentData['tracking_code']) : '';
+            $carrierName = $rawCarrier !== '' ? $rawCarrier : 'Giao Hàng Nhanh';
+            $trackingCode = $rawTracking !== '' ? $rawTracking : '';
+            $shippingNote = isset($shipmentData['shipping_note']) && trim((string) $shipmentData['shipping_note']) !== ''
+                ? trim((string) $shipmentData['shipping_note'])
+                : null;
 
-            $shipment = Shipment::updateOrCreate(
+            Shipment::updateOrCreate(
                 ['order_id' => $lockedOrder->id],
                 [
                     'carrier_name' => $carrierName,
                     'tracking_code' => $trackingCode,
                     'shipping_note' => $shippingNote,
                     'status' => 'SHIPPED',
-                    'shipped_at' => now(),
+                    'shipped_at' => $now,
                     'updated_by' => $seller->id,
                 ]
             );
 
             $lockedOrder->update([
                 'order_status' => OrderStatus::SHIPPED,
-                'shipped_at' => now(),
+                'preparing_at' => $lockedOrder->preparing_at ?? $now,
+                'shipped_at' => $now,
             ]);
+
+            $notificationBody = $trackingCode !== ''
+                ? "Đơn hàng #{$lockedOrder->order_code} đã được gửi qua {$carrierName} (Mã vận đơn: {$trackingCode})."
+                : "Đơn hàng #{$lockedOrder->order_code} đã được bàn giao cho đơn vị vận chuyển {$carrierName}.";
 
             Notification::create([
                 'user_id' => $lockedOrder->buyer_id,
                 'type' => 'ORDER_SHIPPED',
                 'title' => 'Đơn hàng đã được giao cho đơn vị vận chuyển',
-                'body' => "Đơn hàng #{$lockedOrder->order_code} đã được gửi qua {$carrierName} (Mã vận đơn: {$trackingCode}).",
+                'body' => $notificationBody,
                 'target_type' => 'orders',
                 'target_id' => $lockedOrder->id,
                 'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",

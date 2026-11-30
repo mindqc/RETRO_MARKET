@@ -98,13 +98,32 @@ class AddressViewModel extends BaseViewModel<List<UserAddressModel>> {
     return updated;
   }
 
+  /// Marks an existing address as the sole default address
+  Future<UserAddressModel?> setDefaultAddress(int id) async {
+    UserAddressModel? updated;
+    await runCatching(() async {
+      updated = await addressRepository.setDefaultAddress(id);
+      _addresses = _addresses
+          .map(
+            (a) => a.id == id ? updated! : a.copyWith(isDefault: false),
+          )
+          .toList()
+        ..sort((a, b) {
+          if (a.isDefault == b.isDefault) return b.id.compareTo(a.id);
+          return a.isDefault ? -1 : 1;
+        });
+      return _addresses;
+    });
+    return updated;
+  }
+
   /// Removes an address from the address book
   Future<bool> deleteAddress(int id) async {
     bool deleted = false;
     await runCatching(() async {
       deleted = await addressRepository.deleteAddress(id);
       if (deleted) {
-        _addresses.removeWhere((a) => a.id == id);
+        await loadAddresses();
       }
       return _addresses;
     });

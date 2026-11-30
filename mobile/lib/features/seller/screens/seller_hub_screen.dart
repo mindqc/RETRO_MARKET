@@ -9,11 +9,13 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
 import '../models/seller_dashboard_model.dart';
 import '../viewmodels/seller_hub_view_model.dart';
 
-/// M-SL-01: Seller Channel Hub Screen
-/// Displays seller shop profile, wallet balance overview, action counters, and navigation links.
+/// M-SL-01: Seller Channel Hub Screen (Seller Dashboard)
+/// Displays Wallet & Trust card (Available Balance, Safe Held Balance, Trust Score, Shop Rating),
+/// 4 quick-stat grid tiles, and shortcuts to Seller Orders & My Products management.
 class SellerHubScreen extends ConsumerStatefulWidget {
   const SellerHubScreen({super.key});
 
@@ -30,9 +32,17 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
     });
   }
 
+  Future<void> _navigateAndRefresh(String route) async {
+    await context.push(route);
+    if (mounted) {
+      await ref.read(sellerHubViewModelProvider).refresh();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(sellerHubViewModelProvider);
+    final currentUser = ref.watch(authViewModelProvider).currentUser;
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
@@ -41,17 +51,30 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(
-          'Kênh Người Bán',
+          'Kênh người bán',
           style: AppTypography.headingMedium.copyWith(fontSize: 20),
         ),
         actions: [
           RetroHeaderIconButton(
             icon: Icons.history_edu_outlined,
             tooltip: 'Sổ cái ví',
-            onPressed: () => context.push(AppRoutes.sellerWallet),
+            onPressed: () => _navigateAndRefresh(AppRoutes.sellerWallet),
           ),
           const SizedBox(width: 4),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        key: const Key('btn_create_new_listing'),
+        backgroundColor: AppColors.ctaTerracotta,
+        foregroundColor: AppColors.textLight,
+        elevation: 3,
+        shape: const StadiumBorder(),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text(
+          'Đăng bán mới',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        onPressed: () => _navigateAndRefresh(AppRoutes.sellerCreateListing),
       ),
       body: SafeArea(
         child: RefreshIndicator(
@@ -77,299 +100,355 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               onAction: () =>
                   ref.read(sellerHubViewModelProvider).loadDashboard(),
             ),
-            success: (data) => _buildHubContent(data),
+            success: (data) => _buildHubContent(
+              data,
+              sellerUserId: currentUser?.id,
+              sellerDisplayName: currentUser?.displayName,
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildHubContent(SellerDashboardModel data) {
+  Widget _buildHubContent(
+    SellerDashboardModel data, {
+    int? sellerUserId,
+    String? sellerDisplayName,
+  }) {
+    final displayTitle = (sellerDisplayName != null &&
+            sellerDisplayName.trim().isNotEmpty)
+        ? sellerDisplayName.trim()
+        : data.shopName;
+
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
       children: [
-        // 1. Shop Info Banner
-        _buildShopInfoCard(data),
-        const SizedBox(height: 14),
+        // 1. Wallet & Trust Spotlight Card
+        _buildWalletAndTrustCard(data, displayTitle: displayTitle),
+        const SizedBox(height: 18),
 
-        // 2. Deep Pine Spotlight Wallet Card
-        _buildWalletCard(data),
-        const SizedBox(height: 16),
-
-        // 3. Prominent Stadium CTAs: Đăng bán sản phẩm mới & Tạo phiên đấu giá
-        SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: ElevatedButton.icon(
-            key: const Key('btn_create_new_listing'),
-            icon: const Icon(Icons.add_circle_outline_rounded, size: 22),
-            label: const Text(
-              '+ ĐĂNG BÁN SẢN PHẨM MỚI',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.4,
-              ),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.ctaTerracotta,
-              foregroundColor: AppColors.textLight,
-              elevation: 0,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: () => context.push(AppRoutes.sellerCreateListing),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity,
-          height: 46,
-          child: OutlinedButton.icon(
-            key: const Key('btn_create_new_auction'),
-            icon: const Icon(Icons.gavel_rounded, size: 18),
-            label: const Text(
-              'Tạo phiên đấu giá đồ hiếm',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.pineDeep,
-              backgroundColor: AppColors.surfaceCard,
-              side: const BorderSide(color: AppColors.pineBanner, width: 1.3),
-              shape: const StadiumBorder(),
-            ),
-            onPressed: () => context.push(AppRoutes.sellerCreateAuction),
-          ),
-        ),
-        const SizedBox(height: 22),
-
-        // 4. Action Needed Grid
+        // 2. Quick 4-Stat Grid (Chờ giao hàng, Đang bán, Đã bán hết, Đấu giá đang chạy)
         const RetroSectionHeader(
-          title: 'Việc cần xử lý',
-          subtitle: 'Đơn hàng, yêu cầu hủy và kiểm duyệt cần chú ý',
-          icon: Icons.bolt_rounded,
+          title: 'Tổng quan hoạt động',
+          subtitle: 'Chạm vào từng ô để mở danh sách chi tiết',
+          icon: Icons.insights_rounded,
           iconColor: AppColors.ctaTerracotta,
         ),
         const SizedBox(height: 12),
-        _buildActionCountersGrid(data),
-        const SizedBox(height: 22),
+        _buildFourStatsGrid(data),
+        const SizedBox(height: 20),
 
-        // 5. Listings Overview
-        RetroSectionHeader(
-          title: 'Quản lý bài đăng đồ si',
-          subtitle: 'Tổng quan kho sản phẩm đang hoạt động',
-          icon: Icons.checkroom_outlined,
-          iconColor: AppColors.pineDeep,
-          actionLabel: 'Xem tất cả',
-          onAction: () => context.push(AppRoutes.sellerListings),
+        // 3. Quick Create Actions
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: () =>
+                    _navigateAndRefresh(AppRoutes.sellerCreateListing),
+                icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                label: const Text(
+                  'Đăng bán đồ',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.ctaTerracotta,
+                  foregroundColor: AppColors.textLight,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('btn_create_new_auction'),
+                onPressed: () =>
+                    _navigateAndRefresh(AppRoutes.sellerCreateAuction),
+                icon: const Icon(Icons.gavel_rounded, size: 18),
+                label: const Text(
+                  'Tạo đấu giá',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.pineDeep,
+                  backgroundColor: AppColors.surfaceCard,
+                  side: const BorderSide(color: AppColors.pineDeep, width: 1.2),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        _buildListingsOverviewGrid(data),
         const SizedBox(height: 22),
 
-        // 6. Quick Management Menu
+        // 4. Seller Management Sections
         const RetroSectionHeader(
-          title: 'Lối tắt quản lý',
-          icon: Icons.dashboard_customize_outlined,
-          iconColor: AppColors.starGold,
+          title: 'Quản lý cửa hàng',
+          icon: Icons.storefront_outlined,
+          iconColor: AppColors.pineDeep,
         ),
-        const SizedBox(height: 12),
-        _buildQuickMenu(data),
+        const SizedBox(height: 10),
+        _buildManagementMenu(data, sellerUserId: sellerUserId),
       ],
     );
   }
 
-  Widget _buildShopInfoCard(SellerDashboardModel data) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
-        borderRadius: DesignTokens.borderRadiusBanner,
-        border: Border.all(color: AppColors.borderWarm),
-        boxShadow: DesignTokens.cardElevation,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const RadialGradient(
-                colors: [
-                  AppColors.categoryCircleStart,
-                  AppColors.categoryCircleEnd,
-                ],
-              ),
-              border: Border.all(color: AppColors.creamBadgeBorder, width: 1.5),
-            ),
-            child: const Icon(
-              Icons.storefront_rounded,
-              size: 27,
-              color: AppColors.pineDeep,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  data.shopName,
-                  style: AppTypography.headingMedium.copyWith(fontSize: 17.5),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.star_rounded,
-                          size: 16,
-                          color: AppColors.starGold,
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          '${data.averageRating.toStringAsFixed(1)} (${data.reviewCount} đánh giá)',
-                          style: AppTypography.caption.copyWith(
-                            color: AppColors.textMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.verifiedLeafBg,
-                        borderRadius: DesignTokens.borderRadiusFull,
-                      ),
-                      child: Text(
-                        'Điểm uy tín: ${data.trustScore.toStringAsFixed(0)}',
-                        style: AppTypography.caption.copyWith(
-                          color: AppColors.verifiedLeaf,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildWalletAndTrustCard(
+    SellerDashboardModel data, {
+    required String displayTitle,
+  }) {
+    final slugLabel = data.shopSlug != null && data.shopSlug!.isNotEmpty
+        ? '@${data.shopSlug}'
+        : null;
 
-  Widget _buildWalletCard(SellerDashboardModel data) {
     return RetroPineSpotlightContainer(
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Header: Shop identity + Wallet Ledger button
           Row(
             children: [
               Container(
-                width: 34,
-                height: 34,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: AppColors.creamBadgeBg.withValues(alpha: 0.16),
+                  border: Border.all(
+                    color: AppColors.creamBadgeBg.withValues(alpha: 0.35),
+                  ),
                 ),
                 child: const Icon(
-                  Icons.account_balance_wallet_outlined,
+                  Icons.storefront_rounded,
                   color: AppColors.creamBadgeBg,
-                  size: 18,
+                  size: 20,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  'Số dư ví Tiệm',
-                  style: AppTypography.bodyMedium.copyWith(
-                    color: AppColors.creamBadgeBg,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayTitle,
+                      style: AppTypography.headingSmall.copyWith(
+                        color: AppColors.textLight,
+                        fontSize: 16,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (slugLabel != null)
+                      Text(
+                        slugLabel,
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.creamBadgeBg.withValues(alpha: 0.85),
+                          fontSize: 11.5,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
                 ),
               ),
               OutlinedButton(
                 key: const Key('btn_open_wallet_ledger'),
-                onPressed: () => context.push(AppRoutes.sellerWallet),
+                onPressed: () => _navigateAndRefresh(AppRoutes.sellerWallet),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.creamBadgeBg,
                   side: BorderSide(
-                    color: AppColors.creamBadgeBg.withValues(alpha: 0.5),
+                    color: AppColors.creamBadgeBg.withValues(alpha: 0.55),
                   ),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   shape: const StadiumBorder(),
                 ),
                 child: const Text(
-                  'Chi tiết sổ cái',
+                  'Sổ cái ví',
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            VndFormatter.format(data.walletBalance),
-            style: AppTypography.headingLarge.copyWith(
-              color: AppColors.textLight,
-              fontSize: 27,
-              fontWeight: FontWeight.w800,
-            ),
+
+          const SizedBox(height: 16),
+
+          // 2 Financial Metrics side-by-side: Số dư khả dụng & Tạm giữ tiền an toàn
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.10),
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    border: Border.all(
+                      color: AppColors.creamBadgeBg.withValues(alpha: 0.24),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.account_balance_wallet_outlined,
+                            size: 14,
+                            color: AppColors.creamBadgeBg,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              'Số dư khả dụng',
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textLight.withValues(alpha: 0.88),
+                                fontSize: 11,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        VndFormatter.format(data.walletBalance),
+                        style: AppTypography.headingMedium.copyWith(
+                          color: AppColors.textLight,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    border: Border.all(
+                      color: AppColors.creamBadgeBg.withValues(alpha: 0.20),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.verified_user_outlined,
+                            size: 14,
+                            color: AppColors.creamBadgeBg,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              'Tạm giữ tiền an toàn',
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textLight.withValues(alpha: 0.88),
+                                fontSize: 11,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        VndFormatter.format(data.escrowHeldBalance),
+                        style: AppTypography.headingMedium.copyWith(
+                          color: AppColors.creamBadgeBg,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
+
+          const SizedBox(height: 12),
+
+          // Trust Score & Shop Rating Strip
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.09),
+              color: Colors.black.withValues(alpha: 0.16),
               borderRadius: DesignTokens.borderRadiusMd,
-              border: Border.all(
-                color: AppColors.creamBadgeBg.withValues(alpha: 0.22),
-              ),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.lock_clock_outlined,
-                      size: 16,
-                      color: AppColors.creamBadgeBg,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Tạm giữ tiền an toàn:',
-                      style: AppTypography.caption.copyWith(
-                        color: AppColors.textLight.withValues(alpha: 0.88),
+                Expanded(
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.shield_outlined,
+                        size: 16,
+                        color: AppColors.creamBadgeBg,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Điểm uy tín: ${data.trustScore.toStringAsFixed(0)}/100',
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.textLight,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                Text(
-                  VndFormatter.format(data.escrowHeldBalance),
-                  style: AppTypography.bodySmall.copyWith(
-                    color: AppColors.creamBadgeBg,
-                    fontWeight: FontWeight.w800,
+                Container(
+                  width: 1,
+                  height: 16,
+                  color: Colors.white.withValues(alpha: 0.22),
+                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      const Icon(
+                        Icons.star_rounded,
+                        size: 16,
+                        color: AppColors.starGold,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          '${data.averageRating.toStringAsFixed(1)} (${data.reviewCount} đánh giá)',
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.creamBadgeBg,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -380,7 +459,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
     );
   }
 
-  Widget _buildActionCountersGrid(SellerDashboardModel data) {
+  Widget _buildFourStatsGrid(SellerDashboardModel data) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final cardWidth = (constraints.maxWidth - 12) / 2;
@@ -388,72 +467,54 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _buildCounterTile(
+            _buildStatTile(
+              key: const Key('tile_stat_pending_shipment'),
               width: cardWidth,
               title: 'Chờ giao hàng',
-              count: data.paidOrdersCount,
+              subtitle: 'Đơn đã thanh toán',
+              count: data.pendingShipmentCount,
               icon: Icons.local_shipping_outlined,
-              iconColor: AppColors.ctaTerracotta,
-              onTap: () => context.push(AppRoutes.sellerOrders),
+              accentColor: AppColors.ctaTerracotta,
+              highlight: data.pendingShipmentCount > 0,
+              onTap: () => _navigateAndRefresh(
+                AppRoutes.sellerOrdersPath('PAID'),
+              ),
             ),
-            _buildCounterTile(
-              width: cardWidth,
-              title: 'Yêu cầu hủy',
-              count: data.preparingOrdersCount,
-              icon: Icons.cancel_schedule_send_outlined,
-              iconColor: AppColors.primaryVintageBrown,
-              onTap: () => context.push(AppRoutes.sellerOrders),
-            ),
-            _buildCounterTile(
-              width: cardWidth,
-              title: 'Khiếu nại đang mở',
-              count: data.disputedOrdersCount,
-              icon: Icons.gavel_outlined,
-              iconColor: AppColors.starGold,
-              onTap: () => context.push(AppRoutes.sellerOrders),
-            ),
-            _buildCounterTile(
-              width: cardWidth,
-              title: 'Bị từ chối kiểm duyệt',
-              count: data.rejectedProductsCount,
-              icon: Icons.error_outline_rounded,
-              iconColor: AppColors.priceCrimson,
-              isAlert: data.rejectedProductsCount > 0,
-              onTap: () => context.push(AppRoutes.sellerListings),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildListingsOverviewGrid(SellerDashboardModel data) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cardWidth = (constraints.maxWidth - 20) / 3;
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _buildMiniListingStatusTile(
-              width: cardWidth,
-              title: 'Chờ duyệt',
-              count: data.pendingReviewCount,
-              color: AppColors.starGold,
-              onTap: () => context.push(AppRoutes.sellerListings),
-            ),
-            _buildMiniListingStatusTile(
+            _buildStatTile(
+              key: const Key('tile_stat_active_products'),
               width: cardWidth,
               title: 'Đang bán',
+              subtitle: 'Sản phẩm còn hàng',
               count: data.activeProductsCount,
-              color: AppColors.verifiedLeaf,
-              onTap: () => context.push(AppRoutes.sellerListings),
+              icon: Icons.checkroom_outlined,
+              accentColor: AppColors.pineDeep,
+              onTap: () => _navigateAndRefresh(
+                AppRoutes.sellerListingsPath('ACTIVE'),
+              ),
             ),
-            _buildMiniListingStatusTile(
+            _buildStatTile(
+              key: const Key('tile_stat_sold_out_products'),
               width: cardWidth,
-              title: 'Đã bán',
-              count: data.soldProductsCount,
-              color: AppColors.primaryVintageBrown,
-              onTap: () => context.push(AppRoutes.sellerListings),
+              title: 'Đã bán hết',
+              subtitle: 'Hết tồn kho / Đã bán',
+              count: data.soldOutProductsCount,
+              icon: Icons.inventory_2_outlined,
+              accentColor: AppColors.primaryVintageBrown,
+              onTap: () => _navigateAndRefresh(
+                AppRoutes.sellerListingsPath('SOLD_OUT'),
+              ),
+            ),
+            _buildStatTile(
+              key: const Key('tile_stat_active_auctions'),
+              width: cardWidth,
+              title: 'Đấu giá đang chạy',
+              subtitle: 'Phiên đấu giá trực tiếp',
+              count: data.activeAuctionsCount,
+              icon: Icons.gavel_rounded,
+              accentColor: AppColors.statusWarning,
+              onTap: () => _navigateAndRefresh(
+                AppRoutes.sellerListingsPath('AUCTION'),
+              ),
             ),
           ],
         );
@@ -461,17 +522,20 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
     );
   }
 
-  Widget _buildCounterTile({
+  Widget _buildStatTile({
+    Key? key,
     required double width,
     required String title,
+    required String subtitle,
     required int count,
     required IconData icon,
-    required Color iconColor,
-    bool isAlert = false,
-    VoidCallback? onTap,
+    required Color accentColor,
+    bool highlight = false,
+    required VoidCallback onTap,
   }) {
     return Material(
-      color: isAlert ? AppColors.priceCrimsonSoft : AppColors.surfaceCard,
+      key: key,
+      color: highlight ? AppColors.ctaTerracottaSoft : AppColors.surfaceCard,
       borderRadius: DesignTokens.borderRadiusLg,
       child: InkWell(
         onTap: onTap,
@@ -482,8 +546,10 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
           decoration: BoxDecoration(
             borderRadius: DesignTokens.borderRadiusLg,
             border: Border.all(
-              color:
-                  isAlert ? AppColors.priceCrimsonBorder : AppColors.borderWarm,
+              color: highlight
+                  ? AppColors.priceCrimsonBorder
+                  : AppColors.borderWarm,
+              width: highlight ? 1.2 : 1.0,
             ),
             boxShadow: DesignTokens.cardElevation,
           ),
@@ -494,32 +560,19 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 38,
+                    height: 38,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: isAlert
-                          ? AppColors.surfaceCard
-                          : AppColors.surfaceWarm,
-                      border: Border.all(
-                        color: isAlert
-                            ? AppColors.priceCrimsonBorder
-                            : AppColors.borderWarm,
-                      ),
+                      color: accentColor.withValues(alpha: 0.12),
                     ),
-                    child: Icon(
-                      icon,
-                      size: 19,
-                      color: isAlert ? AppColors.priceCrimson : iconColor,
-                    ),
+                    child: Icon(icon, size: 20, color: accentColor),
                   ),
                   Text(
                     '$count',
                     style: AppTypography.headingMedium.copyWith(
-                      color: isAlert
-                          ? AppColors.priceCrimson
-                          : AppColors.textCharcoal,
-                      fontSize: 22,
+                      color: highlight ? accentColor : AppColors.textCharcoal,
+                      fontSize: 24,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -528,61 +581,20 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               const SizedBox(height: 10),
               Text(
                 title,
-                style: AppTypography.bodySmall.copyWith(
-                  color:
-                      isAlert ? AppColors.priceCrimson : AppColors.textCharcoal,
-                  fontWeight: isAlert ? FontWeight.w700 : FontWeight.w600,
-                  fontSize: 12.5,
+                style: AppTypography.labelStrong.copyWith(
+                  color: AppColors.textCharcoal,
+                  fontSize: 13.5,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMiniListingStatusTile({
-    required double width,
-    required String title,
-    required int count,
-    required Color color,
-    VoidCallback? onTap,
-  }) {
-    return Material(
-      color: AppColors.surfaceCard,
-      borderRadius: DesignTokens.borderRadiusLg,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: DesignTokens.borderRadiusLg,
-        child: Container(
-          width: width,
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          decoration: BoxDecoration(
-            borderRadius: DesignTokens.borderRadiusLg,
-            border: Border.all(color: AppColors.borderWarm),
-            boxShadow: DesignTokens.cardElevation,
-          ),
-          child: Column(
-            children: [
+              const SizedBox(height: 2),
               Text(
-                '$count',
-                style: AppTypography.headingMedium.copyWith(
-                  color: color,
-                  fontSize: 23,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                title,
+                subtitle,
                 style: AppTypography.caption.copyWith(
                   color: AppColors.textMuted,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 11,
                 ),
-                textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -593,7 +605,10 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
     );
   }
 
-  Widget _buildQuickMenu(SellerDashboardModel data) {
+  Widget _buildManagementMenu(
+    SellerDashboardModel data, {
+    int? sellerUserId,
+  }) {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surfaceCard,
@@ -603,41 +618,56 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
       ),
       child: Column(
         children: [
-          _buildQuickMenuTile(
+          _buildMenuTile(
+            icon: Icons.receipt_long_outlined,
+            iconColor: AppColors.ctaTerracotta,
+            title: 'Quản lý Đơn bán',
+            subtitle:
+                'Chờ giao (${data.pendingShipmentCount}) • Đang giao • Hoàn tất • Đã huỷ',
+            onTap: () => _navigateAndRefresh(
+              AppRoutes.sellerOrdersPath('PAID'),
+            ),
+          ),
+          const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
+          _buildMenuTile(
             icon: Icons.inventory_2_outlined,
-            title: 'Quản lý kho đồ đăng bán',
-            subtitle: 'Xem bài đăng theo 7 trạng thái, ẩn/hiện hoặc gửi duyệt lại',
-            onTap: () => context.push(AppRoutes.sellerListings),
+            iconColor: AppColors.pineDeep,
+            title: 'Quản lý Sản phẩm của tôi',
+            subtitle:
+                'Đang bán (${data.activeProductsCount}) • Hết hàng (${data.soldOutProductsCount}) • Đấu giá (${data.activeAuctionsCount})',
+            onTap: () => _navigateAndRefresh(
+              AppRoutes.sellerListingsPath('ACTIVE'),
+            ),
           ),
-          const Divider(height: 1, indent: 64, color: AppColors.borderSubtle),
-          _buildQuickMenuTile(
+          const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
+          _buildMenuTile(
             icon: Icons.account_balance_wallet_outlined,
+            iconColor: AppColors.primaryVintageBrown,
             title: 'Sổ cái ví & Tạm giữ tiền an toàn',
-            subtitle: 'Lịch sử biến động số dư, đối soát giao dịch bán hàng',
-            onTap: () => context.push(AppRoutes.sellerWallet),
+            subtitle:
+                'Đơn hoàn tất: ${data.completedOrdersCount} • Đối soát dòng tiền bán hàng',
+            onTap: () => _navigateAndRefresh(AppRoutes.sellerWallet),
           ),
-          const Divider(height: 1, indent: 64, color: AppColors.borderSubtle),
-          _buildQuickMenuTile(
-            icon: Icons.storefront_outlined,
-            title: 'Xem cửa hàng công khai',
-            subtitle: 'Trải nghiệm trang tiệm từ góc nhìn người mua đồ si',
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Đang hiển thị chế độ xem thử cửa hàng công khai',
-                  ),
-                ),
-              );
-            },
-          ),
+          if (sellerUserId != null && sellerUserId > 0) ...[
+            const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
+            _buildMenuTile(
+              icon: Icons.storefront_outlined,
+              iconColor: AppColors.pineDeep,
+              title: 'Xem gian hàng công khai',
+              subtitle: 'Xem tiệm đồ si của bạn từ góc nhìn người mua',
+              onTap: () => context.push(
+                AppRoutes.sellerStorefrontPath(sellerUserId),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildQuickMenuTile({
+  Widget _buildMenuTile({
     required IconData icon,
+    required Color iconColor,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
@@ -649,15 +679,9 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
         height: 40,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          gradient: const RadialGradient(
-            colors: [
-              AppColors.categoryCircleStart,
-              AppColors.categoryCircleEnd,
-            ],
-          ),
-          border: Border.all(color: AppColors.creamBadgeBorder),
+          color: iconColor.withValues(alpha: 0.10),
         ),
-        child: Icon(icon, color: AppColors.pineDeep, size: 19),
+        child: Icon(icon, color: iconColor, size: 20),
       ),
       title: Text(
         title,

@@ -24,6 +24,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final _phoneController = TextEditingController();
   final _bioController = TextEditingController();
   final _shopSlugController = TextEditingController();
+  final _avatarUrlController = TextEditingController();
 
   String? _selectedAvatarPath;
   bool _isSubmitting = false;
@@ -32,12 +33,14 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   @override
   void initState() {
     super.initState();
-    final user = ref.read(authViewModelProvider).currentUser;
+    final user = ref.read(profileViewModelProvider).profileSummary?.user ??
+        ref.read(authViewModelProvider).currentUser;
     if (user != null) {
       _nameController.text = user.displayName;
       _phoneController.text = user.phone ?? '';
       _bioController.text = user.profile?.bio ?? '';
       _shopSlugController.text = user.sellerProfile?.shopSlug ?? '';
+      _avatarUrlController.text = user.profile?.avatarUrl ?? '';
     }
   }
 
@@ -47,6 +50,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _phoneController.dispose();
     _bioController.dispose();
     _shopSlugController.dispose();
+    _avatarUrlController.dispose();
     super.dispose();
   }
 
@@ -78,16 +82,15 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     try {
       final updatedUser = await profileVm.updateProfile(
         displayName: _nameController.text.trim(),
-        phone: _phoneController.text.trim().isNotEmpty
-            ? _phoneController.text.trim()
-            : null,
-        bio: _bioController.text.trim().isNotEmpty
-            ? _bioController.text.trim()
-            : null,
+        phone: _phoneController.text.trim(),
+        bio: _bioController.text.trim(),
         shopSlug: _shopSlugController.text.trim().isNotEmpty
             ? _shopSlugController.text.trim()
             : null,
         avatarFilePath: _selectedAvatarPath,
+        avatarUrl: _selectedAvatarPath == null
+            ? _avatarUrlController.text.trim()
+            : null,
       );
 
       if (updatedUser != null && mounted) {
@@ -98,11 +101,18 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
             content: Text('Cập nhật hồ sơ thành công!'),
           ),
         );
-        Navigator.of(context).pop();
+        Navigator.of(context).pop(true);
       }
     } catch (e) {
       if (e is ApiException) {
         setState(() => _lastApiException = e);
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            content: Text('Không thể cập nhật hồ sơ. Vui lòng thử lại.'),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -111,17 +121,22 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final currentAvatarUrl =
-        ref.watch(authViewModelProvider).currentUser?.profile?.avatarUrl;
+    final typedAvatarUrl = _avatarUrlController.text.trim();
+    final currentAvatarUrl = typedAvatarUrl.isNotEmpty
+        ? typedAvatarUrl
+        : ref.watch(authViewModelProvider).currentUser?.profile?.avatarUrl;
 
     final nameError = _lastApiException?.firstErrorFor('display_name');
     final phoneError = _lastApiException?.firstErrorFor('phone');
     final slugError = _lastApiException?.firstErrorFor('shop_slug');
+    final avatarUrlError = _lastApiException?.firstErrorFor('avatar_url');
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
       appBar: AppBar(
         backgroundColor: AppColors.canvasParchment,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         title: const Text('Chỉnh sửa hồ sơ'),
       ),
       body: SafeArea(
@@ -134,59 +149,84 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
               children: [
                 // Avatar Center Picker
                 Center(
-                  child: Stack(
+                  child: Column(
                     children: [
-                      Container(
-                        width: 102,
-                        height: 102,
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          gradient: const RadialGradient(
-                            colors: [
-                              AppColors.categoryCircleStart,
-                              AppColors.categoryCircleEnd,
-                            ],
-                          ),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: AppColors.creamBadgeBorder,
-                            width: 2,
-                          ),
-                          boxShadow: DesignTokens.cardElevation,
-                        ),
-                        child: ClipOval(
-                          child: _buildAvatarImage(currentAvatarUrl),
-                        ),
-                      ),
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: InkWell(
-                          onTap: _pickAvatar,
-                          customBorder: const CircleBorder(),
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
+                      Stack(
+                        children: [
+                          Container(
+                            width: 102,
+                            height: 102,
+                            padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
-                              color: AppColors.ctaTerracotta,
+                              gradient: const RadialGradient(
+                                colors: [
+                                  AppColors.categoryCircleStart,
+                                  AppColors.categoryCircleEnd,
+                                ],
+                              ),
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: AppColors.surfaceCard,
+                                color: AppColors.creamBadgeBorder,
                                 width: 2,
                               ),
                               boxShadow: DesignTokens.cardElevation,
                             ),
-                            child: const Icon(
-                              Icons.camera_alt_rounded,
-                              color: AppColors.textLight,
-                              size: 16,
+                            child: ClipOval(
+                              child: _buildAvatarImage(currentAvatarUrl),
                             ),
+                          ),
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: InkWell(
+                              onTap: _pickAvatar,
+                              customBorder: const CircleBorder(),
+                              child: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppColors.ctaTerracotta,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppColors.surfaceCard,
+                                    width: 2,
+                                  ),
+                                  boxShadow: DesignTokens.cardElevation,
+                                ),
+                                child: const Icon(
+                                  Icons.camera_alt_rounded,
+                                  color: AppColors.textLight,
+                                  size: 16,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _pickAvatar,
+                        style: TextButton.styleFrom(
+                          foregroundColor: AppColors.pineDeep,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.photo_library_outlined, size: 16),
+                        label: const Text(
+                          'Chọn ảnh từ thư viện',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: DesignTokens.spaceXl),
+                const SizedBox(height: DesignTokens.spaceLg),
 
                 if (_lastApiException != null &&
                     _lastApiException!.fieldErrors.isEmpty) ...[
@@ -230,8 +270,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                           errorText: nameError,
                         ),
                         validator: (val) {
-                          if (val == null || val.trim().isEmpty) {
-                            return 'Vui lòng nhập tên hiển thị.';
+                          if (val == null || val.trim().length < 2) {
+                            return 'Tên hiển thị phải từ 2 ký tự trở lên.';
                           }
                           return null;
                         },
@@ -248,6 +288,38 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                           hintText: '0901234567',
                           prefixIcon: const Icon(Icons.phone_outlined, size: 20),
                           errorText: phoneError,
+                        ),
+                        validator: (val) {
+                          final trimmed = val?.trim() ?? '';
+                          if (trimmed.isEmpty) return null;
+                          if (!RegExp(r'^[0-9]{10,11}$').hasMatch(trimmed)) {
+                            return 'Số điện thoại phải gồm 10 đến 11 chữ số.';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: DesignTokens.spaceLg),
+
+                      // Avatar URL (optional alternative to gallery pick)
+                      Text(
+                        'Đường dẫn ảnh đại diện (tùy chọn)',
+                        style: AppTypography.labelMedium,
+                      ),
+                      const SizedBox(height: DesignTokens.spaceXs),
+                      TextFormField(
+                        controller: _avatarUrlController,
+                        keyboardType: TextInputType.url,
+                        onChanged: (_) {
+                          if (_selectedAvatarPath != null) {
+                            setState(() => _selectedAvatarPath = null);
+                          } else {
+                            setState(() {});
+                          }
+                        },
+                        decoration: InputDecoration(
+                          hintText: 'https://...',
+                          prefixIcon: const Icon(Icons.link_rounded, size: 20),
+                          errorText: avatarUrlError,
                         ),
                       ),
                       const SizedBox(height: DesignTokens.spaceLg),
@@ -270,7 +342,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
                       // Bio
                       Text(
-                        'Tiểu sử / Giới thiệu tiệm',
+                        'Tiểu sử / Giới thiệu',
                         style: AppTypography.labelMedium,
                       ),
                       const SizedBox(height: DesignTokens.spaceXs),
@@ -287,6 +359,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.pineDeep,
+                            foregroundColor: AppColors.textLight,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: const StadiumBorder(),
+                          ),
                           onPressed: _isSubmitting ? null : _saveProfile,
                           child: _isSubmitting
                               ? const SizedBox(
@@ -297,7 +375,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                                     color: AppColors.textLight,
                                   ),
                                 )
-                              : const Text('Lưu thay đổi'),
+                              : const Text(
+                                  'Lưu thay đổi',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
                         ),
                       ),
                     ],

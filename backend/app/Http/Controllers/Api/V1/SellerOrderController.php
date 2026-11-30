@@ -25,8 +25,12 @@ class SellerOrderController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $perPage = (int) $request->input('per_page', 12);
-        $paginator = $this->fulfillmentService->listSellerOrders($request->user(), $request->all(), $perPage);
+        $perPage = min(max((int) $request->input('per_page', 12), 1), 100);
+        $paginator = $this->fulfillmentService->listSellerOrders(
+            $request->user(),
+            $request->only(['status', 'q']),
+            $perPage
+        );
 
         return ApiResponse::paginated(
             $paginator,

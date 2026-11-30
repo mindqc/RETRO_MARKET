@@ -20,7 +20,7 @@ class SellerOrdersScreen extends ConsumerStatefulWidget {
 
   const SellerOrdersScreen({
     super.key,
-    this.initialTab = 'ALL',
+    this.initialTab = 'PAID',
   });
 
   @override
@@ -32,20 +32,35 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
   late TabController _tabController;
 
   static const List<Map<String, String>> _sellerTabs = [
-    {'key': 'ALL', 'label': 'Tất cả'},
-    {'key': 'PAID', 'label': 'Chờ chuẩn bị'},
-    {'key': 'PREPARING', 'label': 'Đang đóng gói'},
-    {'key': 'SHIPPED', 'label': 'Đang giao'},
-    {'key': 'DELIVERED', 'label': 'Đã giao'},
-    {'key': 'CANCEL_REQUESTED', 'label': 'Cần duyệt hủy'},
+    {'key': 'PAID', 'label': 'Chờ giao'},
+    {'key': 'SHIPPING', 'label': 'Đang giao'},
     {'key': 'COMPLETED', 'label': 'Hoàn tất'},
+    {'key': 'CANCELLED', 'label': 'Đã huỷ'},
   ];
+
+  String _normalizeInitialTab(String raw) {
+    final upper = raw.trim().toUpperCase();
+    if (upper == 'SHIPPED' || upper == 'DELIVERED' || upper == 'SHIPPING') {
+      return 'SHIPPING';
+    }
+    if (upper == 'PREPARING' || upper == 'PAID') {
+      return 'PAID';
+    }
+    if (upper == 'COMPLETED') {
+      return 'COMPLETED';
+    }
+    if (upper == 'CANCELLED' || upper == 'CANCEL_REQUESTED') {
+      return 'CANCELLED';
+    }
+    return 'PAID';
+  }
 
   @override
   void initState() {
     super.initState();
+    final normalizedTab = _normalizeInitialTab(widget.initialTab);
     int initialIndex =
-        _sellerTabs.indexWhere((t) => t['key'] == widget.initialTab);
+        _sellerTabs.indexWhere((t) => t['key'] == normalizedTab);
     if (initialIndex < 0) initialIndex = 0;
 
     _tabController = TabController(
@@ -55,7 +70,7 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
     );
 
     _tabController.addListener(() {
-      if (_tabController.indexIsChanging) {
+      if (!_tabController.indexIsChanging) {
         final key = _sellerTabs[_tabController.index]['key']!;
         ref.read(sellerOrderViewModelProvider).switchTab(key);
       }
@@ -82,25 +97,26 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
       backgroundColor: AppColors.canvasParchment,
       appBar: AppBar(
         backgroundColor: AppColors.canvasParchment,
-        title: const Text('Quản lý đơn bán của Tiệm'),
+        title: const Text('Quản lý đơn bán'),
         elevation: 0,
+        scrolledUnderElevation: 0,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(48),
           child: Container(
-            alignment: Alignment.centerLeft,
             decoration: const BoxDecoration(
               border: Border(bottom: BorderSide(color: AppColors.borderWarm)),
             ),
             child: TabBar(
               controller: _tabController,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              labelColor: AppColors.priceCrimson,
+              isScrollable: false,
+              labelColor: AppColors.pineDeep,
               unselectedLabelColor: AppColors.textMuted,
-              indicatorColor: AppColors.priceCrimson,
+              indicatorColor: AppColors.pineDeep,
               indicatorWeight: 3,
               labelStyle:
                   const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              unselectedLabelStyle:
+                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
               tabs: _sellerTabs.map((t) => Tab(text: t['label'])).toList(),
             ),
           ),
@@ -175,7 +191,12 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
       ),
       child: InkWell(
         borderRadius: DesignTokens.borderRadiusLg,
-        onTap: () => context.push(AppRoutes.sellerOrderDetailPath(order.id)),
+        onTap: () async {
+          await context.push(AppRoutes.sellerOrderDetailPath(order.id));
+          if (mounted) {
+            ref.read(sellerOrderViewModelProvider).loadSellerOrders(refresh: true);
+          }
+        },
         child: Padding(
           padding: const EdgeInsets.all(DesignTokens.spaceMd),
           child: Column(
@@ -341,55 +362,51 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
   }
 
   Widget _buildPipelineActionButtons(OrderModel order, SellerOrderViewModel vm) {
-    if (order.isPaid) {
+    if (order.isPaid || order.isPreparing) {
       return ElevatedButton.icon(
-        key: const Key('btn_seller_prepare_order'),
-        icon: const Icon(Icons.inventory_2_outlined, size: 16),
+        key: Key('btn_seller_ship_order_${order.id}'),
+        icon: const Icon(Icons.local_shipping_outlined, size: 16),
         label: const Text(
-          'Chuẩn bị hàng',
+          'Xác nhận giao hàng',
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.ctaTerracotta,
           foregroundColor: AppColors.textLight,
+          elevation: 0,
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         ),
-        onPressed: vm.isActionLoading ? null : () => vm.markPreparing(order.id),
-      );
-    }
-
-    if (order.isPreparing) {
-      return ElevatedButton.icon(
-        key: const Key('btn_seller_ship_order'),
-        icon: const Icon(Icons.local_shipping_outlined, size: 16),
-        label: const Text(
-          'Gửi hàng',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.pineDeep,
-          foregroundColor: AppColors.textLight,
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        ),
-        onPressed: () => ShipOrderFormModal.show(
-          context,
-          orderId: order.id,
-          orderCode: order.orderCode,
-          onConfirmShip: ({
-            required carrierName,
-            required trackingCode,
-            shippingNote,
-          }) {
-            return vm.shipOrder(
-              order.id,
-              carrierName: carrierName,
-              trackingCode: trackingCode,
-              shippingNote: shippingNote,
-            );
-          },
-        ),
+        onPressed: vm.isActionLoading
+            ? null
+            : () async {
+                final shipped = await ShipOrderFormModal.show(
+                  context,
+                  orderId: order.id,
+                  orderCode: order.orderCode,
+                  onConfirmShip: ({
+                    required carrierName,
+                    String? trackingCode,
+                    shippingNote,
+                  }) async {
+                    await vm.shipOrder(
+                      order.id,
+                      carrierName: carrierName,
+                      trackingCode: trackingCode,
+                      shippingNote: shippingNote,
+                    );
+                  },
+                );
+                if (shipped == true && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Đã xác nhận giao hàng và chuyển sang tab Đang giao.',
+                      ),
+                    ),
+                  );
+                }
+              },
       );
     }
 
@@ -402,8 +419,9 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.statusWarning,
+          backgroundColor: AppColors.pineDeep,
           foregroundColor: AppColors.textLight,
+          elevation: 0,
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         ),
@@ -413,11 +431,21 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
 
     return OutlinedButton(
       style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.pineDeep,
+        side: const BorderSide(color: AppColors.borderWarm),
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       ),
-      onPressed: () => context.push(AppRoutes.sellerOrderDetailPath(order.id)),
-      child: const Text('Chi tiết', style: TextStyle(fontSize: 12)),
+      onPressed: () async {
+        await context.push(AppRoutes.sellerOrderDetailPath(order.id));
+        if (mounted) {
+          ref.read(sellerOrderViewModelProvider).loadSellerOrders(refresh: true);
+        }
+      },
+      child: const Text(
+        'Chi tiết',
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
     );
   }
 }

@@ -70,6 +70,13 @@ class AddressRepository {
     return UserAddressModel.fromJson(data);
   }
 
+  /// Sets a shipping address as the sole default address
+  Future<UserAddressModel> setDefaultAddress(int id) async {
+    final response = await dioClient.post(ApiEndpoints.addressSetDefault(id));
+    final data = response.data?['data'] as Map<String, dynamic>;
+    return UserAddressModel.fromJson(data);
+  }
+
   /// Deletes a shipping address
   Future<bool> deleteAddress(int id) async {
     final response = await dioClient.delete(ApiEndpoints.addressDetail(id));

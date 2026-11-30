@@ -69,12 +69,15 @@ class ProfileService
         $profile = $user->profile ?: UserProfile::create(['user_id' => $user->id]);
 
         if (array_key_exists('bio', $data)) {
-            $profile->bio = $data['bio'];
+            $profile->bio = $data['bio'] !== null ? trim((string) $data['bio']) : null;
         }
 
         if ($avatar) {
             $path = $avatar->store('avatars', 'public');
             $profile->avatar_url = Storage::disk('public')->url($path);
+        } elseif (array_key_exists('avatar_url', $data)) {
+            $avatarUrl = $data['avatar_url'] !== null ? trim((string) $data['avatar_url']) : null;
+            $profile->avatar_url = $avatarUrl !== '' ? $avatarUrl : null;
         }
 
         $profile->save();

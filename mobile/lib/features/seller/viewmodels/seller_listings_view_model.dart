@@ -9,7 +9,7 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   final SellerChannelRepository repository;
   final RetroDemoMarketplaceStore? demoStore;
 
-  String _selectedStatus = 'ALL';
+  String _selectedStatus = 'ACTIVE';
   int _currentPage = 1;
   bool _hasMore = false;
   final bool _isLoadingMore = false;
@@ -23,20 +23,43 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   bool get hasMore => _hasMore;
   bool get isLoadingMore => _isLoadingMore;
 
+  String _normalizeStatus(String status) {
+    final upper = status.trim().toUpperCase();
+    if (upper == 'APPROVED' || upper == 'ALL') return 'ACTIVE';
+    if (upper == 'SOLD' || upper == 'SOLD_OUT') return 'SOLD_OUT';
+    if (upper == 'AUCTION') return 'AUCTION';
+    return upper;
+  }
+
   void setStatusFilter(String status) {
-    if (_selectedStatus != status) {
-      _selectedStatus = status;
+    final normalized = _normalizeStatus(status);
+    if (_selectedStatus != normalized) {
+      _selectedStatus = normalized;
       loadProducts(refresh: true);
     }
   }
 
   List<SellerProductItemModel> _demoItemsForCurrentStatus() {
     final localItems = demoStore?.demoSubmittedListings ?? const [];
-    if (_selectedStatus == 'ALL') return List<SellerProductItemModel>.from(localItems);
-    return localItems.where((item) => item.status == _selectedStatus).toList();
+    if (_selectedStatus == 'AUCTION') {
+      return localItems.where((item) => item.listingType == 'AUCTION').toList();
+    }
+    if (_selectedStatus == 'SOLD_OUT') {
+      return localItems
+          .where((item) => item.status == 'SOLD' || item.availableQuantity <= 0)
+          .toList();
+    }
+    return localItems
+        .where(
+          (item) =>
+              item.listingType != 'AUCTION' &&
+              item.availableQuantity > 0 &&
+              item.status != 'SOLD',
+        )
+        .toList();
   }
 
-  /// Loads products with optional status filter and pagination
+  /// Loads products with status filter (ACTIVE, SOLD_OUT, AUCTION) and pagination
   Future<void> loadProducts({bool refresh = false}) async {
     if (refresh) {
       _currentPage = 1;
@@ -44,20 +67,15 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
 
     await runCatching(
       () async {
-        final localMatches = _demoItemsForCurrentStatus();
         try {
           final res = await repository.fetchSellerProducts(
             status: _selectedStatus,
             page: _currentPage,
           );
           _hasMore = res.meta.hasMorePages;
-          if (localMatches.isEmpty) return res.items;
-          final existingIds = res.items.map((e) => e.id).toSet();
-          return [
-            ...localMatches.where((item) => !existingIds.contains(item.id)),
-            ...res.items,
-          ];
+          return res.items;
         } catch (_) {
+          final localMatches = _demoItemsForCurrentStatus();
           if (localMatches.isNotEmpty) {
             _hasMore = false;
             return localMatches;

@@ -8,7 +8,7 @@ import '../repositories/order_fulfillment_repository.dart';
 class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
   final OrderFulfillmentRepository repository;
 
-  String currentTab = 'ALL';
+  String currentTab = 'PAID';
   OrderModel? selectedOrder;
   bool isActionLoading = false;
   String? actionErrorMessage;
@@ -80,19 +80,13 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     }
   }
 
-  /// Transitions order from PREPARING -> SHIPPED with carrier & tracking code (M-SL-07)
+  /// Transitions order from PAID/PREPARING -> SHIPPED with optional carrier & tracking code (M-SL-07)
   Future<OrderModel?> shipOrder(
     int orderId, {
-    required String carrierName,
-    required String trackingCode,
+    String? carrierName,
+    String? trackingCode,
     String? shippingNote,
   }) async {
-    if (carrierName.trim().isEmpty || trackingCode.trim().isEmpty) {
-      actionErrorMessage = 'Vui lòng chọn đơn vị vận chuyển và nhập mã vận đơn.';
-      notifyListeners();
-      return null;
-    }
-
     isActionLoading = true;
     actionErrorMessage = null;
     notifyListeners();
@@ -105,15 +99,19 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
         shippingNote: shippingNote,
       );
       selectedOrder = updated;
-      _updateOrderInList(updated);
+      if (currentTab == 'PAID' || currentTab == 'PREPARING') {
+        _removeOrderFromList(orderId);
+      } else {
+        _updateOrderInList(updated);
+      }
       isActionLoading = false;
       notifyListeners();
       return updated;
     } catch (e) {
       isActionLoading = false;
-      actionErrorMessage = 'Lỗi cập nhật vận đơn: $e';
+      actionErrorMessage = 'Lỗi xác nhận giao hàng: $e';
       notifyListeners();
-      return null;
+      rethrow;
     }
   }
 
@@ -174,6 +172,22 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     final updatedItems = current.items.map((o) {
       return o.id == updated.id ? updated : o;
     }).toList();
+
+    setSuccess(PaginatedResponse(
+      items: updatedItems,
+      meta: current.meta,
+    ));
+  }
+
+  void _removeOrderFromList(int orderId) {
+    final current = state.data;
+    if (current == null) return;
+
+    final updatedItems = current.items.where((o) => o.id != orderId).toList();
+    if (updatedItems.isEmpty) {
+      setEmpty('Tiệm của bạn chưa có đơn bán nào trong mục này.');
+      return;
+    }
 
     setSuccess(PaginatedResponse(
       items: updatedItems,

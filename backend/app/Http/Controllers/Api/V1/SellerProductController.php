@@ -37,10 +37,10 @@ class SellerProductController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $perPage = (int) $request->query('per_page', 12);
+        $perPage = min(max((int) $request->query('per_page', 12), 1), 100);
         $products = $this->sellerProductService->listSellerProducts(
             $request->user(),
-            $request->only(['status', 'listing_type']),
+            $request->only(['status', 'listing_type', 'filter', 'tab', 'is_auction', 'q']),
             $perPage
         );
 

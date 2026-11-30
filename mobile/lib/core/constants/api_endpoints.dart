@@ -20,6 +20,7 @@ class ApiEndpoints {
   static const String myFavorites = '/profile/favorites';
   static const String addresses = '/profile/addresses';
   static String addressDetail(int id) => '/profile/addresses/$id';
+  static String addressSetDefault(int id) => '/profile/addresses/$id/default';
 
   // Catalog Discovery & Home
   static const String home = '/home';

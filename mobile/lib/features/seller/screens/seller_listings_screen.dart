@@ -32,23 +32,24 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
   late TabController _tabController;
 
   static const List<_StatusTabInfo> _tabs = [
-    _StatusTabInfo('Tất cả', 'ALL'),
-    _StatusTabInfo('Chờ duyệt', 'PENDING_REVIEW'),
-    _StatusTabInfo('Đang bán', 'APPROVED'),
-    _StatusTabInfo('Bị từ chối', 'REJECTED'),
-    _StatusTabInfo('Đã bán', 'SOLD'),
-    _StatusTabInfo('Bản nháp', 'DRAFT'),
-    _StatusTabInfo('Đã ẩn', 'HIDDEN'),
+    _StatusTabInfo('Đang bán', 'ACTIVE'),
+    _StatusTabInfo('Hết hàng', 'SOLD_OUT'),
+    _StatusTabInfo('Đấu giá', 'AUCTION'),
   ];
+
+  String _normalizeInitialStatus(String? raw) {
+    final upper = raw?.trim().toUpperCase() ?? '';
+    if (upper == 'SOLD' || upper == 'SOLD_OUT') return 'SOLD_OUT';
+    if (upper == 'AUCTION') return 'AUCTION';
+    return 'ACTIVE';
+  }
 
   @override
   void initState() {
     super.initState();
-    int initialIndex = 0;
-    if (widget.initialStatus != null) {
-      final found = _tabs.indexWhere((t) => t.statusKey == widget.initialStatus);
-      if (found != -1) initialIndex = found;
-    }
+    final normalized = _normalizeInitialStatus(widget.initialStatus);
+    int initialIndex = _tabs.indexWhere((t) => t.statusKey == normalized);
+    if (initialIndex < 0) initialIndex = 0;
 
     _tabController = TabController(
       length: _tabs.length,
@@ -77,6 +78,19 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     super.dispose();
   }
 
+  Future<void> _openEditListing(
+    SellerProductItemModel item,
+    SellerListingsViewModel vm,
+  ) async {
+    await context.push(
+      AppRoutes.sellerEditListingPath(item.id),
+      extra: item,
+    );
+    if (mounted) {
+      vm.loadProducts(refresh: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(sellerListingsViewModelProvider);
@@ -88,12 +102,19 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(
-          'Quản lý bài đăng',
+          'Sản phẩm của tôi',
           style: AppTypography.headingMedium.copyWith(fontSize: 20),
         ),
         actions: [
           TextButton.icon(
-            onPressed: () => context.push(AppRoutes.sellerCreateAuction),
+            onPressed: () async {
+              await context.push(AppRoutes.sellerCreateAuction);
+              if (mounted) {
+                ref
+                    .read(sellerListingsViewModelProvider)
+                    .loadProducts(refresh: true);
+              }
+            },
             style: TextButton.styleFrom(
               foregroundColor: AppColors.pineDeep,
             ),
@@ -113,15 +134,14 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
             ),
             child: TabBar(
               controller: _tabController,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              indicatorColor: AppColors.priceCrimson,
-              indicatorWeight: 2.5,
-              labelColor: AppColors.priceCrimson,
+              isScrollable: false,
+              indicatorColor: AppColors.pineDeep,
+              indicatorWeight: 2.8,
+              labelColor: AppColors.pineDeep,
               unselectedLabelColor: AppColors.textMuted,
-              labelStyle: AppTypography.labelStrong.copyWith(fontSize: 13),
+              labelStyle: AppTypography.labelStrong.copyWith(fontSize: 13.5),
               unselectedLabelStyle: AppTypography.bodySmall.copyWith(
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w500,
               ),
               tabs: _tabs.map((tab) => Tab(text: tab.title)).toList(),
@@ -140,7 +160,14 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
           'Đăng bán mới',
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
-        onPressed: () => context.push(AppRoutes.sellerCreateListing),
+        onPressed: () async {
+          await context.push(AppRoutes.sellerCreateListing);
+          if (mounted) {
+            ref
+                .read(sellerListingsViewModelProvider)
+                .loadProducts(refresh: true);
+          }
+        },
       ),
       body: SafeArea(
         child: RefreshIndicator(
@@ -364,6 +391,23 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     SellerProductItemModel item,
     SellerListingsViewModel vm,
   ) {
+    final editButton = ElevatedButton.icon(
+      key: Key('btn_edit_listing_${item.id}'),
+      onPressed: () => _openEditListing(item, vm),
+      icon: const Icon(Icons.edit_outlined, size: 15),
+      label: const Text(
+        'Chỉnh sửa',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+      ),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.pineDeep,
+        foregroundColor: AppColors.textLight,
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        shape: const StadiumBorder(),
+      ),
+    );
+
     // 1. REJECTED: Inspect reason & resubmit (DEC-05)
     if (item.status == 'REJECTED') {
       return Row(
@@ -372,7 +416,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
           ElevatedButton.icon(
             key: Key('btn_resubmit_${item.id}'),
             icon: const Icon(Icons.edit_note_rounded, size: 18),
-            label: const Text('Xem lý do & Gửi duyệt lại'),
+            label: const Text('Chỉnh sửa & Gửi duyệt lại'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.priceCrimson,
               foregroundColor: AppColors.textLight,
@@ -384,12 +428,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
               ),
               shape: const StadiumBorder(),
             ),
-            onPressed: () {
-              context.push(
-                AppRoutes.sellerEditListingPath(item.id),
-                extra: item,
-              );
-            },
+            onPressed: () => _openEditListing(item, vm),
           ),
         ],
       );
@@ -400,15 +439,14 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
       return Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          ElevatedButton.icon(
+          OutlinedButton.icon(
             key: Key('btn_relist_${item.id}'),
-            icon: const Icon(Icons.replay_rounded, size: 16),
-            label: const Text('Tái đăng đấu giá'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.pineDeep,
-              foregroundColor: AppColors.textLight,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            icon: const Icon(Icons.replay_rounded, size: 15),
+            label: const Text('Tái đăng'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.ctaTerracotta,
+              side: const BorderSide(color: AppColors.ctaTerracotta),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               textStyle: const TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
@@ -417,6 +455,8 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
             ),
             onPressed: () => _showRelistConfirmDialog(item, vm),
           ),
+          const SizedBox(width: 8),
+          editButton,
         ],
       );
     }
@@ -431,38 +471,19 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.priceCrimson,
               side: const BorderSide(color: AppColors.priceCrimsonBorder),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               shape: const StadiumBorder(),
             ),
             onPressed: () => _confirmDeleteDraft(item.id, vm),
             child: const Text('Xóa nháp', style: TextStyle(fontSize: 12)),
           ),
           const SizedBox(width: 8),
-          ElevatedButton(
-            key: Key('btn_edit_draft_${item.id}'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.ctaTerracotta,
-              foregroundColor: AppColors.textLight,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-              shape: const StadiumBorder(),
-            ),
-            onPressed: () {
-              context.push(
-                AppRoutes.sellerEditListingPath(item.id),
-                extra: item,
-              );
-            },
-            child: const Text(
-              'Tiếp tục sửa',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-            ),
-          ),
+          editButton,
         ],
       );
     }
 
-    // 4. APPROVED or HIDDEN: Toggle visibility
+    // 4. APPROVED or HIDDEN: Toggle visibility + Chỉnh sửa
     if (item.status == 'APPROVED' || item.status == 'HIDDEN') {
       final isApproved = item.status == 'APPROVED';
       return Row(
@@ -485,7 +506,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
                 color:
                     isApproved ? AppColors.borderWarm : AppColors.verifiedLeaf,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               shape: const StadiumBorder(),
             ),
             onPressed: () async {
@@ -506,32 +527,12 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
             },
           ),
           const SizedBox(width: 8),
-          ElevatedButton(
-            onPressed: () {
-              context.push(
-                AppRoutes.sellerEditListingPath(item.id),
-                extra: item,
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.surfaceWarm,
-              foregroundColor: AppColors.textCharcoal,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              shape: const StadiumBorder(
-                side: BorderSide(color: AppColors.borderWarm),
-              ),
-            ),
-            child: const Text(
-              'Chỉnh sửa',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
-          ),
+          editButton,
         ],
       );
     }
 
-    // 5. PENDING_REVIEW / PENDING_APPROVAL: Explicit moderation queue status
+    // 5. PENDING_REVIEW / PENDING_APPROVAL: Moderation hint + Chỉnh sửa
     if (item.status == 'PENDING_REVIEW' || item.status == 'PENDING_APPROVAL') {
       return Row(
         children: [
@@ -543,53 +544,23 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'Đang chờ quản trị viên duyệt trước khi hiển thị công khai',
+              'Đang chờ duyệt',
               style: AppTypography.caption.copyWith(
                 color: AppColors.creamBadgeText,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          TextButton(
-            onPressed: () {
-              context.push(
-                AppRoutes.sellerEditListingPath(item.id),
-                extra: item,
-              );
-            },
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.pineDeep,
-              shape: const StadiumBorder(),
-            ),
-            child: const Text(
-              'Chi tiết',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-            ),
-          ),
+          editButton,
         ],
       );
     }
 
-    // Default for other states (SOLD, ARCHIVED)
+    // Default for SOLD / SOLD_OUT / AUCTION / ARCHIVED: always provide Chỉnh sửa
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        TextButton(
-          onPressed: () {
-            context.push(
-              AppRoutes.sellerEditListingPath(item.id),
-              extra: item,
-            );
-          },
-          style: TextButton.styleFrom(
-            foregroundColor: AppColors.pineDeep,
-            shape: const StadiumBorder(),
-          ),
-          child: const Text(
-            'Xem chi tiết',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-          ),
-        ),
+        editButton,
       ],
     );
   }

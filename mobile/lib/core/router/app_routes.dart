@@ -77,6 +77,8 @@ class AppRoutes {
   static const String sellerEditListing = '/seller/listings/:id/edit';
   static String sellerEditListingPath(int id) => '/seller/listings/$id/edit';
   static const String sellerOrders = '/seller/orders';
+  static String sellerOrdersPath([String? tab]) =>
+      tab != null ? '/seller/orders?tab=$tab' : '/seller/orders';
   static const String sellerOrderDetail = '/seller/orders/:id';
   static String sellerOrderDetailPath(int id) => '/seller/orders/$id';
   static const String sellerWallet = '/seller/wallet';

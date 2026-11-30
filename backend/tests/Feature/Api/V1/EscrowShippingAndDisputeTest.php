@@ -880,4 +880,83 @@ class EscrowShippingAndDisputeTest extends TestCase
             }
         }
     }
+
+    /**
+     * 8. Test seller dashboard returns shop_slug & quick counters, seller can ship directly from PAID without tracking_code,
+     * and GET /api/v1/seller/orders supports status=SHIPPING filter.
+     */
+    public function test_seller_dashboard_counters_and_direct_paid_order_ship_with_shipping_filter(): void
+    {
+        $seller = null;
+        $buyer = null;
+        $order = null;
+
+        try {
+            $seller = $this->createIsolatedUser('dash_ship_seller');
+            $buyer = $this->createIsolatedUser('dash_ship_buyer');
+
+            $order = Order::create([
+                'order_code' => 'ORD-DIRECTSHIP-' . time(),
+                'buyer_id' => $buyer->id,
+                'seller_id' => $seller->id,
+                'order_source' => 'FIXED_PRICE',
+                'item_subtotal' => 150000.00,
+                'shipping_fee' => 0.00,
+                'protection_fee_rate_applied' => 0.0600,
+                'protection_fixed_fee_applied' => 7000.00,
+                'buyer_protection_fee' => 16000.00,
+                'total_amount' => 166000.00,
+                'seller_net_amount' => 150000.00,
+                'shipping_address_snapshot' => ['recipient_name' => 'Minh', 'phone' => '0901112233'],
+                'order_status' => OrderStatus::PAID,
+                'payment_status' => PaymentStatus::PAID,
+                'escrow_status' => EscrowStatus::HELD,
+                'dispute_status' => DisputeStatus::NONE,
+                'payment_expires_at' => now()->addMinutes(30),
+                'paid_at' => now(),
+            ]);
+
+            $sellerToken = $seller->createToken('dash_seller_token')->plainTextToken;
+
+            // 1. Check seller dashboard quick counters & shop_slug
+            auth()->forgetGuards();
+            $dashRes = $this->withHeader('Authorization', "Bearer {$sellerToken}")
+                ->getJson('/api/v1/seller/dashboard');
+
+            $dashRes->assertStatus(200);
+            $this->assertEquals($seller->sellerProfile->shop_slug, $dashRes->json('data.shop_slug'));
+            $this->assertEquals(1, $dashRes->json('data.pending_shipment_count'));
+            $this->assertIsInt($dashRes->json('data.active_products_count'));
+            $this->assertIsInt($dashRes->json('data.sold_out_products_count'));
+            $this->assertIsInt($dashRes->json('data.active_auctions_count'));
+
+            // 2. Ship directly from PAID without tracking_code
+            auth()->forgetGuards();
+            $shipRes = $this->withHeader('Authorization', "Bearer {$sellerToken}")
+                ->postJson("/api/v1/seller/orders/{$order->id}/ship", []);
+
+            $shipRes->assertStatus(200);
+            $this->assertEquals('SHIPPED', $shipRes->json('data.order_status'));
+            $this->assertNotNull($shipRes->json('data.shipped_at'));
+
+            // 3. Filter seller orders with status=SHIPPING returns the shipped order
+            auth()->forgetGuards();
+            $listRes = $this->withHeader('Authorization', "Bearer {$sellerToken}")
+                ->getJson('/api/v1/seller/orders?status=SHIPPING');
+
+            $listRes->assertStatus(200);
+            $orderIds = array_column($listRes->json('data'), 'id');
+            $this->assertContains($order->id, $orderIds);
+        } finally {
+            if ($order) {
+                $this->cleanUpOrder($order->id);
+            }
+            if ($seller) {
+                $this->cleanUpUser($seller->id);
+            }
+            if ($buyer) {
+                $this->cleanUpUser($buyer->id);
+            }
+        }
+    }
 }

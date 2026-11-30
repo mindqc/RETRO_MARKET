@@ -27,6 +27,8 @@ class AddressBookService
     public function createAddress(User $user, array $data): UserAddress
     {
         return DB::transaction(function () use ($user, $data) {
+            User::where('id', $user->id)->lockForUpdate()->first();
+
             $isFirstAddress = $user->addresses()->doesntExist();
             $shouldBeDefault = $isFirstAddress || ! empty($data['is_default']);
 
@@ -48,13 +50,15 @@ class AddressBookService
      */
     public function updateAddress(User $user, int $addressId, array $data): UserAddress
     {
-        $address = UserAddress::findOrFail($addressId);
+        return DB::transaction(function () use ($user, $addressId, $data) {
+            User::where('id', $user->id)->lockForUpdate()->first();
 
-        if ($address->user_id !== $user->id) {
-            throw new RolePermissionDeniedException('Bạn không có quyền chỉnh sửa địa chỉ này.');
-        }
+            $address = UserAddress::where('id', $addressId)->lockForUpdate()->firstOrFail();
 
-        return DB::transaction(function () use ($user, $address, $data) {
+            if ($address->user_id !== $user->id) {
+                throw new RolePermissionDeniedException('Bạn không có quyền chỉnh sửa địa chỉ này.');
+            }
+
             if (! empty($data['is_default'])) {
                 $user->addresses()->where('id', '!=', $address->id)->update(['is_default' => false]);
                 $data['is_default'] = true;
@@ -75,19 +79,44 @@ class AddressBookService
     }
 
     /**
+     * Set an existing address as the user's sole default address.
+     *
+     * @throws RolePermissionDeniedException
+     */
+    public function setDefaultAddress(User $user, int $addressId): UserAddress
+    {
+        return DB::transaction(function () use ($user, $addressId) {
+            User::where('id', $user->id)->lockForUpdate()->first();
+
+            $address = UserAddress::where('id', $addressId)->lockForUpdate()->firstOrFail();
+
+            if ($address->user_id !== $user->id) {
+                throw new RolePermissionDeniedException('Bạn không có quyền đặt mặc định cho địa chỉ này.');
+            }
+
+            $user->addresses()->where('id', '!=', $address->id)->update(['is_default' => false]);
+            $address->update(['is_default' => true]);
+
+            return $address->fresh();
+        });
+    }
+
+    /**
      * Delete an address, promoting next latest address to default if needed.
      *
      * @throws RolePermissionDeniedException
      */
     public function deleteAddress(User $user, int $addressId): void
     {
-        $address = UserAddress::findOrFail($addressId);
+        DB::transaction(function () use ($user, $addressId) {
+            User::where('id', $user->id)->lockForUpdate()->first();
 
-        if ($address->user_id !== $user->id) {
-            throw new RolePermissionDeniedException('Bạn không có quyền xóa địa chỉ này.');
-        }
+            $address = UserAddress::where('id', $addressId)->lockForUpdate()->firstOrFail();
 
-        DB::transaction(function () use ($user, $address) {
+            if ($address->user_id !== $user->id) {
+                throw new RolePermissionDeniedException('Bạn không có quyền xóa địa chỉ này.');
+            }
+
             $wasDefault = $address->is_default;
             $address->delete();
 

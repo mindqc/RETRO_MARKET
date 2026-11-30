@@ -259,6 +259,50 @@ class _AddressListScreenState extends ConsumerState<AddressListScreen> {
                   ),
                 ),
                 const SizedBox(width: DesignTokens.spaceSm),
+              ] else if (!address.isDefault) ...[
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: Key('btn_set_default_address_${address.id}'),
+                      icon: const Icon(
+                        Icons.star_outline_rounded,
+                        size: 15,
+                        color: AppColors.pineDeep,
+                      ),
+                      label: const Text(
+                        'Đặt mặc định',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.pineDeep,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: AppColors.pineDeep),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: const Size(0, 34),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () async {
+                        final updated = await ref
+                            .read(addressViewModelProvider)
+                            .setDefaultAddress(address.id);
+                        if (updated != null && mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              backgroundColor: AppColors.pineDeep,
+                              content: Text('Đã đặt làm địa chỉ mặc định.'),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
               ],
               TextButton.icon(
                 icon: const Icon(
@@ -267,7 +311,7 @@ class _AddressListScreenState extends ConsumerState<AddressListScreen> {
                   color: AppColors.pineDeep,
                 ),
                 label: Text(
-                  'Chỉnh sửa',
+                  'Sửa',
                   style: AppTypography.buttonMedium.copyWith(
                     color: AppColors.pineDeep,
                     fontSize: 13,
@@ -282,7 +326,6 @@ class _AddressListScreenState extends ConsumerState<AddressListScreen> {
                   );
                 },
               ),
-              const SizedBox(width: DesignTokens.spaceSm),
               TextButton.icon(
                 icon: const Icon(
                   Icons.delete_outline,
