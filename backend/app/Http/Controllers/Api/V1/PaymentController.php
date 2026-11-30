@@ -28,10 +28,21 @@ class PaymentController extends Controller
         $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
         $payment->generatedPaymentUrl = $paymentUrl;
 
+        $order = $payment->order;
+        $orderStatus = $order?->order_status?->value ?? ($order ? (string) $order->order_status : null);
+        $deadline = $order?->payment_expires_at ?? $payment->expires_at;
+        $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $deadline !== null)
+            ? max(0, $deadline->getTimestamp() - now()->getTimestamp())
+            : 0;
+
         return ApiResponse::success([
             'payment' => new PaymentResource($payment),
             'payment_url' => $paymentUrl,
-            'order' => new OrderResource($payment->order),
+            'order' => new OrderResource($order),
+            'winner_order_id' => $order?->order_source === 'AUCTION' ? $order->id : null,
+            'winner_order_status' => $order?->order_source === 'AUCTION' ? $orderStatus : null,
+            'payment_deadline' => $deadline?->toIso8601String(),
+            'remaining_payment_seconds' => $remainingPaymentSeconds,
         ], 'Lấy thông tin phiên thanh toán thành công.');
     }
 

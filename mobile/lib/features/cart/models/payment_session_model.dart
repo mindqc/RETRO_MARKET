@@ -18,6 +18,9 @@ class PaymentSessionModel {
   final DateTime paymentExpiresAt;
   final DateTime? paidAt;
   final DateTime? createdAt;
+  final String? orderSource;
+  final int? remainingPaymentSeconds;
+  final DateTime? fetchedAt;
 
   /// A fresh payment session returned by the backend after a failed attempt.
   /// This is intentionally separate from the failed payment represented above.
@@ -40,13 +43,34 @@ class PaymentSessionModel {
     required this.paymentExpiresAt,
     this.paidAt,
     this.createdAt,
+    this.orderSource,
+    this.remainingPaymentSeconds,
+    this.fetchedAt,
     this.retrySession,
   });
 
-  bool get isPaid => paymentStatus == 'PAID' || paymentStatus == 'SUCCESS';
+  bool get isPaid =>
+      paymentStatus == 'PAID' ||
+      paymentStatus == 'SUCCESS' ||
+      orderStatus == 'PAID';
   bool get isFailed => paymentStatus == 'FAILED';
   bool get isExpired => paymentStatus == 'EXPIRED';
+  bool get isCancelled => orderStatus == 'CANCELLED';
+  bool get isExpiredOrCancelled => isExpired || isCancelled;
+  bool get isAuctionOrder => orderSource?.toUpperCase() == 'AUCTION';
   bool get hasPaymentUrl => paymentUrl != null && paymentUrl!.trim().isNotEmpty;
+
+  /// Clock-skew-safe countdown deadline anchored to local time when server provided remaining_payment_seconds.
+  DateTime get effectivePaymentDeadline {
+    if (remainingPaymentSeconds != null && fetchedAt != null) {
+      final secs = remainingPaymentSeconds! < 0 ? 0 : remainingPaymentSeconds!;
+      return fetchedAt!.add(Duration(seconds: secs));
+    }
+    return paymentExpiresAt;
+  }
+
+  bool get usesLocalAnchorClock =>
+      remainingPaymentSeconds != null && fetchedAt != null;
 
   /// QR content is app-specific demo data. It is not a bank-transfer payload.
   String get qrDisplayData {
@@ -85,6 +109,7 @@ class PaymentSessionModel {
     required Map<String, dynamic> root,
     Object? failureReasonOverride,
   }) {
+    final nowLocal = DateTime.now();
     final pId = SafeJsonParser.toInt(
       paymentMap['id'] ?? paymentMap['payment_id'] ?? root['payment_id'],
     );
@@ -130,7 +155,9 @@ class PaymentSessionModel {
       defaultValue: 'PENDING',
     ).toUpperCase();
     final oStatus = SafeJsonParser.toStringValue(
-      orderMap['order_status'] ?? root['order_status'],
+      orderMap['order_status'] ??
+          root['winner_order_status'] ??
+          root['order_status'],
       defaultValue: pStatus == 'PAID' ? 'PAID' : 'PENDING_PAYMENT',
     ).toUpperCase();
     final eStatus = SafeJsonParser.toStringValue(
@@ -140,13 +167,30 @@ class PaymentSessionModel {
           : 'PENDING',
     ).toUpperCase();
 
+    final oSource = SafeJsonParser.toNullableString(
+      orderMap['order_source'] ??
+          root['order_source'] ??
+          (root['winner_order_id'] != null ? 'AUCTION' : null),
+    )?.toUpperCase();
+
+    final remPaySec = SafeJsonParser.toNullableInt(
+      root['remaining_payment_seconds'] ??
+          orderMap['remaining_payment_seconds'] ??
+          paymentMap['remaining_payment_seconds'],
+    );
+
     final expires =
         SafeJsonParser.toNullableDateTime(
-          paymentMap['expires_at'] ??
+          root['payment_deadline'] ??
+              orderMap['payment_deadline'] ??
+              paymentMap['payment_deadline'] ??
               orderMap['payment_expires_at'] ??
+              paymentMap['expires_at'] ??
               root['payment_expires_at'],
         ) ??
-        DateTime.now().add(const Duration(minutes: 30));
+        (remPaySec != null
+            ? nowLocal.add(Duration(seconds: remPaySec > 0 ? remPaySec : 0))
+            : nowLocal.add(const Duration(minutes: 30)));
     final paid = SafeJsonParser.toNullableDateTime(
       paymentMap['paid_at'] ?? orderMap['paid_at'] ?? root['paid_at'],
     );
@@ -175,6 +219,9 @@ class PaymentSessionModel {
       paymentExpiresAt: expires,
       paidAt: paid,
       createdAt: created,
+      orderSource: oSource,
+      remainingPaymentSeconds: remPaySec,
+      fetchedAt: nowLocal,
     );
   }
 
@@ -196,16 +243,22 @@ class PaymentSessionModel {
         'status': paymentStatus,
         'failure_reason': failureReason,
         'expires_at': paymentExpiresAt.toIso8601String(),
+        'payment_deadline': paymentExpiresAt.toIso8601String(),
+        'remaining_payment_seconds': remainingPaymentSeconds,
         'paid_at': paidAt?.toIso8601String(),
         'created_at': createdAt?.toIso8601String(),
       },
       'payment_url': paymentUrl,
+      'payment_deadline': paymentExpiresAt.toIso8601String(),
+      'remaining_payment_seconds': remainingPaymentSeconds,
       'order': {
         'id': orderId,
         'order_code': orderCode,
+        'order_source': orderSource,
         'total_amount': amount,
         'order_status': orderStatus,
         'escrow_status': escrowStatus,
+        'payment_deadline': paymentExpiresAt.toIso8601String(),
       },
     };
   }
@@ -227,6 +280,9 @@ class PaymentSessionModel {
     DateTime? paymentExpiresAt,
     DateTime? paidAt,
     DateTime? createdAt,
+    String? orderSource,
+    int? remainingPaymentSeconds,
+    DateTime? fetchedAt,
     PaymentSessionModel? retrySession,
   }) {
     return PaymentSessionModel(
@@ -246,6 +302,10 @@ class PaymentSessionModel {
       paymentExpiresAt: paymentExpiresAt ?? this.paymentExpiresAt,
       paidAt: paidAt ?? this.paidAt,
       createdAt: createdAt ?? this.createdAt,
+      orderSource: orderSource ?? this.orderSource,
+      remainingPaymentSeconds:
+          remainingPaymentSeconds ?? this.remainingPaymentSeconds,
+      fetchedAt: fetchedAt ?? this.fetchedAt,
       retrySession: retrySession ?? this.retrySession,
     );
   }

@@ -53,7 +53,7 @@ class DeveloperToolsController extends Controller
             ],
             'EXPIRE_UNPAID_ORDERS' => [
                 'name' => '3. Expire Unpaid Auction Orders Job',
-                'description' => 'Hủy đơn hàng đấu giá quá hạn thanh toán (2 phút Demo / 30 phút Prod), đánh dấu WINNER_DEFAULTED và áp dụng chế tài.',
+                'description' => 'Hủy đơn hàng đấu giá quá hạn thanh toán (5 phút Demo / 30 phút Prod), đánh dấu WINNER_DEFAULTED và áp dụng chế tài.',
                 'target' => 'ExpireUnpaidAuctionOrdersJob / OrderExpirationService',
                 'badge' => 'Orders',
             ],
@@ -73,7 +73,7 @@ class DeveloperToolsController extends Controller
 
         $demoTimers = [
             'demo_mode' => config('retromarket.demo_mode', false),
-            'auction_payment_demo' => $this->configService->get('auction_payment_window_demo_sec', 120),
+            'auction_payment_demo' => $this->configService->get('auction_payment_window_demo_sec', 300),
             'auction_payment_prod' => $this->configService->get('auction_payment_window_production_sec', 1800),
             'auto_complete_demo' => $this->configService->get('auto_complete_window_demo_sec', 120),
             'auto_complete_prod' => $this->configService->get('auto_complete_window_production_sec', 86400),

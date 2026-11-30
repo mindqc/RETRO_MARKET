@@ -121,17 +121,17 @@ class PlatformConfigService
     }
 
     /**
-     * Auction winner payment window in seconds (Production: 1800s, Demo: 120s).
+     * Auction winner payment window in seconds (Production: 1800s, Demo: 300s).
      */
     public function auctionWinnerPaymentWindowSeconds(): int
     {
         return $this->isDemoMode()
-            ? (int) $this->get('auction_payment_window_demo_sec', 120)
-            : (int) $this->get('auction_payment_window_production_sec', 1800);
+            ? max(1, (int) $this->get('auction_payment_window_demo_sec', 300))
+            : max(1, (int) $this->get('auction_payment_window_production_sec', 1800));
     }
 
     /**
-     * Auction winner payment deadline in minutes (e.g. 30 min in prod, 2 min in demo).
+     * Auction winner payment deadline in minutes (e.g. 30 min in prod, 5 min in demo).
      */
     public function auctionWinnerPaymentDeadlineMinutes(): int
     {

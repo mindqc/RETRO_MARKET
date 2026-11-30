@@ -9,6 +9,13 @@ class OrderResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $orderStatus = $this->order_status?->value ?? (string) $this->order_status;
+        $paymentDeadline = $this->payment_expires_at?->toIso8601String();
+        $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $this->payment_expires_at !== null)
+            ? max(0, $this->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            : 0;
+        $isAuctionOrder = $this->order_source === 'AUCTION';
+
         return [
             'id' => $this->id,
             'order_code' => $this->order_code,
@@ -16,6 +23,8 @@ class OrderResource extends JsonResource
             'seller_id' => $this->seller_id,
             'order_source' => $this->order_source,
             'auction_id' => $this->auction_id,
+            'winner_order_id' => $isAuctionOrder ? $this->id : null,
+            'winner_order_status' => $isAuctionOrder ? $orderStatus : null,
             'item_subtotal' => (float) $this->item_subtotal,
             'shipping_fee' => (float) $this->shipping_fee,
             'protection_fee_rate_applied' => (float) $this->protection_fee_rate_applied,
@@ -24,7 +33,7 @@ class OrderResource extends JsonResource
             'total_amount' => (float) $this->total_amount,
             'seller_net_amount' => (float) $this->seller_net_amount,
             'shipping_address_snapshot' => $this->shipping_address_snapshot,
-            'order_status' => $this->order_status?->value ?? (string) $this->order_status,
+            'order_status' => $orderStatus,
             'payment_status' => $this->payment_status?->value ?? (string) $this->payment_status,
             'escrow_status' => $this->escrow_status?->value ?? (string) $this->escrow_status,
             'dispute_status' => $this->dispute_status?->value ?? (string) $this->dispute_status,
@@ -32,7 +41,9 @@ class OrderResource extends JsonResource
             'cancellation_request_reason' => $this->cancellation_request_reason,
             'cancelled_by_role' => $this->cancelled_by_role,
             'cancel_reason' => $this->cancel_reason,
-            'payment_expires_at' => $this->payment_expires_at?->toIso8601String(),
+            'payment_expires_at' => $paymentDeadline,
+            'payment_deadline' => $paymentDeadline,
+            'remaining_payment_seconds' => $remainingPaymentSeconds,
             'paid_at' => $this->paid_at?->toIso8601String(),
             'preparing_at' => $this->preparing_at?->toIso8601String(),
             'shipped_at' => $this->shipped_at?->toIso8601String(),

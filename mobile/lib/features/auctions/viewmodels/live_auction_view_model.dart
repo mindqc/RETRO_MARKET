@@ -4,6 +4,7 @@ import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/error/api_exception.dart';
 import '../../../core/error/error_code_enum.dart';
 import '../../../core/services/lifecycle_polling_controller.dart';
+import '../../../core/services/server_time_service.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../models/auction_detail_model.dart';
@@ -22,7 +23,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   AuctionDetailModel? _auction;
   LifecyclePollingController? _pollingController;
   Timer? _pollTimer;
+  Timer? _settlementRetryTimer;
   bool _isPollingInFlight = false;
+  bool _isSettlingAfterExpiry = false;
   bool _isDisposed = false;
 
   bool _isSubmittingBid = false;
@@ -46,6 +49,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   bool get isSubmittingBid => _isSubmittingBid;
   bool get isClosingEarly => _isClosingEarly;
   bool get isRelisting => _isRelisting;
+  bool get isSettlingAfterExpiry => _isSettlingAfterExpiry;
   bool get justTriggeredAntiSniping => _justTriggeredAntiSniping;
   int get antiSnipingNotificationVersion => _antiSnipingNotificationVersion;
   bool get isUsingDemoFallback => _isUsingDemoFallback;
@@ -62,10 +66,12 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     );
   }
 
-  /// Stops active 3-second polling timer immediately.
+  /// Stops active 3-second polling timer and any settlement retry timer immediately.
   void stopPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _settlementRetryTimer?.cancel();
+    _settlementRetryTimer = null;
     _pollingController?.pause();
   }
 
@@ -112,8 +118,43 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   }
 
   /// Immediately refreshes auction detail when countdown hits zero
-  /// so backend auto-finalizes the auction and returns winner_id + winner_order_id.
-  Future<void> refreshAfterExpiry() async {
+  /// so backend auto-finalizes the auction and returns winner_id + winner_order_id + payment_deadline.
+  Future<void> refreshAfterExpiry({int retryAttempt = 0}) async {
+    if (_isDisposed || _isUsingDemoFallback) return;
+    _settlementRetryTimer?.cancel();
+    _settlementRetryTimer = null;
+
+    if (!_isSettlingAfterExpiry) {
+      _isSettlingAfterExpiry = true;
+      notifyListeners();
+    }
+
+    await _pollAuctionRoom(force: true);
+    if (_isDisposed) return;
+
+    final latest = _auction;
+    final stillLivePastEnd =
+        latest != null &&
+        latest.isLive &&
+        !latest.auctionEndsAt.isAfter(ServerTimeService.instance.now());
+
+    if (stillLivePastEnd && retryAttempt < 2) {
+      _settlementRetryTimer = Timer(
+        const Duration(milliseconds: 1200),
+        () => refreshAfterExpiry(retryAttempt: retryAttempt + 1),
+      );
+      return;
+    }
+
+    if (_isSettlingAfterExpiry) {
+      _isSettlingAfterExpiry = false;
+      notifyListeners();
+    }
+  }
+
+  /// Forces a fresh GET /api/v1/auctions/{id} to synchronize overdue payment cancellation from server.
+  Future<void> syncPaymentDeadlineExpiry() async {
+    if (_isDisposed || _isUsingDemoFallback) return;
     await _pollAuctionRoom(force: true);
   }
 
@@ -144,6 +185,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
 
       // If auction finished, stop polling
       if (updated.isCompleted) {
+        _isSettlingAfterExpiry = false;
         stopPolling();
       }
     } catch (_) {
@@ -381,6 +423,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     _isDisposed = true;
     _pollTimer?.cancel();
     _pollTimer = null;
+    _settlementRetryTimer?.cancel();
+    _settlementRetryTimer = null;
     _pollingController?.dispose();
     super.dispose();
   }

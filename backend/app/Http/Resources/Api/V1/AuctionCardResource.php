@@ -10,7 +10,21 @@ class AuctionCardResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $viewer = $request->user();
+        $isOwner = ($viewer !== null && (int) $viewer->id === (int) $this->seller_id);
+        $isWinner = ($viewer !== null && $this->winner_id !== null && (int) $viewer->id === (int) $this->winner_id);
+        $isStaff = ($viewer !== null && $viewer->isInternalStaff());
+        $canViewOrder = $isOwner || $isWinner || $isStaff;
+
         $statusVal = $this->status instanceof AuctionStatus ? $this->status->value : (string) $this->status;
+        $orderLoaded = ($canViewOrder && $this->relationLoaded('order')) ? $this->order : null;
+        $winnerOrderStatus = $orderLoaded
+            ? ($orderLoaded->order_status?->value ?? (string) $orderLoaded->order_status)
+            : null;
+        $paymentDeadline = $orderLoaded?->payment_expires_at?->toIso8601String();
+        $remainingPaymentSeconds = ($orderLoaded && $winnerOrderStatus === 'PENDING_PAYMENT' && $orderLoaded->payment_expires_at !== null)
+            ? max(0, $orderLoaded->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            : 0;
 
         return [
             'id' => $this->id,
@@ -21,6 +35,9 @@ class AuctionCardResource extends JsonResource
             'starting_price' => (float) $this->starting_price,
             'min_bid_increment' => (float) $this->min_bid_increment,
             'current_highest_bid' => (float) $this->current_highest_bid,
+            'final_price' => in_array($statusVal, ['COMPLETED', 'WINNER_DEFAULTED'], true)
+                ? (float) $this->current_highest_bid
+                : null,
             'bid_count' => (int) $this->bid_count,
             'watch_count' => (int) $this->watch_count,
             'status' => $statusVal,
@@ -46,7 +63,10 @@ class AuctionCardResource extends JsonResource
                 'display_name' => $this->leadingBidder->display_name,
             ] : null,
             'winner_id' => $this->winner_id,
-            'winner_order_id' => $this->whenLoaded('order', fn () => $this->order?->id),
+            'winner_order_id' => $this->whenLoaded('order', fn () => $orderLoaded?->id),
+            'winner_order_status' => $this->whenLoaded('order', fn () => $winnerOrderStatus),
+            'payment_deadline' => $this->whenLoaded('order', fn () => $paymentDeadline),
+            'remaining_payment_seconds' => $this->whenLoaded('order', fn () => $remainingPaymentSeconds),
             'my_highest_bid' => isset($this->my_highest_bid) ? (float) $this->my_highest_bid : null,
             'my_bid_status' => $this->my_bid_status ?? null,
         ];

@@ -68,9 +68,21 @@ class AuctionController extends Controller
         $isStaff = ($viewer !== null && $viewer->isInternalStaff());
         $canViewOrder = $room['is_owner'] || $isWinner || $isStaff;
 
+        $order = $canViewOrder ? $auction->order : null;
+        $winnerOrderStatus = $order
+            ? ($order->order_status?->value ?? (string) $order->order_status)
+            : null;
+        $paymentDeadline = $order?->payment_expires_at?->toIso8601String();
+        $remainingPaymentSeconds = ($order && $winnerOrderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
+            ? max(0, $order->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            : 0;
+
         $payload = [
             'auction' => new AuctionDetailResource($auction),
-            'winner_order_id' => $canViewOrder ? $auction->order?->id : null,
+            'winner_order_id' => $order?->id,
+            'winner_order_status' => $winnerOrderStatus,
+            'payment_deadline' => $paymentDeadline,
+            'remaining_payment_seconds' => $remainingPaymentSeconds,
             'server_time' => $room['server_time'],
             'minimum_next_bid' => $room['minimum_next_bid'],
             'has_reserve_price' => $room['has_reserve_price'],
@@ -148,12 +160,20 @@ class AuctionController extends Controller
     public function closeEarly(Request $request, int $id): JsonResponse
     {
         $result = $this->lifecycleService->closeEarlyBySeller($request->user(), $id);
+        $order = $result['order'];
+        $orderStatus = $order->order_status?->value ?? (string) $order->order_status;
+        $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
+            ? max(0, $order->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            : 0;
 
         return ApiResponse::success(
             [
                 'auction' => new AuctionDetailResource($result['auction']),
-                'order' => new OrderResource($result['order']),
-                'winner_order_id' => $result['order']->id,
+                'order' => new OrderResource($order),
+                'winner_order_id' => $order->id,
+                'winner_order_status' => $orderStatus,
+                'payment_deadline' => $order->payment_expires_at?->toIso8601String(),
+                'remaining_payment_seconds' => $remainingPaymentSeconds,
             ],
             'Chốt phiên sớm thành công. Đơn hàng cho người thắng cuộc đã được tạo.'
         );

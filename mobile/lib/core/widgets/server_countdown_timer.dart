@@ -12,6 +12,7 @@ class ServerCountdownTimer extends StatefulWidget {
   final VoidCallback? onExpired;
   final int extendedCount;
   final bool isCompact;
+  final bool showMinutesSecondsOnly;
   final DateTime Function()? customClock;
 
   const ServerCountdownTimer({
@@ -20,6 +21,7 @@ class ServerCountdownTimer extends StatefulWidget {
     this.onExpired,
     this.extendedCount = 0,
     this.isCompact = false,
+    this.showMinutesSecondsOnly = false,
     this.customClock,
   });
 
@@ -36,15 +38,32 @@ class _ServerCountdownTimerState extends State<ServerCountdownTimer> {
   void initState() {
     super.initState();
     _updateRemaining(notifyImmediately: false);
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _ensureTimerRunning();
   }
 
   @override
   void didUpdateWidget(covariant ServerCountdownTimer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.endsAt != widget.endsAt) {
-      _hasExpiredTriggered = false;
+      final now =
+          widget.customClock != null ? widget.customClock!() : DateTime.now();
+      if (widget.endsAt.isAfter(now)) {
+        _hasExpiredTriggered = false;
+      }
       _updateRemaining(notifyImmediately: false);
+      _ensureTimerRunning();
+    }
+  }
+
+  void _ensureTimerRunning() {
+    if (_remaining == Duration.zero) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer == null || !_timer!.isActive) {
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     }
   }
 
@@ -53,16 +72,20 @@ class _ServerCountdownTimerState extends State<ServerCountdownTimer> {
         widget.customClock != null ? widget.customClock!() : DateTime.now();
     final difference = widget.endsAt.difference(now);
     _remaining = difference.isNegative ? Duration.zero : difference;
-    if (_remaining == Duration.zero && !_hasExpiredTriggered) {
-      _hasExpiredTriggered = true;
-      if (notifyImmediately) {
-        widget.onExpired?.call();
-      } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            widget.onExpired?.call();
-          }
-        });
+    if (_remaining == Duration.zero) {
+      _timer?.cancel();
+      _timer = null;
+      if (!_hasExpiredTriggered) {
+        _hasExpiredTriggered = true;
+        if (notifyImmediately) {
+          widget.onExpired?.call();
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              widget.onExpired?.call();
+            }
+          });
+        }
       }
     }
   }
@@ -77,6 +100,7 @@ class _ServerCountdownTimerState extends State<ServerCountdownTimer> {
   @override
   void dispose() {
     _timer?.cancel();
+    _timer = null;
     super.dispose();
   }
 
@@ -151,6 +175,13 @@ class _ServerCountdownTimerState extends State<ServerCountdownTimer> {
   }
 
   String _formatDuration(Duration duration) {
+    if (widget.showMinutesSecondsOnly) {
+      if (duration == Duration.zero) return '00:00';
+      final totalMinutes = duration.inMinutes.toString().padLeft(2, '0');
+      final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+      return '$totalMinutes:$seconds';
+    }
+
     if (duration == Duration.zero) return '00:00:00';
 
     final days = duration.inDays;

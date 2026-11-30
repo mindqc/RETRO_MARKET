@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/server_time_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
@@ -350,37 +351,48 @@ class _BidPlacementBottomSheetState
               ),
               const SizedBox(height: 18),
 
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: vm.isSubmittingBid
-                      ? null
-                      : () => _submitBid(vm, effectiveMinNextBid),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.ctaTerracotta,
-                    foregroundColor: Colors.white,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: vm.isSubmittingBid
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text(
-                          _selectedBidAmount != null
-                              ? 'Xác nhận đặt giá • ${VndFormatter.format(_selectedBidAmount!)}'
-                              : 'Xác nhận đặt giá',
-                          style: AppTypography.bodyMedium.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                ),
+              Builder(
+                builder: (context) {
+                  final isAuctionEnded =
+                      !auction.isLive ||
+                      !auction.auctionEndsAt.isAfter(
+                        ServerTimeService.instance.now(),
+                      );
+                  return SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      onPressed: (vm.isSubmittingBid || isAuctionEnded)
+                          ? null
+                          : () => _submitBid(vm, effectiveMinNextBid),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.ctaTerracotta,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: vm.isSubmittingBid
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              isAuctionEnded
+                                  ? 'Phiên đấu giá đã kết thúc'
+                                  : (_selectedBidAmount != null
+                                        ? 'Xác nhận đặt giá • ${VndFormatter.format(_selectedBidAmount!)}'
+                                        : 'Xác nhận đặt giá'),
+                              style: AppTypography.bodyMedium.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                    ),
+                  );
+                },
               ),
             ],
           ),

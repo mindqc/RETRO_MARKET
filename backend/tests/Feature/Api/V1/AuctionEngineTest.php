@@ -700,16 +700,20 @@ class AuctionEngineTest extends TestCase
             $winnerToken = $winner->createToken('winner_token')->plainTextToken;
             auth()->forgetGuards();
 
-            // Fetching auction detail should lazily & idempotently finalize it and return winner_order_id
+            // Fetching auction detail should lazily & idempotently finalize it and return winner_order_id + deadline fields
             $res1 = $this->withHeader('Authorization', "Bearer {$winnerToken}")
                 ->getJson("/api/v1/auctions/{$auction->id}");
 
             $res1->assertStatus(200);
             $this->assertEquals('COMPLETED', $res1->json('data.auction.status'));
             $this->assertEquals($winner->id, $res1->json('data.auction.winner_id'));
+            $this->assertEquals(250000.00, (float) $res1->json('data.auction.final_price'));
             $winnerOrderId = $res1->json('data.winner_order_id');
             $this->assertNotNull($winnerOrderId);
             $this->assertEquals($winnerOrderId, $res1->json('data.auction.winner_order_id'));
+            $this->assertEquals('PENDING_PAYMENT', $res1->json('data.winner_order_status'));
+            $this->assertNotNull($res1->json('data.payment_deadline'));
+            $this->assertGreaterThan(0, (int) $res1->json('data.remaining_payment_seconds'));
 
             $order = Order::findOrFail($winnerOrderId);
             $this->assertEquals($winner->id, $order->buyer_id);
@@ -717,12 +721,145 @@ class AuctionEngineTest extends TestCase
             $this->assertEquals('UNPAID', $order->payment_status->value);
             $this->assertNotNull($order->payment_expires_at);
 
+            // Order detail API must also return winner_order_id, winner_order_status, payment_deadline, remaining_payment_seconds
+            $orderRes = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/orders/{$winnerOrderId}");
+            $orderRes->assertStatus(200);
+            $this->assertEquals($winnerOrderId, $orderRes->json('data.winner_order_id'));
+            $this->assertEquals('PENDING_PAYMENT', $orderRes->json('data.winner_order_status'));
+            $this->assertNotNull($orderRes->json('data.payment_deadline'));
+            $this->assertGreaterThan(0, (int) $orderRes->json('data.remaining_payment_seconds'));
+
             // Second fetch is idempotent (only 1 order created for this auction)
             $res2 = $this->withHeader('Authorization', "Bearer {$winnerToken}")
                 ->getJson("/api/v1/auctions/{$auction->id}");
             $res2->assertStatus(200);
             $this->assertEquals($winnerOrderId, $res2->json('data.winner_order_id'));
             $this->assertEquals(1, Order::where('auction_id', $auction->id)->count());
+        } finally {
+            $this->cleanUpAuction(
+                $auction?->id,
+                $product?->id,
+                array_filter([$seller?->id, $winner?->id])
+            );
+        }
+    }
+
+    /**
+     * 10. Test expired LIVE auction with no bids lazily settles to ENDED_UNSOLD and unlocks product.
+     */
+    public function test_expired_live_auction_without_bids_lazily_settles_to_ended_unsold_and_unlocks_product(): void
+    {
+        $seller = null;
+        $product = null;
+        $auction = null;
+
+        try {
+            $seller = $this->createIsolatedUser('nobid_seller');
+            $product = $this->createIsolatedProduct($seller, 180000.00);
+
+            $auction = Auction::create([
+                'auction_code' => 'AUC-NOBID-' . time(),
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 180000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 0.00,
+                'leading_bidder_id' => null,
+                'bid_count' => 0,
+                'watch_count' => 0,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(10),
+            ]);
+
+            $res = $this->getJson("/api/v1/auctions/{$auction->id}");
+            $res->assertStatus(200);
+            $this->assertEquals('ENDED_UNSOLD', $res->json('data.auction.status'));
+            $this->assertNull($res->json('data.winner_order_id'));
+            $this->assertEquals(0, (int) $res->json('data.remaining_payment_seconds'));
+
+            $product->refresh();
+            $this->assertEquals('APPROVED', $product->status->value);
+            $this->assertEquals(1, $product->available_quantity);
+        } finally {
+            $this->cleanUpAuction(
+                $auction?->id,
+                $product?->id,
+                array_filter([$seller?->id])
+            );
+        }
+    }
+
+    /**
+     * 11. Test overdue pending auction winner order lazily cancels, penalizes winner default count, and unlocks product.
+     */
+    public function test_overdue_auction_winner_order_lazily_cancels_penalizes_winner_and_unlocks_product(): void
+    {
+        $seller = null;
+        $winner = null;
+        $product = null;
+        $auction = null;
+
+        try {
+            $seller = $this->createIsolatedUser('lazydef_seller');
+            $winner = $this->createIsolatedUser('lazydef_winner');
+            $product = $this->createIsolatedProduct($seller, 220000.00);
+
+            $auction = Auction::create([
+                'auction_code' => 'AUC-LAZYDEF-' . time(),
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 220000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 260000.00,
+                'leading_bidder_id' => $winner->id,
+                'bid_count' => 1,
+                'watch_count' => 0,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(10),
+            ]);
+
+            $winnerToken = $winner->createToken('winner_token')->plainTextToken;
+            auth()->forgetGuards();
+
+            // 1. First fetch lazily settles the auction and creates PENDING_PAYMENT order
+            $settleRes = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+            $settleRes->assertStatus(200);
+            $winnerOrderId = $settleRes->json('data.winner_order_id');
+            $this->assertNotNull($winnerOrderId);
+
+            // Simulate 5-minute payment deadline passing
+            Order::where('id', $winnerOrderId)->update([
+                'payment_expires_at' => now()->subSeconds(5),
+            ]);
+
+            // 2. Next fetch of GET /api/v1/auctions/{id} must lazily cancel, increment auction_default_count, and unlock product
+            $expiredRes = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+            $expiredRes->assertStatus(200);
+            $this->assertEquals('WINNER_DEFAULTED', $expiredRes->json('data.auction.status'));
+            $this->assertEquals('CANCELLED', $expiredRes->json('data.winner_order_status'));
+            $this->assertEquals(0, (int) $expiredRes->json('data.remaining_payment_seconds'));
+
+            $winnerProfile = SellerProfile::where('user_id', $winner->id)->firstOrFail();
+            $this->assertEquals(1, $winnerProfile->auction_default_count);
+
+            $product->refresh();
+            $this->assertEquals('APPROVED', $product->status->value);
+            $this->assertEquals(1, $product->available_quantity);
+
+            // 3. Idempotent re-fetch via GET /api/v1/orders/{id} does not double-increment penalty
+            $orderRes = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/orders/{$winnerOrderId}");
+            $orderRes->assertStatus(200);
+            $this->assertEquals('CANCELLED', $orderRes->json('data.order_status'));
+            $this->assertEquals(0, (int) $orderRes->json('data.remaining_payment_seconds'));
+            $this->assertEquals(1, $winnerProfile->fresh()->auction_default_count);
         } finally {
             $this->cleanUpAuction(
                 $auction?->id,

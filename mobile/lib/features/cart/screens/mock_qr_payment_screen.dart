@@ -49,6 +49,9 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   bool _isPollingStatus = false;
   bool _isLaunchingVnPay = false;
   bool _hasNavigatedAfterPaid = false;
+  bool _isPaymentExpiredLocally = false;
+  bool _hasSyncedExpiryWithServer = false;
+  bool _hasShownExpiredSnackBar = false;
   _PaymentMethodOption _selectedMethod = _PaymentMethodOption.vnpay;
 
   @override
@@ -72,6 +75,9 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.paymentId != widget.paymentId) {
       _hasNavigatedAfterPaid = false;
+      _isPaymentExpiredLocally = false;
+      _hasSyncedExpiryWithServer = false;
+      _hasShownExpiredSnackBar = false;
       _selectedMethod = _PaymentMethodOption.vnpay;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -93,6 +99,19 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     super.dispose();
   }
 
+  bool _isSessionExpired(PaymentSessionModel session) {
+    if (session.isPaid) return false;
+    if (session.isExpiredOrCancelled || _isPaymentExpiredLocally) return true;
+    if (session.remainingPaymentSeconds != null &&
+        session.remainingPaymentSeconds! <= 0) {
+      return true;
+    }
+    final now = session.usesLocalAnchorClock
+        ? DateTime.now()
+        : ServerTimeService.instance.now();
+    return !session.effectivePaymentDeadline.isAfter(now);
+  }
+
   void _startStatusPolling() {
     _stopStatusPolling();
     final currentSession =
@@ -100,7 +119,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     if (currentSession != null &&
         (currentSession.isPaid ||
             currentSession.isFailed ||
-            currentSession.isExpired)) {
+            _isSessionExpired(currentSession))) {
       return;
     }
     _statusPollingTimer = Timer.periodic(
@@ -114,6 +133,56 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     _statusPollingTimer = null;
   }
 
+  void _handlePaymentExpired(PaymentSessionModel session) {
+    if (!mounted) return;
+    final currentVm = ref.read(paymentViewModelProvider);
+    final latestSession = currentVm.state.data ?? session;
+    if (currentVm.isSimulating || latestSession.isPaid) {
+      return;
+    }
+
+    _stopStatusPolling();
+
+    if (!_isPaymentExpiredLocally) {
+      setState(() {
+        _isPaymentExpiredLocally = true;
+      });
+    }
+
+    if (!_hasShownExpiredSnackBar) {
+      _hasShownExpiredSnackBar = true;
+      final message = latestSession.isAuctionOrder
+          ? 'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.'
+          : 'Đơn hàng đã hết hạn thanh toán và đã tự động huỷ.';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: AppColors.priceCrimson,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+    }
+
+    if (!_hasSyncedExpiryWithServer && latestSession.paymentId > 0) {
+      _hasSyncedExpiryWithServer = true;
+      unawaited(currentVm.pollPaymentStatus(latestSession.paymentId));
+    }
+  }
+
+  void _navigateBackAfterExpiry() {
+    _stopStatusPolling();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.go(AppRoutes.myPurchases);
+    }
+  }
+
   Future<void> _pollPaymentStatus() async {
     if (!mounted || _isPollingStatus || _hasNavigatedAfterPaid) return;
 
@@ -122,8 +191,11 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     if (vm.isSimulating || currentSession == null) return;
     if (currentSession.isPaid ||
         currentSession.isFailed ||
-        currentSession.isExpired) {
+        _isSessionExpired(currentSession)) {
       _stopStatusPolling();
+      if (_isSessionExpired(currentSession) && !currentSession.isPaid) {
+        _handlePaymentExpired(currentSession);
+      }
       return;
     }
 
@@ -139,8 +211,10 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
 
       if (latest.isPaid || latest.orderStatus == 'PAID') {
         _handlePaymentConfirmed(latest);
-      } else if (latest.isFailed || latest.isExpired) {
+      } else if (latest.isFailed) {
         _stopStatusPolling();
+      } else if (_isSessionExpired(latest)) {
+        _handlePaymentExpired(latest);
       }
     } finally {
       _isPollingStatus = false;
@@ -327,11 +401,12 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   }
 
   Widget _buildPaymentBody(PaymentSessionModel session, PaymentViewModel vm) {
+    final isExpired = _isSessionExpired(session);
     final canCancelOrder =
         session.orderId > 0 &&
         !session.isPaid &&
         !session.isFailed &&
-        !session.isExpired;
+        !isExpired;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
@@ -344,6 +419,10 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
         const CheckoutProgressStepper(currentStep: 3),
         const SizedBox(height: DesignTokens.spaceMd),
         _buildPaymentSummary(session),
+        if (isExpired) ...[
+          const SizedBox(height: DesignTokens.spaceLg),
+          _buildExpiredNoticeCard(session),
+        ],
         const SizedBox(height: DesignTokens.spaceLg),
         _buildPaymentMethodSelector(),
         const SizedBox(height: DesignTokens.spaceLg),
@@ -375,6 +454,78 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
           _buildCancelOrderSection(session),
         ],
       ],
+    );
+  }
+
+  Widget _buildExpiredNoticeCard(PaymentSessionModel session) {
+    final message = session.isAuctionOrder
+        ? 'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.'
+        : 'Đơn hàng đã hết hạn thanh toán và đã tự động huỷ.';
+
+    return Container(
+      key: const Key('payment_expired_notice_card'),
+      padding: const EdgeInsets.all(DesignTokens.spaceLg),
+      decoration: BoxDecoration(
+        color: AppColors.priceCrimsonSoft,
+        borderRadius: DesignTokens.borderRadiusBanner,
+        border: Border.all(color: AppColors.priceCrimsonBorder, width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.timer_off_rounded,
+                color: AppColors.priceCrimson,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Hết hạn thanh toán',
+                      style: AppTypography.headingSmall.copyWith(
+                        color: AppColors.priceCrimson,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      message,
+                      style: AppTypography.bodySmall.copyWith(
+                        color: AppColors.textCharcoal,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: DesignTokens.spaceMd),
+          SizedBox(
+            height: 46,
+            child: ElevatedButton.icon(
+              key: const Key('btn_payment_expired_back'),
+              onPressed: _navigateBackAfterExpiry,
+              icon: const Icon(Icons.arrow_back_rounded, size: 18),
+              label: const Text(
+                'Quay lại',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.pineDeep,
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -588,8 +739,8 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   }
 
   Widget _buildVnPayPanel(PaymentSessionModel session, PaymentViewModel vm) {
-    final canLaunchVnPay =
-        !session.isPaid && !session.isFailed && !session.isExpired;
+    final isExpired = _isSessionExpired(session);
+    final canLaunchVnPay = !session.isPaid && !session.isFailed && !isExpired;
 
     return Container(
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
@@ -680,11 +831,18 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                           color: Colors.white,
                         ),
                       )
-                    : const Icon(Icons.open_in_new_rounded, size: 19),
+                    : Icon(
+                        isExpired
+                            ? Icons.lock_clock_rounded
+                            : Icons.open_in_new_rounded,
+                        size: 19,
+                      ),
                 label: Text(
-                  _isLaunchingVnPay
-                      ? 'Đang mở VNPay...'
-                      : 'Thanh toán qua VNPay',
+                  isExpired
+                      ? 'Đã hết hạn thanh toán'
+                      : (_isLaunchingVnPay
+                            ? 'Đang mở VNPay...'
+                            : 'Thanh toán qua VNPay'),
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
@@ -693,8 +851,8 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.ctaTerracotta,
                   foregroundColor: Colors.white,
-                  disabledBackgroundColor:
-                      AppColors.ctaTerracotta.withValues(alpha: 0.5),
+                  disabledBackgroundColor: AppColors.borderWarm,
+                  disabledForegroundColor: AppColors.textMuted,
                   shape: const StadiumBorder(),
                 ),
                 onPressed: (!canLaunchVnPay || _isLaunchingVnPay)
@@ -708,6 +866,10 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                           session.paymentId,
                         );
                         if (!mounted) return;
+                        if (refreshed != null && _isSessionExpired(refreshed)) {
+                          _handlePaymentExpired(refreshed);
+                          return;
+                        }
                         if (refreshed != null && refreshed.hasPaymentUrl) {
                           await _openVnPayUrl(refreshed.paymentUrl!);
                         } else {
@@ -753,6 +915,14 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   }
 
   Widget _buildPaymentSummary(PaymentSessionModel session) {
+    final isExpired = _isSessionExpired(session);
+    final summaryTitle = session.isPaid
+        ? 'Đơn hàng đã được thanh toán'
+        : (isExpired
+              ? 'Đơn hàng đã hết hạn thanh toán'
+              : 'Đơn hàng đang chờ thanh toán');
+    final statusBadgeLabel = isExpired ? 'EXPIRED' : session.paymentStatus;
+
     return RetroPineSpotlightContainer(
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
       child: Column(
@@ -760,17 +930,17 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.lock_outline_rounded,
+              Icon(
+                isExpired
+                    ? Icons.timer_off_outlined
+                    : Icons.lock_outline_rounded,
                 color: AppColors.creamBadgeBg,
                 size: 18,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  session.isPaid
-                      ? 'Đơn hàng đã được thanh toán'
-                      : 'Đơn hàng đang chờ thanh toán',
+                  summaryTitle,
                   style: const TextStyle(
                     color: AppColors.creamBadgeBg,
                     fontWeight: FontWeight.w600,
@@ -782,13 +952,17 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.creamBadgeBg,
+                  color: isExpired
+                      ? AppColors.priceCrimsonSoft
+                      : AppColors.creamBadgeBg,
                   borderRadius: DesignTokens.borderRadiusFull,
                 ),
                 child: Text(
-                  session.paymentStatus,
-                  style: const TextStyle(
-                    color: AppColors.creamBadgeText,
+                  statusBadgeLabel,
+                  style: TextStyle(
+                    color: isExpired
+                        ? AppColors.priceCrimson
+                        : AppColors.creamBadgeText,
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.6,
@@ -840,37 +1014,38 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
               ],
             ),
           ),
-          if (!session.isPaid && !session.isFailed && !session.isExpired) ...[
+          if (!session.isPaid && !session.isFailed) ...[
             const SizedBox(height: DesignTokens.spaceMd),
             Row(
               children: [
-                const Icon(
-                  Icons.timer_outlined,
-                  color: AppColors.starGold,
+                Icon(
+                  isExpired ? Icons.timer_off_outlined : Icons.timer_outlined,
+                  color: isExpired ? AppColors.priceCrimsonSoft : AppColors.starGold,
                   size: 19,
                 ),
                 const SizedBox(width: 7),
-                const Text(
-                  'Mã hết hạn sau',
-                  style: TextStyle(color: Color(0xFFDCE9D9), fontSize: 12),
+                Text(
+                  isExpired
+                      ? 'Đã hết hạn thanh toán'
+                      : (session.isAuctionOrder
+                            ? 'Hạn thanh toán (5 phút)'
+                            : 'Hạn thanh toán còn lại'),
+                  style: const TextStyle(
+                    color: Color(0xFFDCE9D9),
+                    fontSize: 12,
+                  ),
                 ),
                 const Spacer(),
                 ServerCountdownTimer(
-                  endsAt: session.paymentExpiresAt,
-                  customClock: () => ServerTimeService.instance.now(),
-                  onExpired: () {
-                    if (!mounted) return;
-                    final currentVm = ref.read(paymentViewModelProvider);
-                    final latestSession = currentVm.state.data ?? session;
-                    if (currentVm.isSimulating || latestSession.isPaid) {
-                      return;
-                    }
-                    _stopStatusPolling();
-                    context.pushReplacement(
-                      AppRoutes.paymentFailurePath(latestSession.paymentId),
-                      extra: latestSession.copyWith(paymentStatus: 'EXPIRED'),
-                    );
-                  },
+                  key: ValueKey('payment_timer_${session.paymentId}'),
+                  endsAt: isExpired
+                      ? DateTime.fromMillisecondsSinceEpoch(0)
+                      : session.effectivePaymentDeadline,
+                  showMinutesSecondsOnly: true,
+                  customClock: () => session.usesLocalAnchorClock
+                      ? DateTime.now()
+                      : ServerTimeService.instance.now(),
+                  onExpired: () => _handlePaymentExpired(session),
                 ),
               ],
             ),
@@ -1071,6 +1246,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   }
 
   Widget _buildDemoPanel(PaymentSessionModel session, PaymentViewModel vm) {
+    final isExpired = _isSessionExpired(session);
     return Container(
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
       decoration: BoxDecoration(
@@ -1193,9 +1369,11 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                       )
                     : const Icon(Icons.check_circle_rounded, size: 20),
                 label: Text(
-                  vm.isSimulating
-                      ? 'Đang xác nhận thanh toán...'
-                      : 'Mô phỏng thanh toán thành công',
+                  isExpired
+                      ? 'Đã hết hạn thanh toán'
+                      : (vm.isSimulating
+                            ? 'Đang xác nhận thanh toán...'
+                            : 'Mô phỏng thanh toán thành công'),
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 14,
@@ -1208,7 +1386,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                       AppColors.pineDeep.withValues(alpha: 0.45),
                   shape: const StadiumBorder(),
                 ),
-                onPressed: vm.isSimulating
+                onPressed: (vm.isSimulating || isExpired)
                     ? null
                     : () async {
                         final updated = await vm.simulateSuccess(
@@ -1239,7 +1417,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                   ),
                   shape: const StadiumBorder(),
                 ),
-                onPressed: vm.isSimulating
+                onPressed: (vm.isSimulating || isExpired)
                     ? null
                     : () async {
                         final failed = await vm.simulateFailure(

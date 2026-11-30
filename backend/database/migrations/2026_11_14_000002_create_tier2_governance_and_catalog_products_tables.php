@@ -61,9 +61,9 @@ return new class extends Migration
             ],
             [
                 'key' => 'auction_payment_window_demo_sec',
-                'value' => '120',
+                'value' => '300',
                 'value_type' => 'INTEGER',
-                'description' => 'Thời hạn thanh toán đơn thắng đấu giá Demo Mode (2 phút = 120 giây theo ADR-05)',
+                'description' => 'Thời hạn thanh toán đơn thắng đấu giá Demo Mode (5 phút = 300 giây theo ADR-05)',
                 'updated_at' => now(),
             ],
             [

@@ -20,6 +20,23 @@ class AuctionDetailResource extends JsonResource
 
         $statusVal = $this->status instanceof AuctionStatus ? $this->status->value : (string) $this->status;
 
+        $linkedOrder = null;
+        if ($canViewOrder) {
+            if ($this->relationLoaded('order')) {
+                $linkedOrder = $this->order;
+            } elseif (in_array($statusVal, ['COMPLETED', 'WINNER_DEFAULTED'], true)) {
+                $linkedOrder = $this->order()->first();
+            }
+        }
+
+        $winnerOrderStatus = $linkedOrder
+            ? ($linkedOrder->order_status?->value ?? (string) $linkedOrder->order_status)
+            : null;
+        $paymentDeadline = $linkedOrder?->payment_expires_at?->toIso8601String();
+        $remainingPaymentSeconds = ($linkedOrder && $winnerOrderStatus === 'PENDING_PAYMENT' && $linkedOrder->payment_expires_at !== null)
+            ? max(0, $linkedOrder->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            : 0;
+
         return [
             'id' => $this->id,
             'auction_code' => $this->auction_code,
@@ -30,6 +47,9 @@ class AuctionDetailResource extends JsonResource
             'min_bid_increment' => (float) $this->min_bid_increment,
             'minimum_next_bid' => (float) $this->minimumNextBidAmount(),
             'current_highest_bid' => (float) $this->current_highest_bid,
+            'final_price' => in_array($statusVal, ['COMPLETED', 'WINNER_DEFAULTED'], true)
+                ? (float) $this->current_highest_bid
+                : null,
             'has_reserve_price' => $this->reserve_price !== null,
             'reserve_price_met' => $reservePriceMet,
             'reserve_price' => $revealReservePrice ? (float) $this->reserve_price : null,
@@ -66,11 +86,10 @@ class AuctionDetailResource extends JsonResource
                 'avatar_url' => $this->leadingBidder->profile?->avatar_url,
             ] : null,
             'winner_id' => $this->winner_id,
-            'winner_order_id' => $canViewOrder
-                ? ($this->relationLoaded('order')
-                    ? $this->order?->id
-                    : ($statusVal === 'COMPLETED' ? $this->order()->value('id') : null))
-                : null,
+            'winner_order_id' => $canViewOrder ? $linkedOrder?->id : null,
+            'winner_order_status' => $canViewOrder ? $winnerOrderStatus : null,
+            'payment_deadline' => $canViewOrder ? $paymentDeadline : null,
+            'remaining_payment_seconds' => $canViewOrder ? $remainingPaymentSeconds : 0,
             'winner' => $this->winner ? [
                 'id' => $this->winner->id,
                 'display_name' => $this->winner->display_name,

@@ -11,6 +11,7 @@ use App\Enums\ProductStatus;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Models\Auction;
+use App\Models\AuctionBid;
 use App\Models\AuctionSession;
 use App\Models\Notification;
 use App\Models\Order;
@@ -115,12 +116,16 @@ class AuctionLifecycleService
             $auction->closed_at = now();
             $auction->save();
 
-            // 2. Mark Product as SOLD
-            if ($auction->product) {
-                $auction->product->update([
+            // 2. Lock & mark Product as SOLD so no other buyer can purchase it
+            $lockedProduct = Product::where('id', $auction->product_id)
+                ->lockForUpdate()
+                ->first();
+            if ($lockedProduct) {
+                $lockedProduct->update([
                     'status' => ProductStatus::SOLD,
                     'available_quantity' => 0,
                 ]);
+                $auction->setRelation('product', $lockedProduct);
             }
 
             // 3. Calculate Buyer Protection Fee (DEC-04)
@@ -259,6 +264,8 @@ class AuctionLifecycleService
                 return $auction;
             }
 
+            $this->hydrateHighestBidIfMissing($auction);
+
             $hasWinner = ((int) $auction->bid_count > 0
                 && $auction->leading_bidder_id !== null
                 && (float) $auction->current_highest_bid >= (float) ($auction->reserve_price ?? $auction->starting_price));
@@ -274,8 +281,11 @@ class AuctionLifecycleService
                 'closed_at' => now(),
             ]);
 
-            if ($auction->product) {
-                $auction->product->update([
+            $lockedProduct = Product::where('id', $auction->product_id)
+                ->lockForUpdate()
+                ->first();
+            if ($lockedProduct) {
+                $lockedProduct->update([
                     'status' => ProductStatus::APPROVED,
                     'available_quantity' => 1,
                 ]);
@@ -514,9 +524,11 @@ class AuctionLifecycleService
                     ? $auction->status->value
                     : (string) $auction->status;
 
-                if ($status !== 'LIVE' || $auction->auction_ends_at->gt(now())) {
+                if ($status !== 'LIVE' || ! $auction->auction_ends_at || $auction->auction_ends_at->gt(now())) {
                     return;
                 }
+
+                $this->hydrateHighestBidIfMissing($auction);
 
                 $hasWinner = ((int) $auction->bid_count > 0
                     && $auction->leading_bidder_id !== null
@@ -531,8 +543,11 @@ class AuctionLifecycleService
                         'closed_at' => now(),
                     ]);
 
-                    if ($auction->product) {
-                        $auction->product->update([
+                    $lockedProduct = Product::where('id', $auction->product_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($lockedProduct) {
+                        $lockedProduct->update([
                             'status' => ProductStatus::APPROVED,
                             'available_quantity' => 1,
                         ]);
@@ -560,6 +575,30 @@ class AuctionLifecycleService
             'completed_auction_ids' => $completedIds,
             'unsold_auction_ids' => $unsoldIds,
         ];
+    }
+
+    /**
+     * Fallback safeguard: ensure leading_bidder_id and current_highest_bid reflect the top AuctionBid row.
+     */
+    protected function hydrateHighestBidIfMissing(Auction $auction): void
+    {
+        if ($auction->leading_bidder_id !== null && (int) $auction->bid_count > 0) {
+            return;
+        }
+
+        $topBid = AuctionBid::where('auction_id', $auction->id)
+            ->orderByDesc('bid_amount')
+            ->orderBy('id')
+            ->first();
+
+        if (! $topBid) {
+            return;
+        }
+
+        $auction->leading_bidder_id = $topBid->bidder_id;
+        $auction->current_highest_bid = $topBid->bid_amount;
+        $auction->bid_count = max((int) $auction->bid_count, AuctionBid::where('auction_id', $auction->id)->count());
+        $auction->save();
     }
 
     /**

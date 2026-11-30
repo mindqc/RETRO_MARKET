@@ -3,19 +3,25 @@
 namespace App\Services\Auction;
 
 use App\Enums\AuctionStatus;
+use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Auction;
 use App\Models\AuctionBid;
 use App\Models\AuctionWatch;
+use App\Models\Order;
 use App\Models\User;
+use App\Services\Order\OrderExpirationService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 
 class AuctionQueryService
 {
     public function __construct(
-        protected ?AuctionLifecycleService $lifecycleService = null
+        protected ?AuctionLifecycleService $lifecycleService = null,
+        protected ?OrderExpirationService $orderExpirationService = null
     ) {
         $this->lifecycleService = $this->lifecycleService ?? app(AuctionLifecycleService::class);
+        $this->orderExpirationService = $this->orderExpirationService ?? app(OrderExpirationService::class);
     }
 
     /**
@@ -24,6 +30,7 @@ class AuctionQueryService
     public function listHubAuctions(array $filters = [], ?User $viewer = null, int $perPage = 12): LengthAwarePaginator
     {
         $this->syncExpiredLiveAuctions();
+        $this->syncOverdueAuctionOrders();
 
         $tab = strtolower(trim($filters['tab'] ?? 'live'));
 
@@ -84,6 +91,7 @@ class AuctionQueryService
     public function listMyAuctions(User $user, string $tab = 'participating', int $perPage = 12): LengthAwarePaginator
     {
         $this->syncExpiredLiveAuctions();
+        $this->syncOverdueAuctionOrders();
 
         $tab = strtolower(trim($tab));
 
@@ -160,6 +168,9 @@ class AuctionQueryService
         if ($rawStatus === 'LIVE' && $rawAuction->auction_ends_at && now()->gte($rawAuction->auction_ends_at)) {
             $this->lifecycleService->finalizeIfExpired($rawAuction->id, $viewer);
         }
+
+        // Lazily cancel & penalize if the winning order is past its payment deadline
+        $this->orderExpirationService->expireOverdueOrderForAuction($rawAuction->id);
 
         /** @var Auction $auction */
         $auction = Auction::with([
@@ -258,6 +269,22 @@ class AuctionQueryService
 
         if ($hasExpired) {
             $this->lifecycleService->closeExpiredLiveAuctions();
+        }
+    }
+
+    /**
+     * Trigger idempotent expiration when any AUCTION order has passed payment_expires_at.
+     */
+    protected function syncOverdueAuctionOrders(): void
+    {
+        $hasOverdue = Order::where('order_source', 'AUCTION')
+            ->where('order_status', OrderStatus::PENDING_PAYMENT)
+            ->where('payment_status', PaymentStatus::UNPAID)
+            ->where('payment_expires_at', '<=', now())
+            ->exists();
+
+        if ($hasOverdue) {
+            $this->orderExpirationService->expireOverdueUnpaidOrders();
         }
     }
 }

@@ -12,6 +12,7 @@ class AuctionDetailModel {
   final double minBidIncrement;
   final double minimumNextBid;
   final double currentHighestBid;
+  final double? finalPrice;
   final bool hasReservePrice;
   final bool reservePriceMet;
   final double? reservePrice;
@@ -51,7 +52,10 @@ class AuctionDetailModel {
   final String? winnerAvatarUrl;
   final int? orderId;
   final int? paymentId;
+  final String? winnerOrderStatus;
   final DateTime? paymentDeadlineAt;
+  final int? remainingPaymentSeconds;
+  final DateTime? fetchedAt;
 
   // User state
   final String? myBidStatus;
@@ -73,6 +77,7 @@ class AuctionDetailModel {
     required this.minBidIncrement,
     required this.minimumNextBid,
     required this.currentHighestBid,
+    this.finalPrice,
     this.hasReservePrice = false,
     this.reservePriceMet = false,
     this.reservePrice,
@@ -106,7 +111,10 @@ class AuctionDetailModel {
     this.winnerAvatarUrl,
     this.orderId,
     this.paymentId,
+    this.winnerOrderStatus,
     this.paymentDeadlineAt,
+    this.remainingPaymentSeconds,
+    this.fetchedAt,
     this.myBidStatus,
     this.isOwner = false,
     this.isWatching = false,
@@ -122,19 +130,84 @@ class AuctionDetailModel {
       status == 'COMPLETED' ||
       status == 'ENDED_SOLD' ||
       status == 'ENDED_UNSOLD' ||
+      status == 'UNSOLD' ||
+      status == 'ENDED_NO_BID' ||
       status == 'WINNER_DEFAULTED' ||
       status == 'CANCELLED';
 
   int? get winnerOrderId => orderId;
 
+  String? get normalizedWinnerOrderStatus => winnerOrderStatus?.toUpperCase();
+
+  bool get isWinnerOrderPaid => const {
+    'PAID',
+    'PREPARING',
+    'SHIPPED',
+    'DELIVERED',
+    'COMPLETED',
+  }.contains(normalizedWinnerOrderStatus);
+
+  bool get isWinnerOrderCancelled =>
+      status == 'WINNER_DEFAULTED' ||
+      normalizedWinnerOrderStatus == 'CANCELLED' ||
+      normalizedWinnerOrderStatus == 'EXPIRED';
+
+  bool get isWinnerOrderPending =>
+      !isWinnerOrderCancelled &&
+      !isWinnerOrderPaid &&
+      (normalizedWinnerOrderStatus == 'PENDING_PAYMENT' ||
+          normalizedWinnerOrderStatus == 'PENDING' ||
+          ((status == 'COMPLETED' ||
+                  status == 'ENDED' ||
+                  status == 'ENDED_SOLD') &&
+              winnerId != null));
+
+  bool get isEndedNoBid =>
+      status == 'ENDED_UNSOLD' ||
+      status == 'UNSOLD' ||
+      status == 'ENDED_NO_BID' ||
+      (isCompleted && winnerId == null);
+
+  double get effectiveFinalPrice =>
+      finalPrice ?? (currentHighestBid > 0 ? currentHighestBid : startingPrice);
+
+  bool get hasPaymentDeadline =>
+      remainingPaymentSeconds != null || paymentDeadlineAt != null;
+
+  /// Computes remaining payment seconds (>= 0), or null if no deadline metadata was provided.
+  int? computeRemainingPaymentSeconds({
+    DateTime? serverNow,
+    DateTime? localNow,
+  }) {
+    if (isWinnerOrderCancelled || isWinnerOrderPaid) return 0;
+    if (remainingPaymentSeconds != null) {
+      if (remainingPaymentSeconds! <= 0) return 0;
+      final anchor = fetchedAt ?? DateTime.now();
+      final elapsed = (localNow ?? DateTime.now()).difference(anchor).inSeconds;
+      final rem = remainingPaymentSeconds! - (elapsed > 0 ? elapsed : 0);
+      return rem > 0 ? rem : 0;
+    }
+    if (paymentDeadlineAt != null) {
+      final current = serverNow ?? DateTime.now();
+      final rem = paymentDeadlineAt!.difference(current).inSeconds;
+      return rem > 0 ? rem : 0;
+    }
+    return null;
+  }
+
   bool get canCloseEarly => isOwner && isLive && bidCount > 0;
   bool get canRelist =>
-      isOwner && (status == 'ENDED_UNSOLD' || status == 'WINNER_DEFAULTED');
+      isOwner &&
+      (status == 'ENDED_UNSOLD' ||
+          status == 'UNSOLD' ||
+          status == 'ENDED_NO_BID' ||
+          status == 'WINNER_DEFAULTED');
 
   factory AuctionDetailModel.fromJson(
     Map<String, dynamic> json, {
     int? currentUserId,
   }) {
+    final nowLocal = DateTime.now();
     // Determine whether json is top-level show payload: { "auction": {...}, "recent_bids": [...], ... }
     // or direct AuctionDetailResource: { "id": 1, "auction_code": "...", ... }
     final Map<String, dynamic> aMap = (json['auction'] is Map)
@@ -159,6 +232,9 @@ class AuctionDetailModel {
       aMap['current_highest_bid'],
       defaultValue: sPrice,
     );
+    final finalPr = SafeJsonParser.toNullableDouble(
+      aMap['final_price'] ?? json['final_price'],
+    );
 
     final minNext = SafeJsonParser.toDouble(
       json['minimum_next_bid'] ?? aMap['minimum_next_bid'],
@@ -182,7 +258,7 @@ class AuctionDetailModel {
     final stat = SafeJsonParser.toStringValue(
       aMap['status'],
       defaultValue: 'LIVE',
-    );
+    ).toUpperCase();
 
     final aStarts = SafeJsonParser.toNullableDateTime(
       aMap['auction_starts_at'],
@@ -290,12 +366,21 @@ class AuctionDetailModel {
     // Order & Payment
     int? ordId;
     int? payId;
+    String? ordStatus;
     DateTime? payDeadline;
-    if (aMap['order'] is Map) {
-      final oData = aMap['order'] as Map;
+    int? remPaySec;
+    final rawOrder = aMap['order'] ?? json['order'];
+    if (rawOrder is Map) {
+      final oData = Map<String, dynamic>.from(rawOrder);
       ordId = SafeJsonParser.toNullableInt(oData['id']);
+      ordStatus = SafeJsonParser.toNullableString(
+        oData['winner_order_status'] ?? oData['order_status'] ?? oData['status'],
+      );
       payDeadline = SafeJsonParser.toNullableDateTime(
-        oData['payment_expires_at'],
+        oData['payment_deadline'] ?? oData['payment_expires_at'],
+      );
+      remPaySec = SafeJsonParser.toNullableInt(
+        oData['remaining_payment_seconds'],
       );
       if (oData['latest_payment'] is Map) {
         payId = SafeJsonParser.toNullableInt(
@@ -312,6 +397,18 @@ class AuctionDetailModel {
     }
     ordId ??= SafeJsonParser.toNullableInt(
       json['winner_order_id'] ?? aMap['winner_order_id'] ?? aMap['order_id'],
+    );
+    ordStatus ??= SafeJsonParser.toNullableString(
+      json['winner_order_status'] ?? aMap['winner_order_status'],
+    );
+    payDeadline ??= SafeJsonParser.toNullableDateTime(
+      json['payment_deadline'] ??
+          aMap['payment_deadline'] ??
+          json['payment_expires_at'] ??
+          aMap['payment_expires_at'],
+    );
+    remPaySec ??= SafeJsonParser.toNullableInt(
+      json['remaining_payment_seconds'] ?? aMap['remaining_payment_seconds'],
     );
     payId ??= SafeJsonParser.toNullableInt(
       json['payment_id'] ?? aMap['payment_id'],
@@ -361,6 +458,7 @@ class AuctionDetailModel {
       minBidIncrement: minInc,
       minimumNextBid: minNext,
       currentHighestBid: curHighest,
+      finalPrice: finalPr,
       hasReservePrice: hasRes,
       reservePriceMet: resMet,
       reservePrice: resPrice,
@@ -394,7 +492,10 @@ class AuctionDetailModel {
       winnerAvatarUrl: winAvatar,
       orderId: ordId,
       paymentId: payId,
+      winnerOrderStatus: ordStatus?.toUpperCase(),
       paymentDeadlineAt: payDeadline,
+      remainingPaymentSeconds: remPaySec,
+      fetchedAt: nowLocal,
       myBidStatus: SafeJsonParser.toNullableString(
         json['my_bid_status'] ?? aMap['my_bid_status'],
       ),
@@ -411,6 +512,7 @@ class AuctionDetailModel {
 
   AuctionDetailModel copyWith({
     double? currentHighestBid,
+    double? finalPrice,
     double? minimumNextBid,
     int? bidCount,
     DateTime? auctionEndsAt,
@@ -429,6 +531,10 @@ class AuctionDetailModel {
     String? winnerDisplayName,
     int? orderId,
     int? paymentId,
+    String? winnerOrderStatus,
+    DateTime? paymentDeadlineAt,
+    int? remainingPaymentSeconds,
+    DateTime? fetchedAt,
   }) {
     return AuctionDetailModel(
       id: id,
@@ -440,6 +546,7 @@ class AuctionDetailModel {
       minBidIncrement: minBidIncrement,
       minimumNextBid: minimumNextBid ?? this.minimumNextBid,
       currentHighestBid: currentHighestBid ?? this.currentHighestBid,
+      finalPrice: finalPrice ?? this.finalPrice,
       hasReservePrice: hasReservePrice,
       reservePriceMet: reservePriceMet ?? this.reservePriceMet,
       reservePrice: reservePrice,
@@ -478,7 +585,11 @@ class AuctionDetailModel {
       winnerAvatarUrl: winnerAvatarUrl,
       orderId: orderId ?? this.orderId,
       paymentId: paymentId ?? this.paymentId,
-      paymentDeadlineAt: paymentDeadlineAt,
+      winnerOrderStatus: winnerOrderStatus ?? this.winnerOrderStatus,
+      paymentDeadlineAt: paymentDeadlineAt ?? this.paymentDeadlineAt,
+      remainingPaymentSeconds:
+          remainingPaymentSeconds ?? this.remainingPaymentSeconds,
+      fetchedAt: fetchedAt ?? this.fetchedAt,
       myBidStatus: myBidStatus,
       isOwner: isOwner,
       isWatching: isWatching ?? this.isWatching,

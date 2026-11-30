@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/dio_client.dart';
+import '../../../core/services/server_time_service.dart';
+import '../../../core/utils/safe_json_parser.dart';
 import '../models/cart_item_model.dart';
 import '../models/cart_model.dart';
 import '../models/checkout_preview_model.dart';
@@ -178,6 +180,12 @@ class CartCheckoutRepository {
       ApiEndpoints.paymentDetail(paymentId),
     );
     final data = _extractDataMap(response.data);
+    final serverTime = SafeJsonParser.toNullableDateTime(
+      data['server_time'] ?? response.data?['server_time'],
+    );
+    if (serverTime != null) {
+      ServerTimeService.instance.syncWithServer(serverTime);
+    }
     return PaymentSessionModel.fromJson(data);
   }
 

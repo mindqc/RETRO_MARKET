@@ -16,10 +16,97 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
+use App\Services\Governance\PlatformConfigService;
 use Illuminate\Support\Facades\DB;
 
 class OrderExpirationService
 {
+    /**
+     * Lazily & idempotently expire a single overdue unpaid order with pessimistic row-locking.
+     */
+    public function expireOrderIfOverdue(int $orderId): ?Order
+    {
+        return DB::transaction(function () use ($orderId) {
+            /** @var Order|null $order */
+            $order = Order::with(['items.product', 'auction.product'])
+                ->where('id', $orderId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $order) {
+                return null;
+            }
+
+            $orderStatus = $order->order_status instanceof OrderStatus
+                ? $order->order_status->value
+                : (string) $order->order_status;
+
+            $paymentStatus = $order->payment_status instanceof PaymentStatus
+                ? $order->payment_status->value
+                : (string) $order->payment_status;
+
+            if (
+                $orderStatus !== 'PENDING_PAYMENT'
+                || $paymentStatus !== 'UNPAID'
+                || ! $order->payment_expires_at
+                || $order->payment_expires_at->gt(now())
+            ) {
+                return $order;
+            }
+
+            $windowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
+            $timeoutReason = "Quá hạn thanh toán {$windowMinutes} phút (BR-AU-07).";
+
+            if ($order->order_source === 'AUCTION' && $order->auction_id !== null) {
+                return self::processAuctionWinnerDefault($order, 'SYSTEM', $timeoutReason);
+            }
+
+            $order->update([
+                'order_status' => OrderStatus::CANCELLED,
+                'payment_status' => PaymentStatus::EXPIRED,
+                'cancelled_by_role' => 'SYSTEM',
+                'cancel_reason' => $timeoutReason,
+                'cancelled_at' => now(),
+            ]);
+
+            Payment::where('order_id', $order->id)
+                ->where('status', PaymentStatus::PENDING)
+                ->lockForUpdate()
+                ->update(['status' => PaymentStatus::EXPIRED]);
+
+            $this->restoreFixedPriceStock($order);
+
+            return $order->fresh(['items', 'seller.sellerProfile', 'payments']);
+        });
+    }
+
+    /**
+     * Lazily expire the winning order of an auction if it is still PENDING_PAYMENT past payment_expires_at.
+     */
+    public function expireOverdueOrderForAuction(int $auctionId): ?Order
+    {
+        $pendingOrder = Order::select(['id', 'order_status', 'payment_status', 'payment_expires_at'])
+            ->where('auction_id', $auctionId)
+            ->first();
+
+        if (! $pendingOrder || ! $pendingOrder->payment_expires_at) {
+            return null;
+        }
+
+        $orderStatus = $pendingOrder->order_status instanceof OrderStatus
+            ? $pendingOrder->order_status->value
+            : (string) $pendingOrder->order_status;
+
+        $paymentStatus = $pendingOrder->payment_status instanceof PaymentStatus
+            ? $pendingOrder->payment_status->value
+            : (string) $pendingOrder->payment_status;
+
+        if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'UNPAID' || $pendingOrder->payment_expires_at->gt(now())) {
+            return null;
+        }
+
+        return $this->expireOrderIfOverdue($pendingOrder->id);
+    }
     /**
      * Expire overdue unpaid orders (BR-AU-07 / DEC-02 / FOR UPDATE SKIP LOCKED).
      */
@@ -54,12 +141,20 @@ class OrderExpirationService
                     ? $order->payment_status->value
                     : (string) $order->payment_status;
 
-                if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'UNPAID' || $order->payment_expires_at->gt(now())) {
+                if (
+                    $orderStatus !== 'PENDING_PAYMENT'
+                    || $paymentStatus !== 'UNPAID'
+                    || ! $order->payment_expires_at
+                    || $order->payment_expires_at->gt(now())
+                ) {
                     return;
                 }
 
+                $windowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
+                $timeoutReason = "Quá hạn thanh toán {$windowMinutes} phút (BR-AU-07).";
+
                 if ($order->order_source === 'AUCTION' && $order->auction_id !== null) {
-                    self::processAuctionWinnerDefault($order, 'SYSTEM', 'Quá thời hạn thanh toán tự động (BR-AU-07).');
+                    self::processAuctionWinnerDefault($order, 'SYSTEM', $timeoutReason);
                     $defaultedAuctionIds[] = $order->auction_id;
                 } else {
                     // 1. Mark Order as CANCELLED & EXPIRED
@@ -67,7 +162,7 @@ class OrderExpirationService
                         'order_status' => OrderStatus::CANCELLED,
                         'payment_status' => PaymentStatus::EXPIRED,
                         'cancelled_by_role' => 'SYSTEM',
-                        'cancel_reason' => 'Quá thời hạn thanh toán tự động (BR-AU-07).',
+                        'cancel_reason' => $timeoutReason,
                         'cancelled_at' => now(),
                     ]);
 
@@ -160,9 +255,10 @@ class OrderExpirationService
         $buyerProfile->increment('auction_default_count');
 
         // 6. Update Order status
+        $windowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
         $defaultReason = $cancelledByRole === 'BUYER'
             ? 'Người mua tự nguyện hủy đơn hàng đấu giá chưa thanh toán.'
-            : 'Quá thời hạn thanh toán tự động (BR-AU-07).';
+            : "Quá hạn thanh toán {$windowMinutes} phút (BR-AU-07).";
 
         $lockedOrder->update([
             'order_status' => OrderStatus::CANCELLED,
@@ -175,7 +271,7 @@ class OrderExpirationService
         // 7. Send Notifications
         $buyerBody = $cancelledByRole === 'BUYER'
             ? "Đơn hàng thắng đấu giá #{$lockedOrder->order_code} đã bị hủy do bạn tự nguyện hủy. Tài khoản của bạn đã bị ghi nhận 1 lần bỏ cọc."
-            : "Đơn hàng thắng đấu giá #{$lockedOrder->order_code} đã bị hủy do quá thời hạn thanh toán 30 phút. Tài khoản của bạn đã bị ghi nhận 1 lần bỏ cọc.";
+            : "Đơn hàng thắng đấu giá #{$lockedOrder->order_code} đã bị hủy do quá hạn thanh toán {$windowMinutes} phút. Tài khoản của bạn đã bị ghi nhận 1 lần bỏ cọc.";
 
         $buyerTitle = $cancelledByRole === 'BUYER'
             ? 'Bạn đã hủy đơn hàng thắng đấu giá'

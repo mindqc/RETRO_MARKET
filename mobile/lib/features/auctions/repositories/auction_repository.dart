@@ -204,12 +204,15 @@ class AuctionRepository {
     );
 
     final data = _extractDataMap(response.data);
-    final auctionData = data['auction'] is Map
-        ? Map<String, dynamic>.from(data['auction'] as Map)
-        : data;
+    final serverTime = SafeJsonParser.toNullableDateTime(
+      data['server_time'] ?? response.data?['server_time'],
+    );
+    if (serverTime != null) {
+      ServerTimeService.instance.syncWithServer(serverTime);
+    }
 
     return AuctionDetailModel.fromJson(
-      auctionData,
+      data,
       currentUserId: currentUserId,
     );
   }

@@ -346,7 +346,7 @@ class OrderModel {
         json['seller_cancel_reject_reason'],
       ),
       paymentExpiresAt: SafeJsonParser.toNullableDateTime(
-        json['payment_expires_at'],
+        json['payment_deadline'] ?? json['payment_expires_at'],
       ),
       paidAt: SafeJsonParser.toNullableDateTime(json['paid_at']),
       preparingAt: SafeJsonParser.toNullableDateTime(json['preparing_at']),

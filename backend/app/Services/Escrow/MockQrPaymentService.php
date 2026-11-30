@@ -14,11 +14,18 @@ use App\Models\Order;
 use App\Models\Payment;
 use App\Models\SellerProfile;
 use App\Models\User;
+use App\Services\Order\OrderExpirationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class MockQrPaymentService
 {
+    public function __construct(
+        protected ?OrderExpirationService $orderExpirationService = null
+    ) {
+        $this->orderExpirationService = $this->orderExpirationService ?? app(OrderExpirationService::class);
+    }
+
     /**
      * Get payment session details (M-PM-01).
      *
@@ -30,6 +37,12 @@ class MockQrPaymentService
 
         if ($user->id !== $payment->payer_id && $user->id !== $payment->order->seller_id && ! $user->isInternalStaff()) {
             throw new RolePermissionDeniedException('Bạn không có quyền truy cập phiên thanh toán này.');
+        }
+
+        $order = $payment->order;
+        if ($order && $this->isOrderOverdueForExpiration($order)) {
+            $this->orderExpirationService->expireOrderIfOverdue($order->id);
+            $payment = Payment::with(['order.items', 'order.seller.profile', 'order.seller.sellerProfile', 'order.buyer.profile', 'order.shipment'])->findOrFail($paymentId);
         }
 
         return $payment;
@@ -44,7 +57,18 @@ class MockQrPaymentService
      */
     public function simulateSuccess(User $buyer, int $paymentId): array
     {
-        $locator = Payment::select('id', 'order_id')->findOrFail($paymentId);
+        $locator = Payment::with('order:id,order_status,payment_status,payment_expires_at')
+            ->select('id', 'order_id', 'payer_id')
+            ->findOrFail($paymentId);
+
+        if ($locator->payer_id !== $buyer->id && ! $buyer->isInternalStaff()) {
+            throw new RolePermissionDeniedException('Bạn không phải người thực hiện thanh toán cho đơn hàng này.');
+        }
+
+        if ($locator->order && $this->isOrderOverdueForExpiration($locator->order)) {
+            $this->orderExpirationService->expireOrderIfOverdue($locator->order_id);
+            throw new InvalidStateTransitionException('Phiên thanh toán đã hết hạn. Đơn hàng đã tự động bị hủy.');
+        }
 
         return DB::transaction(function () use ($buyer, $paymentId, $locator) {
             // Lock Hierarchy: Order -> Payment -> SellerProfile
@@ -78,7 +102,7 @@ class MockQrPaymentService
                 throw new InvalidStateTransitionException("Không thể thanh toán đơn hàng ở trạng thái '{$orderStatus}'.");
             }
 
-            if ($order->payment_expires_at && now()->greaterThan($order->payment_expires_at)) {
+            if ($order->payment_expires_at && now()->gte($order->payment_expires_at)) {
                 throw new InvalidStateTransitionException('Phiên thanh toán QR đã hết hạn. Vui lòng đặt lại đơn hàng.');
             }
 
@@ -156,7 +180,14 @@ class MockQrPaymentService
      */
     public function completePaymentByGateway(int $paymentId, string $gatewayLabel = 'VNPay'): array
     {
-        $locator = Payment::select('id', 'order_id')->findOrFail($paymentId);
+        $locator = Payment::with('order:id,order_status,payment_status,payment_expires_at')
+            ->select('id', 'order_id')
+            ->findOrFail($paymentId);
+
+        if ($locator->order && $this->isOrderOverdueForExpiration($locator->order)) {
+            $this->orderExpirationService->expireOrderIfOverdue($locator->order_id);
+            throw new InvalidStateTransitionException('Phiên thanh toán đã hết hạn. Đơn hàng đã tự động bị hủy.');
+        }
 
         return DB::transaction(function () use ($paymentId, $locator, $gatewayLabel) {
             // Lock Hierarchy: Order -> Payment -> SellerProfile
@@ -184,6 +215,10 @@ class MockQrPaymentService
 
             if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'PENDING') {
                 throw new InvalidStateTransitionException("Không thể xác nhận thanh toán cho đơn hàng ở trạng thái '{$orderStatus}'.");
+            }
+
+            if ($order->payment_expires_at && now()->gte($order->payment_expires_at)) {
+                throw new InvalidStateTransitionException('Phiên thanh toán đã hết hạn.');
             }
 
             // 1. Mark Payment PAID
@@ -282,7 +317,18 @@ class MockQrPaymentService
      */
     public function simulateFailure(User $buyer, int $paymentId, ?string $reason = null): array
     {
-        $locator = Payment::select('id', 'order_id')->findOrFail($paymentId);
+        $locator = Payment::with('order:id,order_status,payment_status,payment_expires_at')
+            ->select('id', 'order_id', 'payer_id')
+            ->findOrFail($paymentId);
+
+        if ($locator->payer_id !== $buyer->id && ! $buyer->isInternalStaff()) {
+            throw new RolePermissionDeniedException('Bạn không phải người thực hiện thanh toán cho đơn hàng này.');
+        }
+
+        if ($locator->order && $this->isOrderOverdueForExpiration($locator->order)) {
+            $this->orderExpirationService->expireOrderIfOverdue($locator->order_id);
+            throw new InvalidStateTransitionException('Phiên thanh toán đã hết hạn. Đơn hàng đã tự động bị hủy.');
+        }
 
         return DB::transaction(function () use ($buyer, $paymentId, $locator, $reason) {
             // Lock Hierarchy: Order -> Payment
@@ -337,5 +383,20 @@ class MockQrPaymentService
                 'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
             ];
         });
+    }
+
+    protected function isOrderOverdueForExpiration(Order $order): bool
+    {
+        $orderStatus = $order->order_status instanceof OrderStatus
+            ? $order->order_status->value
+            : (string) $order->order_status;
+        $paymentStatus = $order->payment_status instanceof PaymentStatus
+            ? $order->payment_status->value
+            : (string) $order->payment_status;
+
+        return $orderStatus === 'PENDING_PAYMENT'
+            && $paymentStatus === 'UNPAID'
+            && $order->payment_expires_at !== null
+            && now()->gte($order->payment_expires_at);
     }
 }
