@@ -21,14 +21,18 @@ class CartSellerGroupModel {
     this.sellerSubtotal = 0.0,
   });
 
-  bool get isAllSelected => items.isNotEmpty && items.every((i) => i.isSelected);
+  bool get hasAvailableItems => items.any((i) => i.isSelectable);
+
+  bool get isAllSelected =>
+      hasAvailableItems &&
+      items.where((i) => i.isSelectable).every((i) => i.effectiveIsSelected);
 
   double get selectedGroupSubtotal => items
-      .where((i) => i.isSelected && i.isAvailable)
+      .where((i) => i.effectiveIsSelected)
       .fold(0.0, (sum, i) => sum + i.itemSubtotal);
 
   int get selectedGroupCount => items
-      .where((i) => i.isSelected && i.isAvailable)
+      .where((i) => i.effectiveIsSelected)
       .fold(0, (sum, i) => sum + i.quantity);
 
   factory CartSellerGroupModel.fromJson(Map<String, dynamic> json) {

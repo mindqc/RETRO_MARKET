@@ -77,6 +77,7 @@ class ApiEndpoints {
   static const String auctions = '/auctions';
   static const String myAuctions = '/auctions/mine';
   static String auctionDetail(int id) => '/auctions/$id';
+  static String auctionSettle(int id) => '/auctions/$id/settle';
   static String auctionBids(int id) => '/auctions/$id/bids';
   static String auctionWatch(int id) => '/auctions/$id/watch';
   static String auctionCloseEarly(int id) => '/auctions/$id/close-early';

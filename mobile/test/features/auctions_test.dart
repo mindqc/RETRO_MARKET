@@ -19,9 +19,14 @@ import 'package:izithrift/features/auctions/screens/my_auctions_screen.dart';
 import 'package:izithrift/features/auctions/screens/scheduled_auction_hub_screen.dart';
 import 'package:izithrift/features/auctions/screens/seller_close_early_modal.dart';
 import 'package:izithrift/features/auctions/screens/seller_relist_auction_modal.dart';
+import 'package:izithrift/core/theme/seasonal_decor_provider.dart';
 import 'package:izithrift/features/auctions/viewmodels/auction_hub_view_model.dart';
 import 'package:izithrift/features/auctions/viewmodels/live_auction_view_model.dart';
 import 'package:izithrift/features/auctions/viewmodels/my_auctions_view_model.dart';
+import 'package:izithrift/features/auth/models/user_model.dart';
+import 'package:izithrift/features/auth/repositories/auth_repository.dart';
+import 'package:izithrift/features/auth/viewmodels/auth_view_model.dart';
+import 'package:izithrift/features/profile/repositories/profile_repository.dart';
 import 'package:izithrift/features/seller/models/seller_product_form_payload.dart';
 
 /// Mock Implementation of AuctionRepository for Unit and Widget testing
@@ -44,6 +49,11 @@ class MockAuctionRepository extends AuctionRepository {
   bool toggleWatchCalled = false;
   bool closeEarlyCalled = false;
   bool relistCalled = false;
+  int placeBidCallCount = 0;
+  double? lastPlacedBidAmount;
+  int settleCallCount = 0;
+  bool settleShouldThrow = false;
+  List<AuctionDetailModel> settleResponseQueue = [];
 
   @override
   Future<PaginatedResponse<AuctionCardModel>> fetchHubAuctions({
@@ -119,6 +129,23 @@ class MockAuctionRepository extends AuctionRepository {
   }
 
   @override
+  Future<AuctionDetailModel> settleAuction(
+    int auctionId, {
+    int? currentUserId,
+  }) async {
+    settleCallCount++;
+    if (settleShouldThrow) {
+      throw Exception('Network error during auction settlement');
+    }
+    if (settleResponseQueue.isNotEmpty) {
+      final next = settleResponseQueue.removeAt(0);
+      stubAuctionDetail = next;
+      return next;
+    }
+    return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
+  }
+
+  @override
   Future<PaginatedResponse<AuctionBidItemModel>> fetchAuctionBids(
     int auctionId, {
     int page = 1,
@@ -143,6 +170,8 @@ class MockAuctionRepository extends AuctionRepository {
     double bidAmount, {
     int? currentUserId,
   }) async {
+    placeBidCallCount++;
+    lastPlacedBidAmount = bidAmount;
     if (placeBidShouldThrowConflict409) {
       throw ApiException(
         statusCode: 409,
@@ -649,11 +678,14 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.text('Đồng hồ Odo 36/8 cổ Pháp'), findsWidgets);
-        // Anti-sniping badge
+        // Old orange top banner is removed
         expect(
           find.text('⚡ Đã kích hoạt Anti-Sniping (+30 giây) • Gia hạn lần #1'),
-          findsOneWidget,
+          findsNothing,
         );
+        // Plain-language buyer protection rules & bid history extension tag
+        expect(find.text('Quy định & Bảo vệ người mua'), findsOneWidget);
+        expect(find.text('⏱️ Gia hạn thêm 30 giây'), findsOneWidget);
         // Owner CTA: cannot bid (BR-AC-02), shows seller label & close early
         expect(find.text('Đây là phiên đấu giá của bạn'), findsOneWidget);
         expect(find.text('Chốt phiên sớm'), findsOneWidget);
@@ -1056,6 +1088,220 @@ void main() {
           find.text('Chúc mừng! Bạn đã thắng phiên đấu giá'),
           findsOneWidget,
         );
+        expect(find.text('Thanh toán ngay'), findsOneWidget);
+      },
+    );
+
+    // -------------------------------------------------------------
+    // TEST 16: 2-Step Quick Bid Selection, Confirmation Dialog & Floating 8s Extension Popup
+    // -------------------------------------------------------------
+    testWidgets(
+      '16. Quick-bid pills require 2-step confirmation before calling API and show 8s floating extension popup',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        mockRepo.stubAuctionDetail = AuctionDetailModel(
+          id: 1100,
+          auctionCode: 'AUC-1100',
+          productId: 50,
+          sellerId: 99,
+          startingPrice: 1200000.0,
+          minBidIncrement: 50000.0,
+          minimumNextBid: 1250000.0,
+          currentHighestBid: 1200000.0,
+          bidCount: 2,
+          watchCount: 6,
+          status: 'LIVE',
+          auctionEndsAt: DateTime.now().add(const Duration(minutes: 5)),
+          extendedCount: 0,
+          productTitle: 'Máy ảnh Yashica Electro 35',
+          isOwner: false,
+        );
+
+        await tester.pumpWidget(
+          createTestWidget(
+            const LiveBiddingRoomScreen(auctionId: 1100),
+            scopeKey: const ValueKey('two-step-quick-bid'),
+            overrides: [
+              authViewModelProvider.overrideWith((ref) {
+                final storage = SecureTokenStorage();
+                final dio = DioClient(
+                  tokenStorage: storage,
+                  serverTimeService: ServerTimeService.instance,
+                );
+                final authVm = AuthViewModel(
+                  authRepository: AuthRepository(
+                    dioClient: dio,
+                    tokenStorage: storage,
+                  ),
+                  profileRepository: ProfileRepository(dioClient: dio),
+                  tokenStorage: storage,
+                  seasonalDecorNotifier: SeasonalDecorNotifier(),
+                );
+                authVm.updateCurrentUser(
+                  const UserModel(
+                    id: 1,
+                    displayName: 'Người Mua Test',
+                    email: 'buyer@izithrift.local',
+                    role: 'buyer_seller',
+                    status: 'ACTIVE',
+                  ),
+                );
+                return authVm;
+              }),
+              liveAuctionViewModelProvider(1100).overrideWith((ref) {
+                final vm = LiveAuctionViewModel(
+                  auctionId: 1100,
+                  repository: mockRepo,
+                  currentUserId: 1,
+                  enablePolling: false,
+                );
+                vm.loadAuction();
+                return vm;
+              }),
+            ],
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Step 1: Tap +2x quick-bid chip (1.300.000đ) -> MUST NOT call API
+        await tester.tap(find.byKey(const Key('quick_bid_step_2')));
+        await tester.pump();
+
+        expect(mockRepo.placeBidCallCount, 0);
+        expect(find.text('Đặt giá • 1.300.000đ'), findsOneWidget);
+
+        // Step 2: Tap main CTA -> opens confirmation dialog -> Cancel does not call API
+        await tester.tap(find.byKey(const Key('btn_place_bid_main')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Xác nhận trả giá 1.300.000đ cho sản phẩm này?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('btn_cancel_quick_bid_dialog')));
+        await tester.pumpAndSettle();
+        expect(mockRepo.placeBidCallCount, 0);
+
+        // Tap main CTA again -> Confirm calls API & triggers floating popup
+        await tester.tap(find.byKey(const Key('btn_place_bid_main')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('btn_confirm_quick_bid_dialog')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        expect(mockRepo.placeBidCallCount, 1);
+        expect(mockRepo.lastPlacedBidAmount, 1300000.0);
+
+        // Floating top-right popup becomes visible (opacity 1.0)
+        final popupOpacityWidget = tester.widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byKey(const Key('auction_extension_floating_popup')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(popupOpacityWidget.opacity, 1.0);
+        expect(
+          find.text(
+            '⏱️ Có người trả giá phút chót! Phiên được cộng thêm 30 giây.',
+          ),
+          findsOneWidget,
+        );
+
+        // Auto-dismisses after 8 seconds
+        await tester.pump(const Duration(seconds: 8));
+        await tester.pump(const Duration(milliseconds: 300));
+        final dismissedOpacity = tester.widget<AnimatedOpacity>(
+          find.ancestor(
+            of: find.byKey(const Key('auction_extension_floating_popup')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(dismissedOpacity.opacity, 0.0);
+      },
+    );
+
+    // -------------------------------------------------------------
+    // TEST 17: Settlement Retry & Reload Button Fallback (No Infinite Spinner)
+    // -------------------------------------------------------------
+    testWidgets(
+      '17. LiveBiddingRoomScreen stops spinner and shows reload button when settlement fails',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        mockRepo.stubAuctionDetail = AuctionDetailModel(
+          id: 1200,
+          auctionCode: 'AUC-1200',
+          productId: 60,
+          sellerId: 99,
+          startingPrice: 300000.0,
+          minBidIncrement: 20000.0,
+          minimumNextBid: 320000.0,
+          currentHighestBid: 300000.0,
+          bidCount: 1,
+          watchCount: 2,
+          status: 'LIVE',
+          auctionEndsAt: DateTime.now().subtract(const Duration(seconds: 2)),
+          productTitle: 'Máy quay phim Super 8 cổ điển',
+          isOwner: false,
+        );
+        mockRepo.settleShouldThrow = true;
+
+        await tester.pumpWidget(
+          createTestWidget(
+            const LiveBiddingRoomScreen(auctionId: 1200),
+            scopeKey: const ValueKey('settlement-error-fallback'),
+            overrides: [
+              liveAuctionViewModelProvider(1200).overrideWith((ref) {
+                final vm = LiveAuctionViewModel(
+                  auctionId: 1200,
+                  repository: mockRepo,
+                  currentUserId: 1,
+                  enablePolling: false,
+                );
+                vm.loadAuction();
+                return vm;
+              }),
+            ],
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+
+        // API errored -> spinner stopped, reload button shown
+        expect(find.text('Đang chốt phiên đấu giá...'), findsNothing);
+        expect(find.byKey(const Key('btn_reload_settlement')), findsOneWidget);
+        expect(find.text('Tải lại kết quả phiên'), findsOneWidget);
+
+        // User taps reload -> backend returns ENDED with winner
+        mockRepo.settleShouldThrow = false;
+        mockRepo.settleResponseQueue = [
+          mockRepo.stubAuctionDetail!.copyWith(
+            status: 'ENDED',
+            winnerId: 1,
+            winnerOrderId: 777,
+            orderId: 777,
+            winnerOrderStatus: 'PENDING_PAYMENT',
+            remainingPaymentSeconds: 295,
+          ),
+        ];
+
+        await tester.tap(find.byKey(const Key('btn_reload_settlement')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+
+        expect(find.byKey(const Key('btn_reload_settlement')), findsNothing);
         expect(find.text('Thanh toán ngay'), findsOneWidget);
       },
     );

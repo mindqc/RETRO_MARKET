@@ -390,8 +390,8 @@ class Phase06EndToEndIntegrationTest extends TestCase
             $bid1Res->assertStatus(200);
 
             // 3. Buyer 2 bids near the end (Anti-Sniping window BR-AU-04)
-            // Adjust ends_at to trigger anti-sniping window (e.g. 20 seconds remaining <= 30s in demo or 120s in prod)
-            $auction->update(['auction_ends_at' => now()->addSeconds(20)]);
+            // Adjust ends_at to trigger anti-sniping window (e.g. 8 seconds remaining <= 10s in demo or 120s in prod)
+            $auction->update(['auction_ends_at' => now()->addSeconds(8)]);
             $initialEndsAt = $auction->auction_ends_at->copy();
 
             $bid2Res = $this->actingAs($buyer2)->postJson("/api/v1/auctions/{$auction->id}/bids", [

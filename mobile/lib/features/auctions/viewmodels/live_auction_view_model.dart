@@ -20,12 +20,17 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   final bool enablePolling;
   final RetroDemoMarketplaceStore? demoStore;
 
+  static const int maxSettlementRetries = 5;
+  static const Duration settlementRetryInterval = Duration(seconds: 2);
+
   AuctionDetailModel? _auction;
   LifecyclePollingController? _pollingController;
   Timer? _pollTimer;
   Timer? _settlementRetryTimer;
   bool _isPollingInFlight = false;
   bool _isSettlingAfterExpiry = false;
+  bool _settlementFailed = false;
+  int _settlementAttemptCount = 0;
   bool _isDisposed = false;
 
   bool _isSubmittingBid = false;
@@ -50,6 +55,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   bool get isClosingEarly => _isClosingEarly;
   bool get isRelisting => _isRelisting;
   bool get isSettlingAfterExpiry => _isSettlingAfterExpiry;
+  bool get settlementFailed => _settlementFailed;
+  int get settlementAttemptCount => _settlementAttemptCount;
   bool get justTriggeredAntiSniping => _justTriggeredAntiSniping;
   int get antiSnipingNotificationVersion => _antiSnipingNotificationVersion;
   bool get isUsingDemoFallback => _isUsingDemoFallback;
@@ -77,6 +84,11 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
 
   /// Loads full auction room detail initially and starts polling if live
   Future<void> loadAuction() async {
+    _settlementRetryTimer?.cancel();
+    _settlementRetryTimer = null;
+    _isSettlingAfterExpiry = false;
+    _settlementFailed = false;
+    _settlementAttemptCount = 0;
     setLoading();
 
     final demoAuction = demoStore?.getDemoAuctionDetail(auctionId);
@@ -117,37 +129,90 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     }
   }
 
-  /// Immediately refreshes auction detail when countdown hits zero
-  /// so backend auto-finalizes the auction and returns winner_id + winner_order_id + payment_deadline.
-  Future<void> refreshAfterExpiry({int retryAttempt = 0}) async {
+  /// Manually retries settlement when the user taps "Tải lại kết quả phiên".
+  Future<void> retrySettlement() {
+    return refreshAfterExpiry(retryAttempt: 0, manual: true);
+  }
+
+  /// Immediately calls settlement when countdown hits zero.
+  /// Retries every 2 seconds (up to 5 attempts) if the server still reports LIVE/ACTIVE
+  /// due to minor clock drift. Stops loading immediately on ENDED/UNSOLD or API error.
+  Future<void> refreshAfterExpiry({
+    int retryAttempt = 0,
+    bool manual = false,
+  }) async {
     if (_isDisposed || _isUsingDemoFallback) return;
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
+
+    if (manual || retryAttempt == 0) {
+      _settlementFailed = false;
+    }
+    _settlementAttemptCount = retryAttempt + 1;
 
     if (!_isSettlingAfterExpiry) {
       _isSettlingAfterExpiry = true;
       notifyListeners();
     }
 
-    await _pollAuctionRoom(force: true);
-    if (_isDisposed) return;
-
-    final latest = _auction;
-    final stillLivePastEnd =
-        latest != null &&
-        latest.isLive &&
-        !latest.auctionEndsAt.isAfter(ServerTimeService.instance.now());
-
-    if (stillLivePastEnd && retryAttempt < 2) {
-      _settlementRetryTimer = Timer(
-        const Duration(milliseconds: 1200),
-        () => refreshAfterExpiry(retryAttempt: retryAttempt + 1),
+    try {
+      final previous = _auction;
+      final updated = await repository.settleAuction(
+        auctionId,
+        currentUserId: currentUserId,
       );
-      return;
-    }
+      if (_isDisposed) return;
 
-    if (_isSettlingAfterExpiry) {
+      final endTimeExtended =
+          previous != null &&
+          updated.auctionEndsAt.isAfter(previous.auctionEndsAt) &&
+          updated.auctionEndsAt.difference(previous.auctionEndsAt).inSeconds > 0;
+      final extendedCountIncreased =
+          previous != null && updated.extendedCount > previous.extendedCount;
+
+      if (endTimeExtended || extendedCountIncreased) {
+        _justTriggeredAntiSniping = true;
+        _antiSnipingNotificationVersion++;
+      }
+
+      _auction = updated;
+      setSuccess(updated);
+
+      if (updated.isCompleted) {
+        _isSettlingAfterExpiry = false;
+        _settlementFailed = false;
+        stopPolling();
+        notifyListeners();
+        return;
+      }
+
+      // If the server extended the auction end time into the future, resume live room cleanly.
+      if (updated.isLive &&
+          updated.auctionEndsAt.isAfter(ServerTimeService.instance.now())) {
+        _isSettlingAfterExpiry = false;
+        _settlementFailed = false;
+        _startPolling();
+        notifyListeners();
+        return;
+      }
+
+      // Server still returned LIVE/ACTIVE (e.g. 1-2s clock skew) -> retry every 2s up to 5 attempts.
+      if (retryAttempt + 1 < maxSettlementRetries) {
+        _settlementRetryTimer = Timer(
+          settlementRetryInterval,
+          () => refreshAfterExpiry(retryAttempt: retryAttempt + 1),
+        );
+        return;
+      }
+
+      // Exhausted 5 attempts without settlement -> stop spinner and show reload button.
       _isSettlingAfterExpiry = false;
+      _settlementFailed = true;
+      notifyListeners();
+    } catch (_) {
+      if (_isDisposed) return;
+      _isSettlingAfterExpiry = false;
+      _settlementFailed = true;
       notifyListeners();
     }
   }
@@ -183,9 +248,10 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       _auction = updated;
       setSuccess(updated);
 
-      // If auction finished, stop polling
+      // If auction finished, stop polling and clear any settling indicator immediately
       if (updated.isCompleted) {
         _isSettlingAfterExpiry = false;
+        _settlementFailed = false;
         stopPolling();
       }
     } catch (_) {

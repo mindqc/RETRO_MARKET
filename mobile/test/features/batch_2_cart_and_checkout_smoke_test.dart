@@ -89,6 +89,7 @@ class _FakeCartCheckoutRepo implements CartCheckoutRepository {
     int? quantity,
     required int shippingAddressId,
     String? note,
+    String? idempotencyKey,
   }) async {
     return placedSession ??
         PaymentSessionModel(
@@ -394,11 +395,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Item 103 is unavailable
-        expect(find.text('HẾT HÀNG'), findsOneWidget);
+        // Item 103 is unavailable / sold out
+        expect(find.text('Đã bán hết'), findsWidgets);
         final checkbox103 = tester.widget<Checkbox>(
           find.byKey(const Key('checkbox_item_103')),
         );
+        expect(checkbox103.value, isFalse);
         expect(checkbox103.onChanged, isNull); // Disabled checkbox
       },
     );

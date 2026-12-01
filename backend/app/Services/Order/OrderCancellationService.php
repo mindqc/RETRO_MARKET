@@ -43,6 +43,11 @@ class OrderCancellationService
                 ? $lockedOrder->order_status->value
                 : (string) $lockedOrder->order_status;
 
+            // Strict idempotency guard: never cancel or restore stock twice if already CANCELLED
+            if ($status === 'CANCELLED') {
+                throw new InvalidStateTransitionException('Đơn hàng này đã được hủy trước đó.');
+            }
+
             $cleanReason = trim($reason);
 
             // Tier 1: PENDING_PAYMENT -> Immediate cancellation without refund
@@ -63,13 +68,14 @@ class OrderCancellationService
                     'cancelled_at' => now(),
                 ]);
 
-                // Expire pending payments
+                // Expire pending payments with row lock
                 Payment::where('order_id', $lockedOrder->id)
                     ->where('status', PaymentStatus::PENDING)
+                    ->lockForUpdate()
                     ->update(['status' => PaymentStatus::EXPIRED]);
 
-                // Restore stock for FIXED_PRICE products
-                $this->restoreFixedPriceStock($lockedOrder);
+                // Restore stock once for FIXED_PRICE products (guarded by prior non-CANCELLED status)
+                $this->restoreFixedPriceStock($lockedOrder, $status);
 
                 return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
             }
@@ -77,7 +83,7 @@ class OrderCancellationService
             // Tier 2: PAID -> Immediate cancellation with 100% FULL_REFUND (DEC-07)
             if ($status === 'PAID') {
                 // Strict lock hierarchy: Product (sorted ASC) -> SellerProfile
-                $this->restoreFixedPriceStock($lockedOrder);
+                $this->restoreFixedPriceStock($lockedOrder, $status);
 
                 $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
                 if (! $sellerProfile) {
@@ -240,7 +246,7 @@ class OrderCancellationService
                 $cancelNote = $lockedOrder->cancellation_request_reason . ($note ? " (Người bán duyệt: {$note})" : '');
 
                 // Strict lock hierarchy: Product (sorted ASC) -> SellerProfile
-                $this->restoreFixedPriceStock($lockedOrder);
+                $this->restoreFixedPriceStock($lockedOrder, $status);
 
                 $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
                 if (! $sellerProfile) {
@@ -361,7 +367,7 @@ class OrderCancellationService
             $cleanReason = trim($reason);
 
             // Strict lock hierarchy: Product (sorted ASC) -> SellerProfile
-            $this->restoreFixedPriceStock($lockedOrder);
+            $this->restoreFixedPriceStock($lockedOrder, $status);
 
             $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
             if (! $sellerProfile) {
@@ -427,41 +433,48 @@ class OrderCancellationService
     }
 
     /**
-     * Helper to restore inventory when an order is cancelled.
-     * Enforces sorted ascending row-lock acquisition order on Product table.
+     * Helper to restore inventory safely once when an order transitions into CANCELLED.
+     * Enforces sorted ascending row-lock acquisition order on Product table and blocks double restoration.
      */
-    protected function restoreFixedPriceStock(Order $order): void
+    protected function restoreFixedPriceStock(Order $order, string $previousOrderStatus): void
     {
-        if ($order->order_source !== 'FIXED_PRICE') {
+        if ($previousOrderStatus === 'CANCELLED' || $order->order_source !== 'FIXED_PRICE') {
             return;
         }
 
         $items = OrderItem::where('order_id', $order->id)->get();
-        $productIds = $items->pluck('product_id')->unique()->sort()->values()->all();
-
-        if (empty($productIds)) {
+        if ($items->isEmpty()) {
             return;
         }
 
-        // Lock products in ascending order
+        $restoreByProduct = [];
+        foreach ($items as $item) {
+            $pid = (int) $item->product_id;
+            $restoreByProduct[$pid] = ($restoreByProduct[$pid] ?? 0) + max(1, (int) $item->quantity);
+        }
+
+        $productIds = array_keys($restoreByProduct);
+        sort($productIds, SORT_NUMERIC);
+
+        // Lock products in strictly ascending ID order to avoid deadlocks
         $products = Product::whereIn('id', $productIds)
             ->orderBy('id', 'asc')
             ->lockForUpdate()
             ->get()
             ->keyBy('id');
 
-        foreach ($items as $item) {
+        foreach ($productIds as $pid) {
             /** @var Product|null $product */
-            $product = $products->get($item->product_id);
+            $product = $products->get($pid);
             if ($product) {
-                $restoreQty = max(1, (int) $item->quantity);
+                $restoreQty = $restoreByProduct[$pid];
                 $maxQty = max((int) $product->total_quantity, (int) $product->available_quantity);
                 $product->available_quantity = min(
                     $maxQty,
                     (int) $product->available_quantity + $restoreQty
                 );
                 $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
-                if ($status === 'SOLD' && (int) $product->available_quantity > 0) {
+                if (in_array($status, ['SOLD', 'SOLD_OUT'], true) && (int) $product->available_quantity > 0) {
                     $product->status = ProductStatus::APPROVED;
                 }
                 $product->save();

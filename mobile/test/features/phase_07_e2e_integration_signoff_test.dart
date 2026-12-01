@@ -170,6 +170,14 @@ class MockAuctionRepositoryForE2E extends AuctionRepository {
   }
 
   @override
+  Future<AuctionDetailModel> settleAuction(
+    int auctionId, {
+    int? currentUserId,
+  }) async {
+    return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
+  }
+
+  @override
   Future<Map<String, dynamic>> placeBid(int auctionId, double bidAmount, {int? currentUserId}) async {
     if (placeBidShouldThrowConflict) {
       throw ApiException(
@@ -723,7 +731,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('Máy ảnh Film Canon AE-1 Vintage'), findsWidgets);
-      expect(find.text('⚡ Đã kích hoạt Anti-Sniping (+30 giây) • Gia hạn lần #2'), findsOneWidget);
+      expect(
+        find.text('⚡ Đã kích hoạt Anti-Sniping (+30 giây) • Gia hạn lần #2'),
+        findsNothing,
+      );
+      expect(find.text('Quy định & Bảo vệ người mua'), findsOneWidget);
+      expect(find.text('⏱️ Gia hạn thêm 30 giây'), findsOneWidget);
       expect(find.text('Đây là phiên đấu giá của bạn'), findsOneWidget);
       expect(find.text('Chốt phiên sớm'), findsOneWidget);
 

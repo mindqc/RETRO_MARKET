@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
@@ -142,6 +143,7 @@ class CartCheckoutRepository {
     int? quantity,
     required int shippingAddressId,
     String? note,
+    String? idempotencyKey,
   }) async {
     final normalizedSource = source.toUpperCase();
     final payload = <String, dynamic>{
@@ -165,9 +167,18 @@ class CartCheckoutRepository {
       payload['note'] = trimmedNote;
     }
 
+    final trimmedIdempotencyKey = idempotencyKey?.trim();
+    final Options? requestOptions =
+        trimmedIdempotencyKey != null && trimmedIdempotencyKey.isNotEmpty
+            ? Options(
+                headers: {'Idempotency-Key': trimmedIdempotencyKey},
+              )
+            : null;
+
     final response = await dioClient.post<Map<String, dynamic>>(
       ApiEndpoints.placeOrder,
       data: payload,
+      options: requestOptions,
     );
     final data = _extractDataMap(response.data);
     return PaymentSessionModel.fromJson(data);

@@ -18,7 +18,9 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
+use App\Models\UserAddress;
 use App\Models\UserProfile;
+use App\Services\Governance\PlatformConfigService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -125,6 +127,7 @@ class AuctionEngineTest extends TestCase
         foreach ($userIds as $uid) {
             if ($uid) {
                 DB::table('notifications')->where('user_id', $uid)->delete();
+                DB::table('user_addresses')->where('user_id', $uid)->delete();
                 DB::table('seller_profiles')->where('user_id', $uid)->delete();
                 DB::table('user_profiles')->where('user_id', $uid)->delete();
                 DB::table('users')->where('id', $uid)->delete();
@@ -410,8 +413,8 @@ class AuctionEngineTest extends TestCase
             $bidder = $this->createIsolatedUser('snip_bidder');
             $product = $this->createIsolatedProduct($seller, 100000.00);
 
-            // Set ends_at in 20 seconds (strictly within 120s / 30s sensitivity window)
-            $initialEndsAt = now()->addSeconds(20);
+            // Set ends_at in 8 seconds (strictly within 120s prod / 10s demo sensitivity window)
+            $initialEndsAt = now()->addSeconds(8);
 
             $auction = Auction::create([
                 'auction_code' => 'AUC-SNIP-' . time(),
@@ -864,6 +867,195 @@ class AuctionEngineTest extends TestCase
             $this->cleanUpAuction(
                 $auction?->id,
                 $product?->id,
+                array_filter([$seller?->id, $winner?->id])
+            );
+        }
+    }
+
+    /**
+     * 12. Test Demo Mode anti-sniping triggers only inside the last 10 seconds and extends by 30 seconds.
+     */
+    public function test_demo_mode_anti_sniping_triggers_within_last_10_seconds_and_extends_by_30_seconds(): void
+    {
+        $seller = null;
+        $bidder1 = null;
+        $bidder2 = null;
+        $product = null;
+        $auction = null;
+        $originalDemoMode = config('retromarket.demo_mode');
+
+        try {
+            config(['retromarket.demo_mode' => true]);
+            app(PlatformConfigService::class)->clearCache();
+
+            $seller = $this->createIsolatedUser('demo10_seller');
+            $bidder1 = $this->createIsolatedUser('demo10_bidder1');
+            $bidder2 = $this->createIsolatedUser('demo10_bidder2');
+            $product = $this->createIsolatedProduct($seller, 100000.00);
+
+            // 15 seconds remaining: outside 10s demo trigger window -> must NOT extend
+            $initialEndsAt = now()->addSeconds(15);
+
+            $auction = Auction::create([
+                'auction_code' => 'AUC-DEMO10-' . time(),
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 100000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 0.00,
+                'bid_count' => 0,
+                'watch_count' => 0,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHour(),
+                'auction_ends_at' => $initialEndsAt,
+                'extended_count' => 0,
+            ]);
+
+            $token1 = $bidder1->createToken('b1_token')->plainTextToken;
+            auth()->forgetGuards();
+
+            $outsideRes = $this->withHeader('Authorization', "Bearer {$token1}")
+                ->postJson("/api/v1/auctions/{$auction->id}/bids", [
+                    'bid_amount' => 100000.00,
+                ]);
+
+            $outsideRes->assertStatus(200);
+            $this->assertFalse($outsideRes->json('data.triggered_anti_sniping'));
+            $this->assertEquals(0, $outsideRes->json('data.auction.extended_count'));
+
+            // Move ends_at to 8 seconds remaining: inside 10s demo trigger window -> must extend by +30s
+            $tightEndsAt = now()->addSeconds(8);
+            $auction->update(['auction_ends_at' => $tightEndsAt]);
+
+            $token2 = $bidder2->createToken('b2_token')->plainTextToken;
+            auth()->forgetGuards();
+
+            $insideRes = $this->withHeader('Authorization', "Bearer {$token2}")
+                ->postJson("/api/v1/auctions/{$auction->id}/bids", [
+                    'bid_amount' => 110000.00,
+                ]);
+
+            $insideRes->assertStatus(200);
+            $this->assertTrue($insideRes->json('data.triggered_anti_sniping'));
+            $this->assertTrue($insideRes->json('data.extended'));
+            $this->assertEquals(1, $insideRes->json('data.auction.extended_count'));
+
+            $freshAuction = Auction::findOrFail($auction->id);
+            $this->assertEquals(30, $freshAuction->auction_ends_at->timestamp - $tightEndsAt->timestamp);
+        } finally {
+            config(['retromarket.demo_mode' => $originalDemoMode]);
+            app(PlatformConfigService::class)->clearCache();
+            $this->cleanUpAuction(
+                $auction?->id,
+                $product?->id,
+                array_filter([$seller?->id, $bidder1?->id, $bidder2?->id])
+            );
+        }
+    }
+
+    /**
+     * 13. Test POST /api/v1/auctions/{id}/settle settles expired auctions with winner (using UserAddress) and unsold idempotently.
+     */
+    public function test_post_settle_endpoint_creates_winning_order_with_default_address_and_handles_unsold_idempotently(): void
+    {
+        $seller = null;
+        $winner = null;
+        $productWon = null;
+        $auctionWon = null;
+        $productUnsold = null;
+        $auctionUnsold = null;
+
+        try {
+            $seller = $this->createIsolatedUser('settle_seller');
+            $winner = $this->createIsolatedUser('settle_winner');
+
+            UserAddress::create([
+                'user_id' => $winner->id,
+                'recipient_name' => 'Nguyễn Văn Thắng',
+                'recipient_phone' => '0912345678',
+                'province_city' => 'TP. Hồ Chí Minh',
+                'district_ward' => 'Quận 1, Phường Bến Nghé',
+                'street_address' => '123 Lê Lợi',
+                'is_default' => true,
+            ]);
+
+            $productWon = $this->createIsolatedProduct($seller, 250000.00);
+            $auctionWon = Auction::create([
+                'auction_code' => 'AUC-SETTLE-W-' . time(),
+                'product_id' => $productWon->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 250000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 300000.00,
+                'leading_bidder_id' => $winner->id,
+                'bid_count' => 1,
+                'watch_count' => 0,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(5),
+            ]);
+
+            $winnerToken = $winner->createToken('settle_winner_token')->plainTextToken;
+            auth()->forgetGuards();
+
+            $res = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->postJson("/api/v1/auctions/{$auctionWon->id}/settle");
+
+            $res->assertStatus(200);
+            $this->assertEquals('COMPLETED', $res->json('data.status'));
+            $this->assertEquals('COMPLETED', $res->json('data.auction.status'));
+            $this->assertEquals($winner->id, $res->json('data.winner_id'));
+            $this->assertNotNull($res->json('data.winner_order_id'));
+            $this->assertEquals('PENDING_PAYMENT', $res->json('data.winner_order_status'));
+            $this->assertNotNull($res->json('data.payment_deadline'));
+            $this->assertGreaterThan(0, (int) $res->json('data.remaining_payment_seconds'));
+            $this->assertNotNull($res->json('data.server_time'));
+
+            $order = Order::with('items')->findOrFail($res->json('data.winner_order_id'));
+            $this->assertEquals('Nguyễn Văn Thắng', $order->shipping_address_snapshot['recipient_name'] ?? null);
+            $this->assertEquals('0912345678', $order->shipping_address_snapshot['phone'] ?? null);
+            $this->assertCount(1, $order->items);
+
+            // Second settle call must be strictly idempotent
+            $resIdempotent = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->postJson("/api/v1/auctions/{$auctionWon->id}/settle");
+            $resIdempotent->assertStatus(200);
+            $this->assertEquals($order->id, $resIdempotent->json('data.winner_order_id'));
+            $this->assertEquals(1, Order::where('auction_id', $auctionWon->id)->count());
+
+            // No-bid expired auction transitions immediately to ENDED_UNSOLD
+            $productUnsold = $this->createIsolatedProduct($seller, 150000.00);
+            $auctionUnsold = Auction::create([
+                'auction_code' => 'AUC-SETTLE-U-' . time(),
+                'product_id' => $productUnsold->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 150000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 0.00,
+                'leading_bidder_id' => null,
+                'bid_count' => 0,
+                'watch_count' => 0,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(5),
+            ]);
+
+            $unsoldRes = $this->postJson("/api/v1/auctions/{$auctionUnsold->id}/settle");
+            $unsoldRes->assertStatus(200);
+            $this->assertEquals('ENDED_UNSOLD', $unsoldRes->json('data.status'));
+            $this->assertEquals('ENDED_UNSOLD', $unsoldRes->json('data.auction.status'));
+            $this->assertNull($unsoldRes->json('data.winner_id'));
+            $this->assertNull($unsoldRes->json('data.winner_order_id'));
+            $this->assertEquals(0, (int) $unsoldRes->json('data.remaining_payment_seconds'));
+            $this->assertNotNull($unsoldRes->json('data.server_time'));
+        } finally {
+            $this->cleanUpAuction($auctionWon?->id, $productWon?->id, []);
+            $this->cleanUpAuction(
+                $auctionUnsold?->id,
+                $productUnsold?->id,
                 array_filter([$seller?->id, $winner?->id])
             );
         }

@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api\V1;
 
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -9,10 +10,11 @@ class OrderResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $nowUtc = Carbon::now('UTC');
         $orderStatus = $this->order_status?->value ?? (string) $this->order_status;
-        $paymentDeadline = $this->payment_expires_at?->toIso8601String();
+        $paymentDeadline = $this->payment_expires_at?->copy()->utc()->toIso8601String();
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $this->payment_expires_at !== null)
-            ? max(0, $this->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            ? max(0, $this->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
         $isAuctionOrder = $this->order_source === 'AUCTION';
 

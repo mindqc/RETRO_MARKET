@@ -1081,14 +1081,23 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                           );
                           Navigator.of(sheetContext).pop();
                           if (!mounted) return;
-                          this.context.push(
-                            AppRoutes.checkout,
-                            extra: {
-                              'source': 'BUY_NOW',
-                              'productId': product.id,
-                              'quantity': safeQty,
-                            },
-                          );
+                          this.context
+                              .push(
+                                AppRoutes.checkout,
+                                extra: {
+                                  'source': 'BUY_NOW',
+                                  'productId': product.id,
+                                  'quantity': safeQty,
+                                },
+                              )
+                              .then((result) {
+                                if (mounted &&
+                                    result != 'OUT_OF_STOCK_REFRESHED') {
+                                  ref
+                                      .read(productDetailViewModelProvider)
+                                      .loadProductDetail(product.id);
+                                }
+                              });
                         },
                         child: Text(
                           'Tiến hành thanh toán (${VndFormatter.format(product.price * selectedQty)})',

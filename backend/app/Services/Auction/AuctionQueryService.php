@@ -11,6 +11,7 @@ use App\Models\AuctionWatch;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Order\OrderExpirationService;
+use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 
@@ -165,7 +166,10 @@ class AuctionQueryService
             ? $rawAuction->status->value
             : (string) $rawAuction->status;
 
-        if ($rawStatus === 'LIVE' && $rawAuction->auction_ends_at && now()->gte($rawAuction->auction_ends_at)) {
+        $nowUtc = Carbon::now('UTC');
+        $rawEndsAtUtc = $rawAuction->auction_ends_at?->copy()->utc();
+
+        if ($rawStatus === 'LIVE' && $rawEndsAtUtc !== null && $nowUtc->gte($rawEndsAtUtc)) {
             $this->lifecycleService->finalizeIfExpired($rawAuction->id, $viewer);
         }
 
@@ -204,7 +208,7 @@ class AuctionQueryService
 
         return [
             'auction' => $auction,
-            'server_time' => now()->toIso8601String(),
+            'server_time' => Carbon::now('UTC')->toIso8601String(),
             'minimum_next_bid' => (float) $minimumNextBid,
             'has_reserve_price' => $auction->reserve_price !== null,
             'reserve_price_met' => $reservePriceMet,
@@ -263,8 +267,9 @@ class AuctionQueryService
      */
     protected function syncExpiredLiveAuctions(): void
     {
+        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
         $hasExpired = Auction::where('status', AuctionStatus::LIVE)
-            ->where('auction_ends_at', '<=', now())
+            ->where('auction_ends_at', '<=', $nowUtcIso)
             ->exists();
 
         if ($hasExpired) {
@@ -277,10 +282,11 @@ class AuctionQueryService
      */
     protected function syncOverdueAuctionOrders(): void
     {
+        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
         $hasOverdue = Order::where('order_source', 'AUCTION')
             ->where('order_status', OrderStatus::PENDING_PAYMENT)
             ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', now())
+            ->where('payment_expires_at', '<=', $nowUtcIso)
             ->exists();
 
         if ($hasOverdue) {

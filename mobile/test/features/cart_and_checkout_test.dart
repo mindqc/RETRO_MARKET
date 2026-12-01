@@ -166,6 +166,7 @@ class MockCartCheckoutRepository extends CartCheckoutRepository {
     int? quantity,
     required int shippingAddressId,
     String? note,
+    String? idempotencyKey,
   }) async {
     placeOrderCalled = true;
     lastPlaceOrderSource = source;

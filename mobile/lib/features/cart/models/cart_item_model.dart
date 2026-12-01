@@ -13,6 +13,7 @@ class CartItemModel {
   final int quantity;
   final int availableQuantity;
   final double itemSubtotal;
+  final String? productStatus;
   final bool isAvailable;
   final bool isSelected;
 
@@ -28,9 +29,22 @@ class CartItemModel {
     this.quantity = 1,
     this.availableQuantity = 1,
     required this.itemSubtotal,
+    this.productStatus,
     this.isAvailable = true,
     this.isSelected = true,
   });
+
+  bool get isSoldOut {
+    final normalizedStatus = productStatus?.trim().toUpperCase();
+    return availableQuantity <= 0 ||
+        normalizedStatus == 'SOLD_OUT' ||
+        normalizedStatus == 'SOLD' ||
+        !isAvailable;
+  }
+
+  bool get isSelectable => isAvailable && !isSoldOut;
+
+  bool get effectiveIsSelected => isSelectable && isSelected;
 
   factory CartItemModel.fromJson(Map<String, dynamic> json) {
     final double price = SafeJsonParser.toDouble(
@@ -42,20 +56,71 @@ class CartItemModel {
       defaultValue: price * qty,
     );
 
+    final Map<String, dynamic>? nestedProduct = json['product'] is Map
+        ? Map<String, dynamic>.from(json['product'] as Map)
+        : null;
+
+    final int? parsedStock =
+        (json['stock_quantity'] ?? nestedProduct?['stock_quantity']) != null
+            ? SafeJsonParser.toInt(
+                json['stock_quantity'] ?? nestedProduct?['stock_quantity'],
+              )
+            : null;
+    final int? parsedAvailable = json['available_quantity'] != null
+        ? SafeJsonParser.toInt(json['available_quantity'])
+        : null;
+    final int resolvedAvailableQty =
+        (parsedStock != null && parsedAvailable != null)
+            ? (parsedStock < parsedAvailable ? parsedStock : parsedAvailable)
+            : (parsedStock ?? parsedAvailable ?? 1);
+
+    final String? parsedStatus = SafeJsonParser.toNullableString(
+      json['product_status'] ?? json['status'] ?? nestedProduct?['status'],
+    );
+    final normalizedStatus = parsedStatus?.trim().toUpperCase();
+    final bool statusSoldOut =
+        normalizedStatus == 'SOLD_OUT' || normalizedStatus == 'SOLD';
+
+    final bool rawIsAvailable = SafeJsonParser.toBool(
+      json['is_available'],
+      defaultValue: true,
+    );
+    final bool effectiveIsAvailable =
+        rawIsAvailable && resolvedAvailableQty > 0 && !statusSoldOut;
+
+    final bool rawIsSelected = SafeJsonParser.toBool(
+      json['is_selected'],
+      defaultValue: true,
+    );
+    final bool effectiveIsSelected =
+        effectiveIsAvailable ? rawIsSelected : false;
+
     return CartItemModel(
       id: SafeJsonParser.toInt(json['id'] ?? json['cart_item_id']),
       productId: SafeJsonParser.toInt(json['product_id']),
-      productCode: SafeJsonParser.toStringValue(json['product_code'], defaultValue: 'PRD-ITEM'),
-      title: SafeJsonParser.toStringValue(json['title'], defaultValue: 'Sản phẩm vintage'),
+      productCode: SafeJsonParser.toStringValue(
+        json['product_code'],
+        defaultValue: 'PRD-ITEM',
+      ),
+      title: SafeJsonParser.toStringValue(
+        json['title'],
+        defaultValue: 'Sản phẩm vintage',
+      ),
       slug: SafeJsonParser.toNullableString(json['slug']),
-      primaryImageUrl: SafeJsonParser.toNullableString(json['primary_image_url'] ?? json['image_url']),
-      condition: SafeJsonParser.toStringValue(json['condition'], defaultValue: 'GOOD'),
+      primaryImageUrl: SafeJsonParser.toNullableString(
+        json['primary_image_url'] ?? json['image_url'],
+      ),
+      condition: SafeJsonParser.toStringValue(
+        json['condition'],
+        defaultValue: 'GOOD',
+      ),
       unitPrice: price,
       quantity: qty,
-      availableQuantity: SafeJsonParser.toInt(json['available_quantity'], defaultValue: 1),
+      availableQuantity: resolvedAvailableQty,
       itemSubtotal: subtotal,
-      isAvailable: SafeJsonParser.toBool(json['is_available'], defaultValue: true),
-      isSelected: SafeJsonParser.toBool(json['is_selected'], defaultValue: true),
+      productStatus: parsedStatus,
+      isAvailable: effectiveIsAvailable,
+      isSelected: effectiveIsSelected,
     );
   }
 
@@ -72,8 +137,9 @@ class CartItemModel {
       'quantity': quantity,
       'available_quantity': availableQuantity,
       'item_subtotal': itemSubtotal,
+      if (productStatus != null) 'product_status': productStatus,
       'is_available': isAvailable,
-      'is_selected': isSelected,
+      'is_selected': effectiveIsSelected,
     };
   }
 
@@ -89,6 +155,7 @@ class CartItemModel {
     int? quantity,
     int? availableQuantity,
     double? itemSubtotal,
+    String? productStatus,
     bool? isAvailable,
     bool? isSelected,
   }) {
@@ -106,6 +173,7 @@ class CartItemModel {
       quantity: newQty,
       availableQuantity: availableQuantity ?? this.availableQuantity,
       itemSubtotal: itemSubtotal ?? (newPrice * newQty),
+      productStatus: productStatus ?? this.productStatus,
       isAvailable: isAvailable ?? this.isAvailable,
       isSelected: isSelected ?? this.isSelected,
     );

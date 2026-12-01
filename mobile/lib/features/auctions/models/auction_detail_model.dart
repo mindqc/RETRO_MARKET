@@ -123,7 +123,7 @@ class AuctionDetailModel {
     this.recentBids = const [],
   });
 
-  bool get isLive => status == 'LIVE';
+  bool get isLive => status == 'LIVE' || status == 'ACTIVE';
   bool get isScheduled => status == 'SCHEDULED';
   bool get isCompleted =>
       status == 'ENDED' ||
@@ -256,7 +256,7 @@ class AuctionDetailModel {
     final bCount = SafeJsonParser.toInt(aMap['bid_count'], defaultValue: 0);
     final wCount = SafeJsonParser.toInt(aMap['watch_count'], defaultValue: 0);
     final stat = SafeJsonParser.toStringValue(
-      aMap['status'],
+      aMap['status'] ?? json['status'],
       defaultValue: 'LIVE',
     ).toUpperCase();
 

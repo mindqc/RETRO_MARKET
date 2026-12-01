@@ -123,6 +123,7 @@ class _RegressionCartCheckoutRepository extends CartCheckoutRepository {
     int? quantity,
     required int shippingAddressId,
     String? note,
+    String? idempotencyKey,
   }) async {
     if (failPlaceOrder) {
       throw Exception('Simulated network error');

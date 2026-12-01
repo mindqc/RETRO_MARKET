@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\AuctionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\Auction\PlaceBidRequest;
 use App\Http\Requests\Api\V1\Auction\RelistAuctionRequest;
@@ -10,10 +11,12 @@ use App\Http\Resources\Api\V1\AuctionCardResource;
 use App\Http\Resources\Api\V1\AuctionDetailResource;
 use App\Http\Resources\Api\V1\OrderResource;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\Auction\AuctionBiddingService;
 use App\Services\Auction\AuctionLifecycleService;
 use App\Services\Auction\AuctionQueryService;
 use App\Support\ApiResponse;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -63,27 +66,66 @@ class AuctionController extends Controller
     {
         $viewer = $request->user();
         $room = $this->queryService->getAuctionRoomDetail($id, $viewer);
+        $payload = $this->buildRoomPayload($room, $viewer);
+
+        return ApiResponse::success(
+            $payload,
+            'Lấy chi tiết phòng đấu giá thành công.'
+        );
+    }
+
+    /**
+     * Explicitly trigger idempotent settlement for an expired auction and return synchronized room state.
+     */
+    public function settle(Request $request, int $id): JsonResponse
+    {
+        $viewer = $request->user();
+        $this->lifecycleService->finalizeIfExpired($id, $viewer);
+        $room = $this->queryService->getAuctionRoomDetail($id, $viewer);
+        $payload = $this->buildRoomPayload($room, $viewer);
+
+        $message = match ($payload['status']) {
+            'COMPLETED' => 'Phiên đấu giá đã được chốt thành công và tạo đơn hàng cho người thắng.',
+            'ENDED_UNSOLD' => 'Phiên đấu giá đã kết thúc không có người mua hợp lệ.',
+            'WINNER_DEFAULTED' => 'Đơn hàng thắng đấu giá đã quá hạn thanh toán.',
+            default => 'Phiên đấu giá chưa đến thời điểm chốt.',
+        };
+
+        return ApiResponse::success($payload, $message);
+    }
+
+    /**
+     * Build a consistent auction room payload with UTC timestamps and role-scoped order visibility.
+     */
+    protected function buildRoomPayload(array $room, ?User $viewer): array
+    {
         $auction = $room['auction'];
+        $statusVal = $auction->status instanceof AuctionStatus
+            ? $auction->status->value
+            : (string) $auction->status;
         $isWinner = ($viewer !== null && $auction->winner_id !== null && (int) $viewer->id === (int) $auction->winner_id);
         $isStaff = ($viewer !== null && $viewer->isInternalStaff());
         $canViewOrder = $room['is_owner'] || $isWinner || $isStaff;
 
+        $nowUtc = Carbon::now('UTC');
         $order = $canViewOrder ? $auction->order : null;
         $winnerOrderStatus = $order
             ? ($order->order_status?->value ?? (string) $order->order_status)
             : null;
-        $paymentDeadline = $order?->payment_expires_at?->toIso8601String();
+        $paymentDeadline = $order?->payment_expires_at?->copy()->utc()->toIso8601String();
         $remainingPaymentSeconds = ($order && $winnerOrderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
-            ? max(0, $order->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            ? max(0, $order->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
 
-        $payload = [
+        return [
             'auction' => new AuctionDetailResource($auction),
+            'status' => $statusVal,
+            'winner_id' => $auction->winner_id,
             'winner_order_id' => $order?->id,
             'winner_order_status' => $winnerOrderStatus,
             'payment_deadline' => $paymentDeadline,
             'remaining_payment_seconds' => $remainingPaymentSeconds,
-            'server_time' => $room['server_time'],
+            'server_time' => $room['server_time'] ?? $nowUtc->toIso8601String(),
             'minimum_next_bid' => $room['minimum_next_bid'],
             'has_reserve_price' => $room['has_reserve_price'],
             'reserve_price_met' => $room['reserve_price_met'],
@@ -93,11 +135,6 @@ class AuctionController extends Controller
             'is_leading' => $room['is_leading'],
             'recent_bids' => AuctionBidResource::collection($room['recent_bids']),
         ];
-
-        return ApiResponse::success(
-            $payload,
-            'Lấy chi tiết phòng đấu giá thành công.'
-        );
     }
 
     /**
@@ -160,20 +197,26 @@ class AuctionController extends Controller
     public function closeEarly(Request $request, int $id): JsonResponse
     {
         $result = $this->lifecycleService->closeEarlyBySeller($request->user(), $id);
+        $auction = $result['auction'];
         $order = $result['order'];
+        $nowUtc = Carbon::now('UTC');
+        $statusVal = $auction->status instanceof AuctionStatus ? $auction->status->value : (string) $auction->status;
         $orderStatus = $order->order_status?->value ?? (string) $order->order_status;
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
-            ? max(0, $order->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            ? max(0, $order->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
 
         return ApiResponse::success(
             [
-                'auction' => new AuctionDetailResource($result['auction']),
+                'auction' => new AuctionDetailResource($auction),
                 'order' => new OrderResource($order),
+                'status' => $statusVal,
+                'winner_id' => $auction->winner_id,
                 'winner_order_id' => $order->id,
                 'winner_order_status' => $orderStatus,
-                'payment_deadline' => $order->payment_expires_at?->toIso8601String(),
+                'payment_deadline' => $order->payment_expires_at?->copy()->utc()->toIso8601String(),
                 'remaining_payment_seconds' => $remainingPaymentSeconds,
+                'server_time' => $nowUtc->toIso8601String(),
             ],
             'Chốt phiên sớm thành công. Đơn hàng cho người thắng cuộc đã được tạo.'
         );

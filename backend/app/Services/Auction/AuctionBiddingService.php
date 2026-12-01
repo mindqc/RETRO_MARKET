@@ -12,6 +12,7 @@ use App\Models\AuctionWatch;
 use App\Models\Notification;
 use App\Models\User;
 use App\Services\Governance\PlatformConfigService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class AuctionBiddingService
@@ -43,12 +44,15 @@ class AuctionBiddingService
                 );
             }
 
-            // 2. Real-time server state & clock verification (BR-AU-01)
+            // 2. Real-time server state & UTC clock verification (BR-AU-01)
+            $nowUtc = Carbon::now('UTC');
+            $startsAtUtc = $auction->auction_starts_at?->copy()->utc();
+            $endsAtUtc = $auction->auction_ends_at?->copy()->utc();
             $status = $auction->status instanceof AuctionStatus
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            if ($status !== 'LIVE' || now()->lt($auction->auction_starts_at) || now()->gte($auction->auction_ends_at)) {
+            if ($status !== 'LIVE' || ! $startsAtUtc || ! $endsAtUtc || $nowUtc->lt($startsAtUtc) || $nowUtc->gte($endsAtUtc)) {
                 throw new InvalidStateTransitionException(
                     'Phiên đấu giá chưa mở hoặc đã kết thúc theo thời gian máy chủ (BR-AU-01).'
                 );
@@ -73,16 +77,16 @@ class AuctionBiddingService
                 );
             }
 
-            // 4. Anti-Sniping detection & extension (BR-AU-04 / ADR-05)
+            // 4. Anti-Sniping detection & extension in UTC (BR-AU-04 / ADR-05)
             $windowSeconds = $this->platformConfig->antiSnipingWindowSeconds();
             $extensionSeconds = $this->platformConfig->antiSnipingExtensionSeconds();
-            $secondsRemaining = now()->diffInSeconds($auction->auction_ends_at, false);
+            $secondsRemaining = $nowUtc->diffInSeconds($endsAtUtc, false);
             $triggeredAntiSniping = false;
 
             if ($secondsRemaining >= 0 && $secondsRemaining <= $windowSeconds) {
                 $auction->auction_ends_at = $auction->auction_ends_at->copy()->addSeconds($extensionSeconds);
                 $auction->extended_count = (int) $auction->extended_count + 1;
-                $auction->last_extended_at = now();
+                $auction->last_extended_at = $nowUtc;
                 $triggeredAntiSniping = true;
             }
 

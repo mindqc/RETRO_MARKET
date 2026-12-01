@@ -9,6 +9,7 @@ enum ErrorCodeEnum {
   resourceNotAvailable('RESOURCE_NOT_AVAILABLE'),
   auctionOutbidConflict('AUCTION_OUTBID_CONFLICT'),
   productOutOfStock('PRODUCT_OUT_OF_STOCK'),
+  outOfStock('OUT_OF_STOCK'),
   invalidStateTransition('INVALID_STATE_TRANSITION'),
   validationError('VALIDATION_ERROR'),
   tooManyRequests('TOO_MANY_REQUESTS'),

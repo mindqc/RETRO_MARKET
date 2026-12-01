@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
+import '../../../core/error/api_exception.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/services/server_time_service.dart';
@@ -110,6 +111,34 @@ class AuctionRepository {
     }
 
     return AuctionDetailModel.fromJson(data, currentUserId: currentUserId);
+  }
+
+  /// Explicitly settles an expired auction (POST /api/v1/auctions/{id}/settle),
+  /// falling back to GET /api/v1/auctions/{id} if the settle route is not present.
+  Future<AuctionDetailModel> settleAuction(
+    int auctionId, {
+    int? currentUserId,
+  }) async {
+    try {
+      final response = await dioClient.post<Map<String, dynamic>>(
+        ApiEndpoints.auctionSettle(auctionId),
+      );
+
+      final data = _extractDataMap(response.data);
+      final serverTime = SafeJsonParser.toNullableDateTime(
+        data['server_time'] ?? response.data?['server_time'],
+      );
+      if (serverTime != null) {
+        ServerTimeService.instance.syncWithServer(serverTime);
+      }
+
+      return AuctionDetailModel.fromJson(data, currentUserId: currentUserId);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404 || e.statusCode == 405) {
+        return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
+      }
+      rethrow;
+    }
   }
 
   /// Lists all bids of an auction with pagination

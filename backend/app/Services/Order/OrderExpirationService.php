@@ -17,6 +17,7 @@ use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
 use App\Services\Governance\PlatformConfigService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class OrderExpirationService
@@ -45,11 +46,14 @@ class OrderExpirationService
                 ? $order->payment_status->value
                 : (string) $order->payment_status;
 
+            $nowUtc = Carbon::now('UTC');
+
             if (
-                $orderStatus !== 'PENDING_PAYMENT'
+                $orderStatus === 'CANCELLED'
+                || $orderStatus !== 'PENDING_PAYMENT'
                 || $paymentStatus !== 'UNPAID'
                 || ! $order->payment_expires_at
-                || $order->payment_expires_at->gt(now())
+                || $order->payment_expires_at->copy()->utc()->gt($nowUtc)
             ) {
                 return $order;
             }
@@ -66,7 +70,7 @@ class OrderExpirationService
                 'payment_status' => PaymentStatus::EXPIRED,
                 'cancelled_by_role' => 'SYSTEM',
                 'cancel_reason' => $timeoutReason,
-                'cancelled_at' => now(),
+                'cancelled_at' => $nowUtc,
             ]);
 
             Payment::where('order_id', $order->id)
@@ -74,7 +78,7 @@ class OrderExpirationService
                 ->lockForUpdate()
                 ->update(['status' => PaymentStatus::EXPIRED]);
 
-            $this->restoreFixedPriceStock($order);
+            $this->restoreFixedPriceStock($order, $orderStatus);
 
             return $order->fresh(['items', 'seller.sellerProfile', 'payments']);
         });
@@ -101,7 +105,11 @@ class OrderExpirationService
             ? $pendingOrder->payment_status->value
             : (string) $pendingOrder->payment_status;
 
-        if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'UNPAID' || $pendingOrder->payment_expires_at->gt(now())) {
+        if (
+            $orderStatus !== 'PENDING_PAYMENT'
+            || $paymentStatus !== 'UNPAID'
+            || $pendingOrder->payment_expires_at->copy()->utc()->gt(Carbon::now('UTC'))
+        ) {
             return null;
         }
 
@@ -112,9 +120,10 @@ class OrderExpirationService
      */
     public function expireOverdueUnpaidOrders(?User $triggeredBy = null): array
     {
+        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
         $dueOrderIds = Order::where('order_status', OrderStatus::PENDING_PAYMENT)
             ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', now())
+            ->where('payment_expires_at', '<=', $nowUtcIso)
             ->pluck('id')
             ->toArray();
 
@@ -141,11 +150,14 @@ class OrderExpirationService
                     ? $order->payment_status->value
                     : (string) $order->payment_status;
 
+                $nowUtc = Carbon::now('UTC');
+
                 if (
-                    $orderStatus !== 'PENDING_PAYMENT'
+                    $orderStatus === 'CANCELLED'
+                    || $orderStatus !== 'PENDING_PAYMENT'
                     || $paymentStatus !== 'UNPAID'
                     || ! $order->payment_expires_at
-                    || $order->payment_expires_at->gt(now())
+                    || $order->payment_expires_at->copy()->utc()->gt($nowUtc)
                 ) {
                     return;
                 }
@@ -163,16 +175,17 @@ class OrderExpirationService
                         'payment_status' => PaymentStatus::EXPIRED,
                         'cancelled_by_role' => 'SYSTEM',
                         'cancel_reason' => $timeoutReason,
-                        'cancelled_at' => now(),
+                        'cancelled_at' => $nowUtc,
                     ]);
 
-                    // 2. Expire pending Payment records
+                    // 2. Expire pending Payment records with row lock
                     Payment::where('order_id', $order->id)
                         ->where('status', PaymentStatus::PENDING)
+                        ->lockForUpdate()
                         ->update(['status' => PaymentStatus::EXPIRED]);
 
-                    // FIXED_PRICE: Restore stock with sorted product IDs
-                    $this->restoreFixedPriceStock($order);
+                    // FIXED_PRICE: Restore stock once with sorted product IDs
+                    $this->restoreFixedPriceStock($order, $orderStatus);
                 }
 
                 $expiredOrderIds[] = $order->id;
@@ -194,6 +207,15 @@ class OrderExpirationService
      */
     public static function processAuctionWinnerDefault(Order $lockedOrder, string $cancelledByRole = 'SYSTEM', ?string $reason = null): Order
     {
+        $currentOrderStatus = $lockedOrder->order_status instanceof OrderStatus
+            ? $lockedOrder->order_status->value
+            : (string) $lockedOrder->order_status;
+
+        // Defense-in-depth idempotency guard: never re-penalize or re-restore if already CANCELLED
+        if ($currentOrderStatus === 'CANCELLED') {
+            return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+        }
+
         // 1. Lock Payment: Lock pending payments and update status to EXPIRED
         Payment::where('order_id', $lockedOrder->id)
             ->where('status', PaymentStatus::PENDING)
@@ -265,7 +287,7 @@ class OrderExpirationService
             'payment_status' => PaymentStatus::EXPIRED,
             'cancelled_by_role' => $cancelledByRole,
             'cancel_reason' => $reason ?? $defaultReason,
-            'cancelled_at' => now(),
+            'cancelled_at' => Carbon::now('UTC'),
         ]);
 
         // 7. Send Notifications
@@ -303,40 +325,47 @@ class OrderExpirationService
     }
 
     /**
-     * Helper to restore inventory when a fixed-price order is cancelled/expired.
+     * Helper to restore inventory safely once when a fixed-price order transitions into CANCELLED/EXPIRED.
      */
-    protected function restoreFixedPriceStock(Order $order): void
+    protected function restoreFixedPriceStock(Order $order, string $previousOrderStatus): void
     {
-        if ($order->order_source !== 'FIXED_PRICE') {
+        if ($previousOrderStatus === 'CANCELLED' || $order->order_source !== 'FIXED_PRICE') {
             return;
         }
 
         $items = OrderItem::where('order_id', $order->id)->get();
-        $productIds = $items->pluck('product_id')->unique()->sort()->values()->all();
-
-        if (empty($productIds)) {
+        if ($items->isEmpty()) {
             return;
         }
 
-        // Lock products in ascending order
+        $restoreByProduct = [];
+        foreach ($items as $item) {
+            $pid = (int) $item->product_id;
+            $restoreByProduct[$pid] = ($restoreByProduct[$pid] ?? 0) + max(1, (int) $item->quantity);
+        }
+
+        $productIds = array_keys($restoreByProduct);
+        sort($productIds, SORT_NUMERIC);
+
+        // Lock products in strictly ascending ID order to avoid deadlocks
         $products = Product::whereIn('id', $productIds)
             ->orderBy('id', 'asc')
             ->lockForUpdate()
             ->get()
             ->keyBy('id');
 
-        foreach ($items as $item) {
+        foreach ($productIds as $pid) {
             /** @var Product|null $product */
-            $product = $products->get($item->product_id);
+            $product = $products->get($pid);
             if ($product) {
-                $restoreQty = max(1, (int) $item->quantity);
+                $restoreQty = $restoreByProduct[$pid];
                 $maxQty = max((int) $product->total_quantity, (int) $product->available_quantity);
                 $newQty = min($maxQty, (int) $product->available_quantity + $restoreQty);
                 $prodStatusVal = $product->status instanceof ProductStatus
                     ? $product->status->value
                     : (string) $product->status;
 
-                $newStatus = ($prodStatusVal === 'SOLD' && $newQty > 0)
+                $newStatus = (in_array($prodStatusVal, ['SOLD', 'SOLD_OUT'], true) && $newQty > 0)
                     ? ProductStatus::APPROVED
                     : $product->status;
 

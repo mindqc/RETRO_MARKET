@@ -19,9 +19,13 @@ class CartModel {
 
   bool get isEmpty => sellerGroups.isEmpty || sellerGroups.every((g) => g.items.isEmpty);
 
+  bool get hasAvailableItems => sellerGroups.any((g) => g.hasAvailableItems);
+
   bool get isAllSelected =>
-      sellerGroups.isNotEmpty &&
-      sellerGroups.every((g) => g.isAllSelected);
+      hasAvailableItems &&
+      sellerGroups
+          .where((g) => g.hasAvailableItems)
+          .every((g) => g.isAllSelected);
 
   double get computedSelectedSubtotal =>
       sellerGroups.fold(0.0, (sum, g) => sum + g.selectedGroupSubtotal);
@@ -31,7 +35,7 @@ class CartModel {
 
   List<int> get selectedCartItemIds => sellerGroups
       .expand((g) => g.items)
-      .where((i) => i.isSelected && i.isAvailable)
+      .where((i) => i.effectiveIsSelected)
       .map((i) => i.id)
       .toList();
 

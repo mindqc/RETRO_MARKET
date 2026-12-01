@@ -11,6 +11,7 @@ import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/price_breakdown_card.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../catalog/viewmodels/product_detail_view_model.dart';
 import '../../profile/models/user_address_model.dart';
 import '../models/cart_item_model.dart';
 import '../models/checkout_preview_model.dart';
@@ -38,20 +39,60 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 }
 
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
+  static const String _outOfStockRefreshedResult = 'OUT_OF_STOCK_REFRESHED';
+
   final TextEditingController _noteController = TextEditingController();
+  bool _isPlaceOrderLocked = false;
 
   @override
   void initState() {
     super.initState();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(checkoutViewModelProvider).loadCheckoutPreview(
-            source: widget.source,
-            cartItemIds: widget.cartItemIds,
-            productId: widget.productId,
-            quantity: widget.quantity,
-          );
+      if (!mounted) return;
+      final vm = ref.read(checkoutViewModelProvider);
+      vm.resetIdempotencyKey();
+      vm.loadCheckoutPreview(
+        source: widget.source,
+        cartItemIds: widget.cartItemIds,
+        productId: widget.productId,
+        quantity: widget.quantity,
+      );
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant CheckoutScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final hasChangedItems =
+        oldWidget.source != widget.source ||
+        oldWidget.productId != widget.productId ||
+        oldWidget.quantity != widget.quantity ||
+        !_areIntListsEqual(oldWidget.cartItemIds, widget.cartItemIds);
+
+    if (hasChangedItems) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final vm = ref.read(checkoutViewModelProvider);
+        vm.resetIdempotencyKey();
+        vm.loadCheckoutPreview(
+          source: widget.source,
+          cartItemIds: widget.cartItemIds,
+          productId: widget.productId,
+          quantity: widget.quantity,
+        );
+      });
+    }
+  }
+
+  bool _areIntListsEqual(List<int>? a, List<int>? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
@@ -697,6 +738,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         preview.itemsCount > 0 &&
         preview.orderGroups.any((group) => group.items.isNotEmpty) &&
         preview.grandTotalAmount > 0;
+    final bool isSubmitting = _isPlaceOrderLocked || vm.isSubmittingOrder;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(
@@ -745,36 +787,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             const SizedBox(width: 12),
             ElevatedButton(
               key: const Key('btn_place_order'),
-              onPressed: vm.isSubmittingOrder || !hasValidCheckout
+              onPressed: isSubmitting || !hasValidCheckout
                   ? null
-                    : () async {
-                        final session = await vm.placeOrder();
-
-                        if (session != null &&
-                            session.paymentId > 0 &&
-                            mounted) {
-                          if (widget.source.toUpperCase() == 'CART') {
-                            try {
-                              ref
-                                  .read(cartViewModelProvider)
-                                  .loadCart(silent: true);
-                            } catch (_) {}
-                          }
-                          context.pushReplacement(
-                            AppRoutes.paymentQrPath(session.paymentId),
-                            extra: session,
-                          );
-                        } else if (mounted) {
-                          final errText = vm.errorMessage ??
-                              'Không thể khởi tạo phiên thanh toán QR. Vui lòng thử lại.';
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: AppColors.priceCrimson,
-                              content: Text(errText),
-                            ),
-                          );
-                        }
-                      },
+                  : () => _handlePlaceOrder(vm),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.ctaTerracotta,
                 foregroundColor: AppColors.textLight,
@@ -790,7 +805,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (vm.isSubmittingOrder)
+                  if (isSubmitting)
                     const SizedBox(
                       width: 18,
                       height: 18,
@@ -803,7 +818,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     const Icon(Icons.qr_code_2_rounded, size: 19),
                   const SizedBox(width: 8),
                   Text(
-                    vm.isSubmittingOrder ? 'Đang xử lý' : 'Đặt hàng',
+                    isSubmitting ? 'Đang xử lý' : 'Đặt hàng',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 13.5,
@@ -816,5 +831,147 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _handlePlaceOrder(CheckoutViewModel vm) async {
+    if (_isPlaceOrderLocked || vm.isSubmittingOrder) return;
+
+    setState(() => _isPlaceOrderLocked = true);
+    try {
+      final session = await vm.placeOrder();
+      if (!mounted) return;
+
+      if (session != null && session.paymentId > 0) {
+        if (widget.source.toUpperCase() == 'CART') {
+          try {
+            ref.read(cartViewModelProvider).loadCart(silent: true);
+          } catch (_) {}
+        }
+        context.pushReplacement(
+          AppRoutes.paymentQrPath(session.paymentId),
+          extra: session,
+        );
+      } else if (vm.isOutOfStockConflict) {
+        final shouldRefresh = await _showOutOfStockConflictDialog(vm);
+        if (shouldRefresh == true && mounted) {
+          await _refreshUpstreamAndReturn();
+        }
+      } else {
+        final errText = vm.errorMessage ??
+            'Không thể khởi tạo phiên thanh toán QR. Vui lòng thử lại.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            content: Text(errText),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPlaceOrderLocked = false);
+      }
+    }
+  }
+
+  Future<bool?> _showOutOfStockConflictDialog(CheckoutViewModel vm) {
+    final message = vm.outOfStockConflictMessage ??
+        'Rất tiếc, sản phẩm này vừa có người khác mua mất!';
+
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('dialog_out_of_stock_conflict'),
+        backgroundColor: AppColors.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusBanner,
+        ),
+        title: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.priceCrimsonSoft,
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.priceCrimsonBorder),
+              ),
+              child: const Icon(
+                Icons.inventory_2_outlined,
+                color: AppColors.priceCrimson,
+                size: 19,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Sản phẩm vừa hết hàng',
+                style: AppTypography.headingSmall.copyWith(
+                  color: AppColors.pineDeep,
+                  fontSize: 16.5,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          message,
+          style: AppTypography.bodyMedium.copyWith(
+            color: AppColors.textCharcoal,
+            height: 1.45,
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        actions: [
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              key: const Key('btn_out_of_stock_refresh'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.ctaTerracotta,
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                elevation: 0,
+              ),
+              child: const Text(
+                'Cập nhật lại',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _refreshUpstreamAndReturn() async {
+    final normalizedSource = widget.source.trim().toUpperCase();
+
+    if (normalizedSource == 'BUY_NOW' &&
+        widget.productId != null &&
+        widget.productId! > 0) {
+      try {
+        await ref
+            .read(productDetailViewModelProvider)
+            .loadProductDetail(widget.productId!);
+      } catch (_) {}
+    } else {
+      try {
+        await ref.read(cartViewModelProvider).loadCart(silent: true);
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    final router = GoRouter.maybeOf(context);
+    if (router != null && router.canPop()) {
+      context.pop(_outOfStockRefreshedResult);
+    } else {
+      await Navigator.of(context).maybePop(_outOfStockRefreshedResult);
+    }
   }
 }

@@ -33,13 +33,17 @@ class CheckoutController extends Controller
     }
 
     /**
-     * Place order with pessimistic row-locking on products (M-OR-01 / OF-02).
+     * Place order with pessimistic row-locking on products and Idempotency-Key support (M-OR-01 / OF-02).
      */
     public function placeOrder(PlaceOrderRequest $request): JsonResponse
     {
+        $rawIdempotencyKey = $request->header('Idempotency-Key');
+        $idempotencyKey = is_string($rawIdempotencyKey) ? $rawIdempotencyKey : null;
+
         $result = $this->checkoutService->placeOrder(
             $request->user(),
-            $request->validated()
+            $request->validated(),
+            $idempotencyKey
         );
 
         $payment = $result['payment'];
@@ -47,11 +51,25 @@ class CheckoutController extends Controller
         $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
         $payment->generatedPaymentUrl = $paymentUrl;
 
-        return ApiResponse::created([
+        $isIdempotentReplay = (bool) ($result['idempotent_replay'] ?? false);
+        $responseData = [
             'order' => new OrderResource($result['order']),
             'payment' => new PaymentResource($payment),
             'payment_url' => $paymentUrl,
             'orders' => OrderResource::collection($result['orders']),
-        ], 'Đặt hàng thành công. Vui lòng thanh toán qua mã QR hoặc cổng VNPay.');
+            'idempotent_replay' => $isIdempotentReplay,
+        ];
+
+        if ($isIdempotentReplay) {
+            return ApiResponse::success(
+                $responseData,
+                'Đơn hàng đã được tạo trước đó với cùng mã yêu cầu (Idempotency-Key).'
+            );
+        }
+
+        return ApiResponse::created(
+            $responseData,
+            'Đặt hàng thành công. Vui lòng thanh toán qua mã QR hoặc cổng VNPay.'
+        );
     }
 }

@@ -56,8 +56,10 @@ class AuctionLifecycleService
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            // Rule BR-AU-05: Must be LIVE, not expired, have bids, and highest bid >= reserve_price (or starting_price)
-            $isLive = ($status === 'LIVE' && now()->lt($auction->auction_ends_at));
+            // Rule BR-AU-05: Must be LIVE, not expired (UTC), have bids, and highest bid >= reserve_price (or starting_price)
+            $nowUtc = Carbon::now('UTC');
+            $endsAtUtc = $auction->auction_ends_at?->copy()->utc();
+            $isLive = ($status === 'LIVE' && $endsAtUtc !== null && $nowUtc->lt($endsAtUtc));
             $hasBids = ((int) $auction->bid_count > 0 && $auction->leading_bidder_id !== null);
             $targetFloor = (float) ($auction->reserve_price ?? $auction->starting_price);
             $reserveMet = ((float) $auction->current_highest_bid >= $targetFloor);
@@ -81,8 +83,8 @@ class AuctionLifecycleService
                 'Chủ sản phẩm chốt phiên đấu giá sớm cho người dẫn đầu hợp lệ (BR-AU-05).',
                 null,
                 [
-                    'winner_id' => $auction->winner_id,
-                    'winning_price' => $auction->current_highest_bid,
+                    'winner_id' => $result['auction']->winner_id,
+                    'winning_price' => $result['auction']->current_highest_bid,
                     'order_id' => $result['order']->id,
                 ]
             );
@@ -97,27 +99,56 @@ class AuctionLifecycleService
     public function finalizeAuctionWithWinner(Auction $auction, ?User $actor = null): array
     {
         return DB::transaction(function () use ($auction) {
+            /** @var Auction $lockedAuction */
+            $lockedAuction = Auction::with(['product.primaryImage', 'product.images'])
+                ->where('id', $auction->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $nowUtc = Carbon::now('UTC');
+
             // Idempotency: Return existing order if already generated
-            $existingOrder = Order::with(['items', 'payments'])->where('auction_id', $auction->id)->first();
+            $existingOrder = Order::with(['items', 'payments'])->where('auction_id', $lockedAuction->id)->first();
             if ($existingOrder) {
-                $auction->setRelation('order', $existingOrder);
+                $currentStatus = $lockedAuction->status instanceof AuctionStatus
+                    ? $lockedAuction->status->value
+                    : (string) $lockedAuction->status;
+
+                if ($currentStatus === 'LIVE') {
+                    $lockedAuction->status = AuctionStatus::COMPLETED;
+                    $lockedAuction->winner_id = $lockedAuction->winner_id ?? $existingOrder->buyer_id;
+                    $lockedAuction->closed_at = $lockedAuction->closed_at ?? $nowUtc;
+                    $lockedAuction->save();
+                }
+
+                $lockedAuction->setRelation('order', $existingOrder);
 
                 return [
-                    'auction' => $auction,
+                    'auction' => $lockedAuction,
                     'order' => $existingOrder,
                 ];
             }
 
-            $winnerId = $auction->leading_bidder_id;
+            $this->hydrateHighestBidIfMissing($lockedAuction);
+
+            $winnerId = $lockedAuction->leading_bidder_id;
+            $winningPrice = round((float) $lockedAuction->current_highest_bid, 2);
+
+            if ($winnerId === null || (int) $winnerId === (int) $lockedAuction->seller_id || $winningPrice <= 0.0) {
+                throw new InvalidStateTransitionException(
+                    'Không thể chốt phiên đấu giá vì thông tin người thắng hoặc mức giá thắng không hợp lệ.'
+                );
+            }
 
             // 1. Mark Auction as COMPLETED
-            $auction->status = AuctionStatus::COMPLETED;
-            $auction->winner_id = $winnerId;
-            $auction->closed_at = now();
-            $auction->save();
+            $lockedAuction->status = AuctionStatus::COMPLETED;
+            $lockedAuction->winner_id = $winnerId;
+            $lockedAuction->closed_at = $nowUtc;
+            $lockedAuction->save();
 
             // 2. Lock & mark Product as SOLD so no other buyer can purchase it
-            $lockedProduct = Product::where('id', $auction->product_id)
+            $lockedProduct = Product::with(['primaryImage', 'images'])
+                ->where('id', $lockedAuction->product_id)
                 ->lockForUpdate()
                 ->first();
             if ($lockedProduct) {
@@ -125,44 +156,68 @@ class AuctionLifecycleService
                     'status' => ProductStatus::SOLD,
                     'available_quantity' => 0,
                 ]);
-                $auction->setRelation('product', $lockedProduct);
+                $lockedAuction->setRelation('product', $lockedProduct);
             }
 
             // 3. Calculate Buyer Protection Fee (DEC-04)
-            $feeCalc = $this->platformConfig->calculateBuyerProtectionFee($auction->current_highest_bid);
+            $feeCalc = $this->platformConfig->calculateBuyerProtectionFee($winningPrice);
 
-            // 4. Resolve shipping address snapshot (OQ-P6-02)
+            // 4. Resolve shipping address snapshot from winner's default UserAddress with safe User fallback (OQ-P6-02)
+            $winnerUser = User::find($winnerId);
             $winnerAddress = UserAddress::where('user_id', $winnerId)
                 ->orderByDesc('is_default')
                 ->orderByDesc('id')
                 ->first();
 
-            $addressSnapshot = $winnerAddress ? [
-                'recipient_name' => $winnerAddress->recipient_name,
-                'phone' => $winnerAddress->recipient_phone,
-                'province_city' => $winnerAddress->province_city,
-                'district_ward' => $winnerAddress->district_ward,
-                'street_address' => $winnerAddress->street_address,
-            ] : [
-                'recipient_name' => $auction->winner?->display_name ?? 'Người thắng đấu giá',
-                'phone' => '0900000000',
-                'province_city' => 'Chưa cập nhật',
-                'district_ward' => 'Chưa cập nhật',
-                'street_address' => 'Địa chỉ sẽ được cập nhật khi thanh toán',
-            ];
+            $fallbackName = trim((string) ($winnerUser?->display_name ?? ''));
+            if ($fallbackName === '') {
+                $fallbackName = 'Người thắng đấu giá';
+            }
 
-            // 5. Calculate payment deadline in exact seconds (BR-AU-07: auction_payment_window_demo_sec / production_sec)
-            $paymentExpiresAt = now()->addSeconds($this->platformConfig->auctionWinnerPaymentWindowSeconds());
+            $fallbackPhone = trim((string) ($winnerUser?->phone ?? ''));
+            if ($fallbackPhone === '') {
+                $fallbackPhone = '0900000000';
+            }
 
-            // 6. Create Order
+            if ($winnerAddress) {
+                $recipientName = trim((string) ($winnerAddress->recipient_name ?? ''));
+                $recipientPhone = trim((string) ($winnerAddress->recipient_phone ?? ''));
+                $provinceCity = trim((string) ($winnerAddress->province_city ?? ''));
+                $districtWard = trim((string) ($winnerAddress->district_ward ?? ''));
+                $streetAddress = trim((string) ($winnerAddress->street_address ?? ''));
+
+                $resolvedPhone = $recipientPhone !== '' ? $recipientPhone : $fallbackPhone;
+                $addressSnapshot = [
+                    'recipient_name' => $recipientName !== '' ? $recipientName : $fallbackName,
+                    'phone' => $resolvedPhone,
+                    'recipient_phone' => $resolvedPhone,
+                    'province_city' => $provinceCity !== '' ? $provinceCity : 'Chưa cập nhật',
+                    'district_ward' => $districtWard !== '' ? $districtWard : 'Chưa cập nhật',
+                    'street_address' => $streetAddress !== '' ? $streetAddress : 'Địa chỉ sẽ được cập nhật khi thanh toán',
+                ];
+            } else {
+                $addressSnapshot = [
+                    'recipient_name' => $fallbackName,
+                    'phone' => $fallbackPhone,
+                    'recipient_phone' => $fallbackPhone,
+                    'province_city' => 'Chưa cập nhật',
+                    'district_ward' => 'Chưa cập nhật',
+                    'street_address' => 'Địa chỉ sẽ được cập nhật khi thanh toán',
+                ];
+            }
+
+            // 5. Calculate payment deadline in exact UTC seconds (BR-AU-07: demo 300s / prod 1800s)
+            $paymentExpiresAt = $nowUtc->copy()->addSeconds($this->platformConfig->auctionWinnerPaymentWindowSeconds());
+
+            // 6. Create Order populating all NOT NULL columns and respecting every PostgreSQL CHECK constraint
             $order = Order::create([
-                'order_code' => 'ORD-AUC-' . strtoupper(Str::random(8)),
+                'order_code' => 'ORD-AUC-' . strtoupper(Str::random(10)),
                 'buyer_id' => $winnerId,
-                'seller_id' => $auction->seller_id,
+                'seller_id' => $lockedAuction->seller_id,
                 'order_source' => 'AUCTION',
-                'auction_id' => $auction->id,
+                'auction_id' => $lockedAuction->id,
                 'item_subtotal' => $feeCalc['item_subtotal'],
-                'shipping_fee' => 0.00,
+                'shipping_fee' => $feeCalc['shipping_fee'],
                 'protection_fee_rate_applied' => $feeCalc['protection_fee_rate'],
                 'protection_fixed_fee_applied' => $feeCalc['protection_fixed_fee'],
                 'buyer_protection_fee' => $feeCalc['buyer_protection_fee'],
@@ -173,31 +228,59 @@ class AuctionLifecycleService
                 'payment_status' => PaymentStatus::UNPAID,
                 'escrow_status' => EscrowStatus::NONE,
                 'dispute_status' => DisputeStatus::NONE,
+                'cancellation_requested' => false,
                 'payment_expires_at' => $paymentExpiresAt,
             ]);
 
-            // 7. Create OrderItem snapshot
-            $product = $auction->product;
+            // 7. Create OrderItem snapshot populating all NOT NULL columns safely within column lengths
+            $product = $lockedProduct ?? $lockedAuction->product;
             $conditionVal = $product?->condition instanceof \BackedEnum
                 ? $product->condition->value
-                : (string) ($product?->condition ?? 'GOOD');
+                : trim((string) ($product?->condition ?? ''));
+            if ($conditionVal === '') {
+                $conditionVal = 'GOOD';
+            }
+
+            $productCodeSnapshot = trim((string) ($product?->product_code ?? ''));
+            if ($productCodeSnapshot === '') {
+                $productCodeSnapshot = 'PRD-AUC-' . $lockedAuction->product_id;
+            }
+
+            $productTitleSnapshot = trim((string) ($product?->title ?? ''));
+            if ($productTitleSnapshot === '') {
+                $productTitleSnapshot = 'Sản phẩm thắng đấu giá';
+            }
+
+            $defectInfoSnapshot = trim((string) ($product?->defect_info ?? ''));
+            if ($defectInfoSnapshot === '') {
+                $defectInfoSnapshot = 'Không có lỗi';
+            }
+
+            $primaryImageUrl = trim((string) (
+                $product?->primaryImage?->image_url
+                ?? $product?->images?->first()?->image_url
+                ?? ''
+            ));
+            if ($primaryImageUrl === '') {
+                $primaryImageUrl = 'https://izithrift.local/storage/placeholder.jpg';
+            }
 
             OrderItem::create([
                 'order_id' => $order->id,
-                'product_id' => $auction->product_id,
-                'product_code_snapshot' => $product?->product_code ?? 'PRD-AUC',
-                'product_title_snapshot' => $product?->title ?? 'Sản phẩm thắng đấu giá',
-                'unit_price_snapshot' => $auction->current_highest_bid,
+                'product_id' => $lockedAuction->product_id,
+                'product_code_snapshot' => Str::limit($productCodeSnapshot, 30, ''),
+                'product_title_snapshot' => Str::limit($productTitleSnapshot, 150, ''),
+                'unit_price_snapshot' => $feeCalc['item_subtotal'],
                 'quantity' => 1,
-                'line_total' => $auction->current_highest_bid,
-                'condition_snapshot' => $conditionVal,
-                'defect_info_snapshot' => $product?->defect_info ?? 'Không có lỗi',
-                'primary_image_snapshot' => $product?->primaryImage?->image_url ?? 'https://izithrift.local/storage/placeholder.jpg',
+                'line_total' => $feeCalc['item_subtotal'],
+                'condition_snapshot' => Str::limit($conditionVal, 25, ''),
+                'defect_info_snapshot' => $defectInfoSnapshot,
+                'primary_image_snapshot' => Str::limit($primaryImageUrl, 500, ''),
             ]);
 
             // 8. Create mock Payment record
             Payment::create([
-                'payment_reference' => 'REF-AUC-' . strtoupper(Str::random(10)),
+                'payment_reference' => 'REF-AUC-' . strtoupper(Str::random(12)),
                 'order_id' => $order->id,
                 'payer_id' => $winnerId,
                 'amount' => $order->total_amount,
@@ -211,7 +294,7 @@ class AuctionLifecycleService
                 'user_id' => $winnerId,
                 'type' => 'AUCTION_WON',
                 'title' => 'Chúc mừng! Bạn đã thắng phiên đấu giá',
-                'body' => "Bạn đã thắng phiên #{$auction->auction_code} với mức giá " . number_format((float) $auction->current_highest_bid, 0, ',', '.') . "đ. Vui lòng hoàn tất thanh toán trước khi hết hạn.",
+                'body' => "Bạn đã thắng phiên #{$lockedAuction->auction_code} với mức giá " . number_format($winningPrice, 0, ',', '.') . "đ. Vui lòng hoàn tất thanh toán trước khi hết hạn.",
                 'target_type' => 'orders',
                 'target_id' => $order->id,
                 'deep_link_route' => "/buyer/orders/{$order->id}",
@@ -219,10 +302,10 @@ class AuctionLifecycleService
             ]);
 
             Notification::create([
-                'user_id' => $auction->seller_id,
+                'user_id' => $lockedAuction->seller_id,
                 'type' => 'AUCTION_COMPLETED',
                 'title' => 'Phiên đấu giá của bạn đã có người thắng',
-                'body' => "Phiên đấu giá #{$auction->auction_code} đã hoàn tất với mức giá " . number_format((float) $auction->current_highest_bid, 0, ',', '.') . "đ. Đơn hàng đang chờ người mua thanh toán.",
+                'body' => "Phiên đấu giá #{$lockedAuction->auction_code} đã hoàn tất với mức giá " . number_format($winningPrice, 0, ',', '.') . "đ. Đơn hàng đang chờ người mua thanh toán.",
                 'target_type' => 'orders',
                 'target_id' => $order->id,
                 'deep_link_route' => "/seller/orders/{$order->id}",
@@ -230,7 +313,7 @@ class AuctionLifecycleService
             ]);
 
             $freshOrder = $order->fresh(['items', 'payments']);
-            $freshAuction = $auction->fresh(['winner.profile', 'leadingBidder.profile']);
+            $freshAuction = $lockedAuction->fresh(['winner.profile', 'leadingBidder.profile']);
             $freshAuction->setRelation('order', $freshOrder);
 
             return [
@@ -241,13 +324,13 @@ class AuctionLifecycleService
     }
 
     /**
-     * Idempotently finalize a single expired LIVE auction on demand with pessimistic row-locking.
+     * Idempotently finalize a single expired LIVE auction on demand with pessimistic row-locking and UTC checks.
      */
     public function finalizeIfExpired(int $auctionId, ?User $triggeredBy = null): ?Auction
     {
         return DB::transaction(function () use ($auctionId, $triggeredBy) {
             /** @var Auction|null $auction */
-            $auction = Auction::with(['product.primaryImage', 'winner', 'seller'])
+            $auction = Auction::with(['product.primaryImage', 'product.images', 'winner', 'seller'])
                 ->where('id', $auctionId)
                 ->lockForUpdate()
                 ->first();
@@ -256,11 +339,13 @@ class AuctionLifecycleService
                 return null;
             }
 
+            $nowUtc = Carbon::now('UTC');
+            $endsAtUtc = $auction->auction_ends_at?->copy()->utc();
             $status = $auction->status instanceof AuctionStatus
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            if ($status !== 'LIVE' || ! $auction->auction_ends_at || $auction->auction_ends_at->gt(now())) {
+            if ($status !== 'LIVE' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
                 return $auction;
             }
 
@@ -268,6 +353,8 @@ class AuctionLifecycleService
 
             $hasWinner = ((int) $auction->bid_count > 0
                 && $auction->leading_bidder_id !== null
+                && (int) $auction->leading_bidder_id !== (int) $auction->seller_id
+                && (float) $auction->current_highest_bid > 0
                 && (float) $auction->current_highest_bid >= (float) ($auction->reserve_price ?? $auction->starting_price));
 
             if ($hasWinner) {
@@ -278,7 +365,7 @@ class AuctionLifecycleService
 
             $auction->update([
                 'status' => AuctionStatus::ENDED_UNSOLD,
-                'closed_at' => now(),
+                'closed_at' => $nowUtc,
             ]);
 
             $lockedProduct = Product::where('id', $auction->product_id)
@@ -371,16 +458,17 @@ class AuctionLifecycleService
                 'price' => $startingPrice,
             ]);
 
-            // Determine schedule
+            // Determine schedule in UTC
+            $nowUtc = Carbon::now('UTC');
             $startsAt = !empty($data['auction_starts_at'])
-                ? Carbon::parse($data['auction_starts_at'])
-                : ($session?->starts_at ?? now());
+                ? Carbon::parse($data['auction_starts_at'])->utc()
+                : ($session?->starts_at?->copy()->utc() ?? $nowUtc);
 
             $endsAt = !empty($data['auction_ends_at'])
-                ? Carbon::parse($data['auction_ends_at'])
-                : ($session?->ends_at ?? now()->addHours(24));
+                ? Carbon::parse($data['auction_ends_at'])->utc()
+                : ($session?->ends_at?->copy()->utc() ?? $nowUtc->copy()->addHours(24));
 
-            $newStatus = (now()->gte($startsAt) && now()->lt($endsAt))
+            $newStatus = ($nowUtc->gte($startsAt) && $nowUtc->lt($endsAt))
                 ? AuctionStatus::LIVE
                 : AuctionStatus::SCHEDULED;
 
@@ -431,8 +519,9 @@ class AuctionLifecycleService
      */
     public function openDueScheduledAuctions(?User $triggeredBy = null): array
     {
+        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
         $dueAuctionIds = Auction::where('status', AuctionStatus::SCHEDULED)
-            ->where('auction_starts_at', '<=', now())
+            ->where('auction_starts_at', '<=', $nowUtcIso)
             ->pluck('id')
             ->toArray();
 
@@ -450,11 +539,13 @@ class AuctionLifecycleService
                     return;
                 }
 
+                $nowUtc = Carbon::now('UTC');
+                $startsAtUtc = $auction->auction_starts_at?->copy()->utc();
                 $status = $auction->status instanceof AuctionStatus
                     ? $auction->status->value
                     : (string) $auction->status;
 
-                if ($status !== 'SCHEDULED' || $auction->auction_starts_at->gt(now())) {
+                if ($status !== 'SCHEDULED' || ! $startsAtUtc || $nowUtc->lt($startsAtUtc)) {
                     return;
                 }
 
@@ -496,12 +587,13 @@ class AuctionLifecycleService
     }
 
     /**
-     * Batch close live auctions that have reached auction_ends_at (FOR UPDATE SKIP LOCKED).
+     * Batch close live auctions that have reached auction_ends_at (UTC + FOR UPDATE SKIP LOCKED).
      */
     public function closeExpiredLiveAuctions(?User $triggeredBy = null): array
     {
+        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
         $expiredAuctionIds = Auction::where('status', AuctionStatus::LIVE)
-            ->where('auction_ends_at', '<=', now())
+            ->where('auction_ends_at', '<=', $nowUtcIso)
             ->pluck('id')
             ->toArray();
 
@@ -511,7 +603,7 @@ class AuctionLifecycleService
         foreach ($expiredAuctionIds as $id) {
             DB::transaction(function () use ($id, $triggeredBy, &$completedIds, &$unsoldIds) {
                 /** @var Auction|null $auction */
-                $auction = Auction::with(['product.primaryImage', 'winner', 'seller'])
+                $auction = Auction::with(['product.primaryImage', 'product.images', 'winner', 'seller'])
                     ->where('id', $id)
                     ->lock('FOR UPDATE SKIP LOCKED')
                     ->first();
@@ -520,11 +612,13 @@ class AuctionLifecycleService
                     return;
                 }
 
+                $nowUtc = Carbon::now('UTC');
+                $endsAtUtc = $auction->auction_ends_at?->copy()->utc();
                 $status = $auction->status instanceof AuctionStatus
                     ? $auction->status->value
                     : (string) $auction->status;
 
-                if ($status !== 'LIVE' || ! $auction->auction_ends_at || $auction->auction_ends_at->gt(now())) {
+                if ($status !== 'LIVE' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
                     return;
                 }
 
@@ -532,6 +626,8 @@ class AuctionLifecycleService
 
                 $hasWinner = ((int) $auction->bid_count > 0
                     && $auction->leading_bidder_id !== null
+                    && (int) $auction->leading_bidder_id !== (int) $auction->seller_id
+                    && (float) $auction->current_highest_bid > 0
                     && (float) $auction->current_highest_bid >= (float) ($auction->reserve_price ?? $auction->starting_price));
 
                 if ($hasWinner) {
@@ -540,7 +636,7 @@ class AuctionLifecycleService
                 } else {
                     $auction->update([
                         'status' => AuctionStatus::ENDED_UNSOLD,
-                        'closed_at' => now(),
+                        'closed_at' => $nowUtc,
                     ]);
 
                     $lockedProduct = Product::where('id', $auction->product_id)
@@ -626,10 +722,11 @@ class AuctionLifecycleService
 
             $oldStatus = $auction->status->value;
 
+            $nowUtc = Carbon::now('UTC');
             $auction->update([
                 'status' => AuctionStatus::CANCELLED,
                 'cancel_reason' => $reason,
-                'closed_at' => now(),
+                'closed_at' => $nowUtc,
             ]);
 
             // Restore product to APPROVED so it's not permanently stuck
@@ -648,7 +745,7 @@ class AuctionLifecycleService
                 targetId: $auction->id,
                 reason: $reason,
                 oldValues: ['status' => $oldStatus],
-                newValues: ['status' => 'CANCELLED', 'closed_at' => now()->toIso8601String()],
+                newValues: ['status' => 'CANCELLED', 'closed_at' => $nowUtc->toIso8601String()],
                 ipAddress: request()?->ip() ?? '127.0.0.1'
             );
 

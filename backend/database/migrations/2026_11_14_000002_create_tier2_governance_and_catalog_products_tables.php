@@ -96,9 +96,9 @@ return new class extends Migration
             ],
             [
                 'key' => 'anti_sniping_trigger_window_demo_sec',
-                'value' => '30',
+                'value' => '10',
                 'value_type' => 'INTEGER',
-                'description' => 'Khung giờ kích hoạt Anti-sniping Demo Mode (30 giây cuối theo ADR-05)',
+                'description' => 'Khung giờ kích hoạt Anti-sniping Demo Mode (10 giây cuối theo ADR-05)',
                 'updated_at' => now(),
             ],
             [

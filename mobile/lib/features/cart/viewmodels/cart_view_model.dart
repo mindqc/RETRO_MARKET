@@ -49,11 +49,12 @@ class CartViewModel extends BaseViewModel<CartModel> {
   void _ensureInitialized(CartModel current) {
     for (final group in current.sellerGroups) {
       for (final item in group.items) {
+        final effectiveSelected = item.effectiveIsSelected;
         if (!_persistedSelection.containsKey(item.id)) {
-          _persistedSelection[item.id] = item.isSelected;
+          _persistedSelection[item.id] = effectiveSelected;
         }
         if (!_desiredSelection.containsKey(item.id)) {
-          _desiredSelection[item.id] = item.isSelected;
+          _desiredSelection[item.id] = effectiveSelected;
         }
       }
     }
@@ -66,7 +67,22 @@ class CartViewModel extends BaseViewModel<CartModel> {
     }
     await runCatching(
       () async {
-        final cart = await repository.fetchCart();
+        final rawCart = await repository.fetchCart();
+        final List<int> soldOutSelectedIdsToUncheck = [];
+        final normalizedGroups = rawCart.sellerGroups.map((group) {
+          final normalizedItems = group.items.map((item) {
+            if (item.isSoldOut || !item.isSelectable) {
+              if (item.isSelected) {
+                soldOutSelectedIdsToUncheck.add(item.id);
+              }
+              return item.copyWith(isAvailable: false, isSelected: false);
+            }
+            return item;
+          }).toList();
+          return group.copyWith(items: normalizedItems);
+        }).toList();
+        final cart = rawCart.copyWith(sellerGroups: normalizedGroups);
+
         _persistedSelection.clear();
         _desiredSelection.clear();
         _inFlightItemIds.clear();
@@ -75,10 +91,25 @@ class CartViewModel extends BaseViewModel<CartModel> {
         _selectionErrorMessage = null;
         for (final group in cart.sellerGroups) {
           for (final item in group.items) {
-            _persistedSelection[item.id] = item.isSelected;
-            _desiredSelection[item.id] = item.isSelected;
+            final effectiveSelected = item.effectiveIsSelected;
+            _persistedSelection[item.id] = effectiveSelected;
+            _desiredSelection[item.id] = effectiveSelected;
           }
         }
+
+        // Best-effort sync to uncheck any sold-out item that was still marked selected on server
+        for (final itemId in soldOutSelectedIdsToUncheck) {
+          unawaited(
+            repository
+                .updateCartItemSelection(
+                  cartItemId: itemId,
+                  isSelected: false,
+                )
+                .then<void>((_) {})
+                .catchError((_) {}),
+          );
+        }
+
         return cart;
       },
       isEmpty: (cart) => cart.isEmpty,
@@ -97,7 +128,9 @@ class CartViewModel extends BaseViewModel<CartModel> {
     final updatedGroups = current.sellerGroups.map((group) {
       final updatedItems = group.items.map((item) {
         if (item.id == cartItemId) {
-          if (!item.isAvailable) return item;
+          if (!item.isSelectable) {
+            return item.copyWith(isSelected: false, isAvailable: false);
+          }
           targetSelection = !item.isSelected;
           return item.copyWith(isSelected: targetSelection!);
         }
@@ -128,12 +161,16 @@ class CartViewModel extends BaseViewModel<CartModel> {
     if (groupIndex == -1) return;
 
     final matchGroup = current.sellerGroups[groupIndex];
+    if (!matchGroup.hasAvailableItems) return;
+
     final targetSelection = !matchGroup.isAllSelected;
 
     final updatedGroups = current.sellerGroups.map((group) {
       if (group.sellerId == sellerId) {
         final updatedItems = group.items.map((item) {
-          if (!item.isAvailable) return item;
+          if (!item.isSelectable) {
+            return item.copyWith(isSelected: false, isAvailable: false);
+          }
           return item.copyWith(isSelected: targetSelection);
         }).toList();
         return group.copyWith(items: updatedItems);
@@ -148,7 +185,7 @@ class CartViewModel extends BaseViewModel<CartModel> {
     for (final group in current.sellerGroups) {
       if (group.sellerId == sellerId) {
         for (final item in group.items) {
-          if (item.isAvailable && item.isSelected != targetSelection) {
+          if (item.isSelectable && item.isSelected != targetSelection) {
             _desiredSelection[item.id] = targetSelection;
             _syncItem(item.id);
           }
@@ -160,14 +197,16 @@ class CartViewModel extends BaseViewModel<CartModel> {
   /// Toggles selection across all seller groups in the cart and persists
   void toggleSelectAll() {
     final current = state.data;
-    if (current == null) return;
+    if (current == null || !current.hasAvailableItems) return;
 
     _ensureInitialized(current);
 
     final targetSelection = !current.isAllSelected;
     final updatedGroups = current.sellerGroups.map((group) {
       final updatedItems = group.items.map((item) {
-        if (!item.isAvailable) return item;
+        if (!item.isSelectable) {
+          return item.copyWith(isSelected: false, isAvailable: false);
+        }
         return item.copyWith(isSelected: targetSelection);
       }).toList();
       return group.copyWith(items: updatedItems);
@@ -179,7 +218,7 @@ class CartViewModel extends BaseViewModel<CartModel> {
     // Sync affected items whose selection actually changed
     for (final group in current.sellerGroups) {
       for (final item in group.items) {
-        if (item.isAvailable && item.isSelected != targetSelection) {
+        if (item.isSelectable && item.isSelected != targetSelection) {
           _desiredSelection[item.id] = targetSelection;
           _syncItem(item.id);
         }
@@ -286,7 +325,7 @@ class CartViewModel extends BaseViewModel<CartModel> {
     if (current != null) {
       for (final group in current.sellerGroups) {
         for (final item in group.items) {
-          if (item.isAvailable) {
+          if (item.isSelectable) {
             final persisted = _persistedSelection[item.id];
             if (persisted == null || persisted != item.isSelected) {
               _selectionErrorMessage =
@@ -327,8 +366,8 @@ class CartViewModel extends BaseViewModel<CartModel> {
       return;
     }
 
-    // Do not exceed available quantity
-    if (newQty > targetItem.availableQuantity) {
+    // Disallow quantity changes on sold-out items or exceeding available stock
+    if (!targetItem.isSelectable || newQty > targetItem.availableQuantity) {
       return;
     }
 

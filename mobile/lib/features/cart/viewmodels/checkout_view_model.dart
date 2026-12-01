@@ -1,12 +1,25 @@
+import 'dart:math';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/error/api_exception.dart';
 import '../../../core/state/base_view_model.dart';
+import '../../../core/utils/safe_json_parser.dart';
 import '../../profile/models/user_address_model.dart';
 import '../models/checkout_preview_model.dart';
 import '../models/payment_session_model.dart';
 import '../repositories/cart_checkout_repository.dart';
+
+class _OutOfStockConflictPayload {
+  final String message;
+  final List<int> productIds;
+
+  const _OutOfStockConflictPayload({
+    required this.message,
+    this.productIds = const [],
+  });
+}
 
 /// ViewModel managing Order Checkout preview, address resolution, and order creation (DEC-04 / M-OR-01).
 class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
@@ -16,6 +29,15 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
   String? orderNote;
   bool isSubmittingOrder = false;
   String? _submitErrorMessage;
+
+  // Idempotency key scoped to the active checkout session / product selection
+  String _idempotencyKey = _generateIdempotencyKey();
+  String? _checkoutContextSignature;
+
+  // Structured state for 409 Conflict / OUT_OF_STOCK responses
+  bool _isOutOfStockConflict = false;
+  String? _outOfStockConflictMessage;
+  List<int> _outOfStockProductIds = const [];
 
   // Stored parameters for reloading preview if address changes
   String _source = 'CART';
@@ -27,6 +49,42 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
 
   @override
   String? get errorMessage => _submitErrorMessage ?? super.errorMessage;
+
+  String get idempotencyKey => _idempotencyKey;
+  bool get isOutOfStockConflict => _isOutOfStockConflict;
+  String? get outOfStockConflictMessage => _outOfStockConflictMessage;
+  List<int> get outOfStockProductIds => _outOfStockProductIds;
+
+  static String _generateIdempotencyKey() {
+    final timestamp = DateTime.now().microsecondsSinceEpoch;
+    final random = Random.secure();
+    final bytes = List<int>.generate(12, (_) => random.nextInt(256));
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return 'ord_${timestamp}_$hex';
+  }
+
+  /// Generates a brand new Idempotency-Key for a new checkout confirmation visit or item change.
+  String resetIdempotencyKey() {
+    _idempotencyKey = _generateIdempotencyKey();
+    return _idempotencyKey;
+  }
+
+  void clearOutOfStockConflict() {
+    _isOutOfStockConflict = false;
+    _outOfStockConflictMessage = null;
+    _outOfStockProductIds = const [];
+  }
+
+  String _buildContextSignature({
+    required String source,
+    List<int>? cartItemIds,
+    int? productId,
+    int? quantity,
+  }) {
+    final normalizedSource = source.trim().toUpperCase();
+    final sortedIds = List<int>.from(cartItemIds ?? const [])..sort();
+    return '$normalizedSource|${sortedIds.join(",")}|${productId ?? ""}|${quantity ?? ""}';
+  }
 
   /// Checks whether the checkout preview has valid order groups, items, and grand total.
   bool get isCheckoutValid {
@@ -49,6 +107,20 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     bool refreshAddressFromServer = false,
   }) async {
     _submitErrorMessage = null;
+    clearOutOfStockConflict();
+
+    final nextSignature = _buildContextSignature(
+      source: source,
+      cartItemIds: cartItemIds,
+      productId: productId,
+      quantity: quantity,
+    );
+    if (_checkoutContextSignature != null &&
+        _checkoutContextSignature != nextSignature) {
+      resetIdempotencyKey();
+    }
+    _checkoutContextSignature = nextSignature;
+
     _source = source;
     _cartItemIds = cartItemIds;
     _productId = productId;
@@ -116,9 +188,69 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     return error.toString();
   }
 
+  _OutOfStockConflictPayload? _parseOutOfStockConflict(Object error) {
+    const defaultMessage =
+        'Rất tiếc, sản phẩm này vừa có người khác mua mất!';
+
+    if (error is ApiException) {
+      if (error.isOutOfStockConflict) {
+        final msg = error.message.trim();
+        return _OutOfStockConflictPayload(
+          message: msg.isNotEmpty ? msg : defaultMessage,
+          productIds: error.outOfStockProductIds,
+        );
+      }
+      return null;
+    }
+
+    if (error is DioException) {
+      final inner = error.error;
+      if (inner is ApiException && inner.isOutOfStockConflict) {
+        final msg = inner.message.trim();
+        return _OutOfStockConflictPayload(
+          message: msg.isNotEmpty ? msg : defaultMessage,
+          productIds: inner.outOfStockProductIds,
+        );
+      }
+
+      final statusCode = error.response?.statusCode;
+      final data = error.response?.data;
+      final String? rawCode = data is Map
+          ? data['error_code']?.toString().trim().toUpperCase()
+          : null;
+      final bool isConflict = statusCode == 409 ||
+          rawCode == 'OUT_OF_STOCK' ||
+          rawCode == 'PRODUCT_OUT_OF_STOCK';
+
+      if (isConflict) {
+        final rawMsg = data is Map ? data['message']?.toString().trim() : null;
+        final List<int> ids = [];
+        if (data is Map && data['out_of_stock_product_ids'] is List) {
+          for (final item in (data['out_of_stock_product_ids'] as List)) {
+            final parsedId = SafeJsonParser.toInt(item);
+            if (parsedId > 0) ids.add(parsedId);
+          }
+        }
+        return _OutOfStockConflictPayload(
+          message: (rawMsg != null && rawMsg.isNotEmpty)
+              ? rawMsg
+              : defaultMessage,
+          productIds: ids,
+        );
+      }
+    }
+
+    return null;
+  }
+
   /// Places the order and returns the Payment session (M-PM-01)
-  Future<PaymentSessionModel?> placeOrder() async {
+  Future<PaymentSessionModel?> placeOrder({String? idempotencyKey}) async {
+    if (isSubmittingOrder) {
+      return null;
+    }
+
     _submitErrorMessage = null;
+    clearOutOfStockConflict();
     final preview = state.data;
 
     if (preview == null ||
@@ -142,6 +274,14 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       return null;
     }
 
+    if (_idempotencyKey.trim().isEmpty) {
+      resetIdempotencyKey();
+    }
+    final effectiveIdempotencyKey =
+        (idempotencyKey != null && idempotencyKey.trim().isNotEmpty)
+            ? idempotencyKey.trim()
+            : _idempotencyKey;
+
     isSubmittingOrder = true;
     notifyListeners();
 
@@ -153,6 +293,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
         quantity: _quantity,
         shippingAddressId: selectedAddress!.id,
         note: orderNote,
+        idempotencyKey: effectiveIdempotencyKey,
       );
 
       isSubmittingOrder = false;
@@ -160,7 +301,15 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       return paymentSession;
     } catch (e) {
       isSubmittingOrder = false;
-      _submitErrorMessage = 'Lỗi khi đặt hàng: ${_extractErrorMessage(e)}';
+      final conflict = _parseOutOfStockConflict(e);
+      if (conflict != null) {
+        _isOutOfStockConflict = true;
+        _outOfStockConflictMessage = conflict.message;
+        _outOfStockProductIds = conflict.productIds;
+        _submitErrorMessage = conflict.message;
+      } else {
+        _submitErrorMessage = 'Lỗi khi đặt hàng: ${_extractErrorMessage(e)}';
+      }
       notifyListeners();
       return null;
     }

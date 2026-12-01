@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Api\V1;
 
 use App\Enums\AuctionStatus;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -29,12 +30,13 @@ class AuctionDetailResource extends JsonResource
             }
         }
 
+        $nowUtc = Carbon::now('UTC');
         $winnerOrderStatus = $linkedOrder
             ? ($linkedOrder->order_status?->value ?? (string) $linkedOrder->order_status)
             : null;
-        $paymentDeadline = $linkedOrder?->payment_expires_at?->toIso8601String();
+        $paymentDeadline = $linkedOrder?->payment_expires_at?->copy()->utc()->toIso8601String();
         $remainingPaymentSeconds = ($linkedOrder && $winnerOrderStatus === 'PENDING_PAYMENT' && $linkedOrder->payment_expires_at !== null)
-            ? max(0, $linkedOrder->payment_expires_at->getTimestamp() - now()->getTimestamp())
+            ? max(0, $linkedOrder->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
 
         return [
@@ -62,7 +64,7 @@ class AuctionDetailResource extends JsonResource
             'last_extended_at' => $this->last_extended_at?->toIso8601String(),
             'closed_early_by_seller' => (bool) $this->closed_early_by_seller,
             'closed_at' => $this->closed_at?->toIso8601String(),
-            'server_time' => now()->toIso8601String(),
+            'server_time' => $nowUtc->toIso8601String(),
             'product' => new ProductDetailResource($this->whenLoaded('product')),
             'session' => $this->whenLoaded('session', function () {
                 return [

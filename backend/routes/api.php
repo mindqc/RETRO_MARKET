@@ -185,10 +185,12 @@ Route::prefix('v1')->group(function () {
             ->middleware('throttle:transactional');
     });
 
-    // Public / Optional-Auth Auction Exploration Routes (placed after /auctions/mine)
+    // Public / Optional-Auth Auction Exploration & On-Demand Settlement Routes (placed after /auctions/mine)
     Route::middleware(['optional.sanctum', 'active.user'])->group(function () {
         Route::get('/auctions', [AuctionController::class, 'index']);
         Route::get('/auctions/{id}', [AuctionController::class, 'show']);
+        Route::post('/auctions/{id}/settle', [AuctionController::class, 'settle'])
+            ->middleware('throttle:transactional');
         Route::get('/auctions/{id}/bids', [AuctionController::class, 'bids']);
     });
 

@@ -32,7 +32,7 @@ class PlatformAndUsersSeeder extends Seeder
             ['key' => 'auto_complete_window_production_sec', 'value' => '86400', 'value_type' => 'INTEGER', 'description' => 'Thời gian tự hoàn tất đơn & giải ngân sau khi giao hàng Production (24 giờ = 86400 giây)'],
             ['key' => 'auto_complete_window_demo_sec', 'value' => '120', 'value_type' => 'INTEGER', 'description' => 'Thời gian tự hoàn tất đơn & giải ngân Demo Mode (2 phút = 120 giây theo ADR-05)'],
             ['key' => 'anti_sniping_trigger_window_production_sec', 'value' => '120', 'value_type' => 'INTEGER', 'description' => 'Khung giờ kích hoạt Anti-sniping trước khi hết phiên Production (2 phút cuối)'],
-            ['key' => 'anti_sniping_trigger_window_demo_sec', 'value' => '30', 'value_type' => 'INTEGER', 'description' => 'Khung giờ kích hoạt Anti-sniping Demo Mode (30 giây cuối theo ADR-05)'],
+            ['key' => 'anti_sniping_trigger_window_demo_sec', 'value' => '10', 'value_type' => 'INTEGER', 'description' => 'Khung giờ kích hoạt Anti-sniping Demo Mode (10 giây cuối theo ADR-05)'],
             ['key' => 'anti_sniping_extend_duration_production_sec', 'value' => '120', 'value_type' => 'INTEGER', 'description' => 'Thời gian gia hạn phiên đấu giá khi có bid phút chót Production (+2 phút)'],
             ['key' => 'anti_sniping_extend_duration_demo_sec', 'value' => '30', 'value_type' => 'INTEGER', 'description' => 'Thời gian gia hạn phiên đấu giá Demo Mode (+30 giây theo ADR-05)'],
         ];

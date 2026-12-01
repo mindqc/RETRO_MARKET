@@ -427,7 +427,9 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(5),
             ),
-            onChanged: (_) => vm.toggleSellerGroupSelection(group.sellerId),
+            onChanged: group.hasAvailableItems
+                ? (_) => vm.toggleSellerGroupSelection(group.sellerId)
+                : null,
           ),
           Expanded(
             child: InkWell(
@@ -497,21 +499,27 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
   }
 
   Widget _buildCartItemTile(CartItemModel item, CartViewModel vm) {
-    return Padding(
+    final bool isSoldOut = item.isSoldOut;
+
+    return Container(
+      key: Key('cart_item_tile_${item.id}'),
+      color: isSoldOut
+          ? AppColors.surfaceWarm.withValues(alpha: 0.45)
+          : Colors.transparent,
       padding: const EdgeInsets.all(12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Checkbox(
             key: Key('checkbox_item_${item.id}'),
-            value: item.isSelected,
+            value: item.effectiveIsSelected,
             activeColor: AppColors.pineDeep,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(5),
             ),
-            onChanged: item.isAvailable
-                ? (_) => vm.toggleItemSelection(item.id)
-                : null,
+            onChanged: isSoldOut
+                ? null
+                : (_) => vm.toggleItemSelection(item.id),
           ),
           _buildProductImage(item),
           const SizedBox(width: 11),
@@ -522,26 +530,31 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
   }
 
   Widget _buildProductImage(CartItemModel item) {
+    final bool isSoldOut = item.isSoldOut;
+
     return Stack(
       children: [
-        ClipRRect(
-          borderRadius: DesignTokens.borderRadiusMd,
-          child: Container(
+        Opacity(
+          opacity: isSoldOut ? 0.55 : 1.0,
+          child: ClipRRect(
+            borderRadius: DesignTokens.borderRadiusMd,
+            child: Container(
               width: 90,
               height: 108,
               color: AppColors.surfaceWarm,
               child: RetroProductImage(
-              imageUrl: item.primaryImageUrl,
-              title: item.title,
-              productId: item.productId,
-              width: 90,
-              height: 108,
-              fit: BoxFit.cover,
-              useStaticPlaceholder: true,
+                imageUrl: item.primaryImageUrl,
+                title: item.title,
+                productId: item.productId,
+                width: 90,
+                height: 108,
+                fit: BoxFit.cover,
+                useStaticPlaceholder: true,
+              ),
             ),
           ),
         ),
-        if (!item.isAvailable)
+        if (isSoldOut)
           Positioned.fill(
             child: Container(
               decoration: BoxDecoration(
@@ -549,14 +562,21 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
                 borderRadius: DesignTokens.borderRadiusMd,
               ),
               alignment: Alignment.center,
-              child: const Text(
-                'HẾT HÀNG',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.priceCrimson,
+                  borderRadius: DesignTokens.borderRadiusFull,
+                ),
+                child: const Text(
+                  'Đã bán hết',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ),
@@ -566,6 +586,8 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
   }
 
   Widget _buildProductInformation(CartItemModel item, CartViewModel vm) {
+    final bool isSoldOut = item.isSoldOut;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -573,17 +595,20 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text(
-                item.title,
-                style: AppTypography.bodySmall.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: item.isAvailable
-                      ? AppColors.textCharcoal
-                      : AppColors.textMuted,
-                  height: 1.35,
+              child: Opacity(
+                opacity: isSoldOut ? 0.55 : 1.0,
+                child: Text(
+                  item.title,
+                  style: AppTypography.bodySmall.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: isSoldOut
+                        ? AppColors.textMuted
+                        : AppColors.textCharcoal,
+                    height: 1.35,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
               ),
             ),
             InkWell(
@@ -602,35 +627,69 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
           ],
         ),
         const SizedBox(height: 6),
-        ConditionBadge(condition: item.condition, isCompact: true),
+        Wrap(
+          spacing: 6,
+          runSpacing: 5,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Opacity(
+              opacity: isSoldOut ? 0.55 : 1.0,
+              child: ConditionBadge(condition: item.condition, isCompact: true),
+            ),
+            if (isSoldOut)
+              Container(
+                key: Key('badge_sold_out_item_${item.id}'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.priceCrimsonSoft,
+                  borderRadius: DesignTokens.borderRadiusFull,
+                  border: Border.all(color: AppColors.priceCrimsonBorder),
+                ),
+                child: const Text(
+                  'Đã bán hết',
+                  style: TextStyle(
+                    color: AppColors.priceCrimson,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
+        ),
         const SizedBox(height: 7),
-        Text(
-          VndFormatter.format(item.unitPrice),
-          style: AppTypography.priceSmall.copyWith(
-            color: AppColors.priceCrimson,
-            fontSize: 15.5,
+        Opacity(
+          opacity: isSoldOut ? 0.55 : 1.0,
+          child: Text(
+            VndFormatter.format(item.unitPrice),
+            style: AppTypography.priceSmall.copyWith(
+              color: isSoldOut ? AppColors.textMuted : AppColors.priceCrimson,
+              fontSize: 15.5,
+              decoration: isSoldOut ? TextDecoration.lineThrough : null,
+            ),
           ),
         ),
         const SizedBox(height: 8),
         Row(
           children: [
-            _buildQuantityStepper(item, vm),
+            Opacity(
+              opacity: isSoldOut ? 0.45 : 1.0,
+              child: _buildQuantityStepper(item, vm),
+            ),
             const Spacer(),
             Flexible(
               child: Text(
-                item.isAvailable
-                    ? 'Kho: ${item.availableQuantity}'
-                    : 'Không khả dụng',
+                isSoldOut
+                    ? 'Không thể chọn mua'
+                    : 'Kho: ${item.availableQuantity}',
                 textAlign: TextAlign.end,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppTypography.caption.copyWith(
                   fontSize: 10.5,
-                  color: item.isAvailable
-                      ? AppColors.textMuted
-                      : AppColors.priceCrimson,
-                  fontWeight:
-                      item.isAvailable ? FontWeight.w500 : FontWeight.w700,
+                  color: isSoldOut
+                      ? AppColors.priceCrimson
+                      : AppColors.textMuted,
+                  fontWeight: isSoldOut ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
             ),
@@ -641,8 +700,10 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
   }
 
   Widget _buildQuantityStepper(CartItemModel item, CartViewModel vm) {
+    final bool isSoldOut = item.isSoldOut;
+    final canDecrement = !isSoldOut;
     final canIncrement =
-        item.isAvailable && item.quantity < item.availableQuantity;
+        !isSoldOut && item.quantity < item.availableQuantity;
 
     return Container(
       decoration: BoxDecoration(
@@ -656,20 +717,24 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
           InkWell(
             key: Key('btn_qty_minus_${item.id}'),
             borderRadius: DesignTokens.borderRadiusFull,
-            onTap: () {
-              if (item.quantity == 1) {
-                _confirmRemoveItem(item, vm);
-              } else {
-                vm.updateQuantity(item.id, item.quantity - 1);
-              }
-            },
-            child: const SizedBox(
+            onTap: canDecrement
+                ? () {
+                    if (item.quantity == 1) {
+                      _confirmRemoveItem(item, vm);
+                    } else {
+                      vm.updateQuantity(item.id, item.quantity - 1);
+                    }
+                  }
+                : null,
+            child: SizedBox(
               width: 32,
               height: 32,
               child: Icon(
                 Icons.remove_rounded,
                 size: 15,
-                color: AppColors.pineDeep,
+                color: canDecrement
+                    ? AppColors.pineDeep
+                    : AppColors.textMuted.withValues(alpha: 0.35),
               ),
             ),
           ),
@@ -805,7 +870,9 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(5),
               ),
-              onChanged: (_) => vm.toggleSelectAll(),
+              onChanged: cart.hasAvailableItems
+                  ? (_) => vm.toggleSelectAll()
+                  : null,
             ),
             const Text(
               'Tất cả',
@@ -885,8 +952,9 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
                               'source': 'CART',
                               'cartItemIds': selectedIds,
                             },
-                          ).then((_) {
-                            if (mounted) {
+                          ).then((result) {
+                            if (mounted &&
+                                result != 'OUT_OF_STOCK_REFRESHED') {
                               ref
                                   .read(cartViewModelProvider)
                                   .loadCart(silent: true);

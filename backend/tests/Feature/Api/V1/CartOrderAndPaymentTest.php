@@ -337,16 +337,22 @@ class CartOrderAndPaymentTest extends TestCase
             $this->assertEquals('PRODUCT_OUT_OF_STOCK', $cartFailResponse->json('error_code'));
             $this->assertEquals('Sản phẩm đã bán hết', $cartFailResponse->json('message'));
 
-            // Buyer 2 tries to purchase the same product -> 422 PRODUCT_OUT_OF_STOCK ("Sản phẩm đã bán hết")
+            // Buyer 2 tries to purchase the same product -> 409 OUT_OF_STOCK
+            auth()->forgetGuards();
             $failResponse = $this->withHeader('Authorization', "Bearer {$token2}")
                 ->postJson('/api/v1/orders', [
                     'source' => 'BUY_NOW',
                     'product_id' => $product->id,
                     'quantity' => 1,
                 ]);
-            $failResponse->assertStatus(422);
-            $this->assertEquals('PRODUCT_OUT_OF_STOCK', $failResponse->json('error_code'));
-            $this->assertEquals('Sản phẩm đã bán hết', $failResponse->json('message'));
+            $failResponse->assertStatus(409);
+            $this->assertEquals('OUT_OF_STOCK', $failResponse->json('error_code'));
+            $this->assertEquals(
+                "Rất tiếc, sản phẩm {$product->title} vừa có người khác mua mất!",
+                $failResponse->json('message')
+            );
+            $this->assertEquals([$product->id], $failResponse->json('out_of_stock_product_ids'));
+            auth()->forgetGuards();
 
             // Buyer 1 cancels the pending order -> stock restores to 1 and status returns to APPROVED
             $cancelResponse = $this->withHeader('Authorization', "Bearer {$token1}")

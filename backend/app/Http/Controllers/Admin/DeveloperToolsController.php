@@ -77,7 +77,7 @@ class DeveloperToolsController extends Controller
             'auction_payment_prod' => $this->configService->get('auction_payment_window_production_sec', 1800),
             'auto_complete_demo' => $this->configService->get('auto_complete_window_demo_sec', 120),
             'auto_complete_prod' => $this->configService->get('auto_complete_window_production_sec', 86400),
-            'anti_sniping_demo' => $this->configService->get('anti_sniping_trigger_window_demo_sec', 30),
+            'anti_sniping_demo' => $this->configService->get('anti_sniping_trigger_window_demo_sec', 10),
             'anti_sniping_prod' => $this->configService->get('anti_sniping_trigger_window_production_sec', 120),
         ];
 

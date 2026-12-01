@@ -5,6 +5,7 @@ namespace App\Services\Governance;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Models\PlatformSetting;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -157,12 +158,12 @@ class PlatformConfigService
     }
 
     /**
-     * Anti-sniping trigger window in seconds (Production: 120s, Demo: 30s).
+     * Anti-sniping trigger window in seconds (Production: 120s, Demo: 10s).
      */
     public function antiSnipingWindowSeconds(): int
     {
         return $this->isDemoMode()
-            ? (int) $this->get('anti_sniping_trigger_window_demo_sec', 30)
+            ? (int) $this->get('anti_sniping_trigger_window_demo_sec', 10)
             : (int) $this->get('anti_sniping_trigger_window_production_sec', 120);
     }
 
@@ -182,7 +183,7 @@ class PlatformConfigService
     public function getPublicBootstrapConfig(): array
     {
         return [
-            'server_time' => now()->toIso8601String(),
+            'server_time' => Carbon::now('UTC')->toIso8601String(),
             'demo_mode' => $this->isDemoMode(),
             'protection_fee_rate' => $this->protectionFeeRate(),
             'protection_fixed_fee' => $this->protectionFixedFee(),

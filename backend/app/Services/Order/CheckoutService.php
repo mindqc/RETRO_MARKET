@@ -2,15 +2,19 @@
 
 namespace App\Services\Order;
 
+use App\Enums\AuctionStatus;
 use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\ProductStatus;
+use App\Exceptions\CheckoutOutOfStockException;
+use App\Exceptions\IdempotencyConflictException;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\ProductOutOfStockException;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Exceptions\SelfTransactionForbiddenException;
+use App\Models\Auction;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Order;
@@ -20,6 +24,9 @@ use App\Models\Product;
 use App\Models\User;
 use App\Models\UserAddress;
 use App\Services\Governance\PlatformConfigService;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -227,15 +234,91 @@ class CheckoutService
     }
 
     /**
-     * Place order with pessimistic row-locking on products (OF-02 / BR-OR-01 / BR-OR-02).
+     * Short-term idempotency cache retention window (in minutes).
+     */
+    protected const IDEMPOTENCY_TTL_MINUTES = 15;
+
+    /**
+     * Place order with pessimistic row-locking on products and Idempotency-Key deduplication (OF-02 / BR-OR-01 / BR-OR-02).
      *
      * @throws ValidationException
      * @throws RolePermissionDeniedException
      * @throws SelfTransactionForbiddenException
      * @throws InvalidStateTransitionException
-     * @throws ProductOutOfStockException
+     * @throws CheckoutOutOfStockException
+     * @throws IdempotencyConflictException
      */
-    public function placeOrder(User $buyer, array $payload): array
+    public function placeOrder(User $buyer, array $payload, ?string $idempotencyKey = null): array
+    {
+        $cleanKey = $this->normalizeIdempotencyKey($idempotencyKey);
+        if ($cleanKey === null) {
+            $result = $this->executePlaceOrderTransaction($buyer, $payload);
+            $result['idempotent_replay'] = false;
+
+            return $result;
+        }
+
+        $keyHash = hash('sha256', $cleanKey);
+        $resultCacheKey = "checkout:idempotency:result:{$buyer->id}:{$keyHash}";
+        $lockCacheKey = "checkout:idempotency:lock:{$buyer->id}:{$keyHash}";
+
+        // Fast-path: return already created order if this user recently succeeded with the same key
+        $cachedResult = $this->resolveCachedIdempotentResult($buyer, $resultCacheKey);
+        if ($cachedResult !== null) {
+            return $cachedResult;
+        }
+
+        $cacheStore = Cache::getStore();
+        if ($cacheStore instanceof LockProvider) {
+            $lock = Cache::lock($lockCacheKey, 15);
+            try {
+                $lock->block(10);
+            } catch (LockTimeoutException $e) {
+                $afterWaitResult = $this->resolveCachedIdempotentResult($buyer, $resultCacheKey);
+                if ($afterWaitResult !== null) {
+                    return $afterWaitResult;
+                }
+
+                throw new IdempotencyConflictException(
+                    'Yêu cầu đặt hàng với mã định danh này đang được xử lý. Vui lòng đợi trong giây lát.'
+                );
+            }
+
+            try {
+                // Double-check after acquiring lock in case an in-flight duplicate just committed
+                $recheckedResult = $this->resolveCachedIdempotentResult($buyer, $resultCacheKey);
+                if ($recheckedResult !== null) {
+                    return $recheckedResult;
+                }
+
+                $result = $this->executePlaceOrderTransaction($buyer, $payload);
+                $this->storeIdempotentResult($buyer, $resultCacheKey, $result);
+                $result['idempotent_replay'] = false;
+
+                return $result;
+            } finally {
+                $lock->release();
+            }
+        }
+
+        // Fallback if cache driver does not support atomic locks
+        $result = $this->executePlaceOrderTransaction($buyer, $payload);
+        $this->storeIdempotentResult($buyer, $resultCacheKey, $result);
+        $result['idempotent_replay'] = false;
+
+        return $result;
+    }
+
+    /**
+     * Execute the full stock verification, stock deduction, and order creation atomically inside DB::transaction.
+     *
+     * @throws ValidationException
+     * @throws RolePermissionDeniedException
+     * @throws SelfTransactionForbiddenException
+     * @throws InvalidStateTransitionException
+     * @throws CheckoutOutOfStockException
+     */
+    protected function executePlaceOrderTransaction(User $buyer, array $payload): array
     {
         return DB::transaction(function () use ($buyer, $payload) {
             $source = strtoupper($payload['source'] ?? 'CART');
@@ -250,7 +333,7 @@ class CheckoutService
                         'address_id' => ['Địa chỉ nhận hàng đã chọn không tồn tại.'],
                     ]);
                 }
-                if ($address->user_id !== $buyer->id) {
+                if ((int) $address->user_id !== (int) $buyer->id) {
                     throw new RolePermissionDeniedException('Bạn không có quyền sử dụng địa chỉ nhận hàng của tài khoản khác.');
                 }
             } else {
@@ -300,57 +383,109 @@ class CheckoutService
                 }
 
                 foreach ($cartItems as $ci) {
-                    $requestedQuantities[$ci->product_id] = ($requestedQuantities[$ci->product_id] ?? 0) + max(1, (int) $ci->quantity);
+                    $pid = (int) $ci->product_id;
+                    $requestedQuantities[$pid] = ($requestedQuantities[$pid] ?? 0) + max(1, (int) $ci->quantity);
                 }
             }
 
             // 3. Pessimistic Row Lock Ordered by Product ID ASC to prevent Deadlocks (OF-02)
-            $productIds = array_keys($requestedQuantities);
-            sort($productIds);
+            $productIds = array_map('intval', array_keys($requestedQuantities));
+            sort($productIds, SORT_NUMERIC);
 
             /** @var \Illuminate\Database\Eloquent\Collection<int, Product> $products */
             $products = Product::whereIn('id', $productIds)
-                ->with(['primaryImage'])
-                ->orderBy('id', 'asc')
+                ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
 
-            // 4. Verify Stock & Business Invariants
-            foreach ($requestedQuantities as $pid => $qty) {
+            $products->load('primaryImage');
+
+            // Check if any requested product is currently locked by a SCHEDULED or LIVE auction
+            $auctionLockedProductIds = Auction::whereIn('product_id', $productIds)
+                ->whereIn('status', [AuctionStatus::SCHEDULED, AuctionStatus::LIVE])
+                ->pluck('product_id')
+                ->map(static fn ($id): int => (int) $id)
+                ->all();
+
+            // 4. Verify Stock, SOLD_OUT Status, Active Auction Lock & Business Invariants
+            $outOfStockProductIds = [];
+            $firstOutOfStockTitle = null;
+            $firstOutOfStockIsAuctionLocked = false;
+
+            foreach ($productIds as $pid) {
+                $qty = $requestedQuantities[$pid];
                 /** @var Product|null $product */
                 $product = $products->get($pid);
+
                 if (! $product) {
-                    throw new ProductOutOfStockException("Sản phẩm ID #{$pid} không tồn tại.");
+                    $outOfStockProductIds[] = $pid;
+                    if ($firstOutOfStockTitle === null) {
+                        $firstOutOfStockTitle = "ID #{$pid}";
+                    }
+                    continue;
                 }
 
                 // BR-AC-02: Self transaction forbidden
-                if ($product->seller_id === $buyer->id) {
+                if ((int) $product->seller_id === (int) $buyer->id) {
                     throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
                 }
 
                 $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
-                if ($product->listing_type !== 'FIXED_PRICE') {
-                    throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' là sản phẩm đấu giá, không hỗ trợ đặt mua ngay.");
+                $isLockedByAuction = ($product->listing_type !== 'FIXED_PRICE')
+                    || in_array($pid, $auctionLockedProductIds, true);
+
+                if ($isLockedByAuction) {
+                    $outOfStockProductIds[] = $pid;
+                    if ($firstOutOfStockTitle === null) {
+                        $firstOutOfStockTitle = $product->title;
+                        $firstOutOfStockIsAuctionLocked = true;
+                    }
+                    continue;
                 }
-                if ($status === 'SOLD' || (int) $product->available_quantity <= 0) {
-                    throw new ProductOutOfStockException('Sản phẩm đã bán hết');
+
+                $isSoldOut = in_array($status, ['SOLD', 'SOLD_OUT'], true)
+                    || (int) $product->available_quantity <= 0
+                    || (int) $product->available_quantity < $qty;
+
+                if ($isSoldOut) {
+                    $outOfStockProductIds[] = $pid;
+                    if ($firstOutOfStockTitle === null || $firstOutOfStockIsAuctionLocked) {
+                        $firstOutOfStockTitle = $product->title;
+                        $firstOutOfStockIsAuctionLocked = false;
+                    }
+                    continue;
                 }
+
                 if ($status !== 'APPROVED') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' không còn khả dụng để đặt mua.");
                 }
-
-                if ((int) $product->available_quantity < $qty) {
-                    throw new ProductOutOfStockException("Sản phẩm '{$product->title}' không đủ tồn kho (Còn lại: {$product->available_quantity}, Yêu cầu: {$qty}).");
-                }
             }
 
-            // 5. Decrement Stock & Update Status if Sold Out
-            foreach ($requestedQuantities as $pid => $qty) {
+            if (! empty($outOfStockProductIds)) {
+                $conflictMessage = $firstOutOfStockIsAuctionLocked
+                    ? "Rất tiếc, sản phẩm {$firstOutOfStockTitle} hiện đang được khóa trong phiên đấu giá!"
+                    : "Rất tiếc, sản phẩm {$firstOutOfStockTitle} vừa có người khác mua mất!";
+
+                throw new CheckoutOutOfStockException($conflictMessage, $outOfStockProductIds);
+            }
+
+            // 5. Decrement Stock & Update Status to SOLD if available_quantity reaches 0
+            foreach ($productIds as $pid) {
+                $qty = $requestedQuantities[$pid];
+                /** @var Product $product */
                 $product = $products->get($pid);
-                $newAvailable = max(0, (int) $product->available_quantity - $qty);
+                $newAvailable = (int) $product->available_quantity - $qty;
+
+                if ($newAvailable < 0) {
+                    throw new CheckoutOutOfStockException(
+                        "Rất tiếc, sản phẩm {$product->title} vừa có người khác mua mất!",
+                        [$pid]
+                    );
+                }
+
                 $product->available_quantity = $newAvailable;
-                if ($newAvailable <= 0) {
+                if ($newAvailable === 0) {
                     $product->status = ProductStatus::SOLD;
                 }
                 $product->save();
@@ -360,7 +495,8 @@ class CheckoutService
             $paymentExpiresAt = now()->addMinutes($this->platformConfig->auctionWinnerPaymentDeadlineMinutes());
 
             $bySeller = [];
-            foreach ($requestedQuantities as $pid => $qty) {
+            foreach ($productIds as $pid) {
+                $qty = $requestedQuantities[$pid];
                 $p = $products->get($pid);
                 $bySeller[$p->seller_id][] = ['product' => $p, 'quantity' => $qty];
             }
@@ -436,7 +572,7 @@ class CheckoutService
             // 7. Remove purchased items from cart if source was CART
             if ($source === 'CART' && $cart) {
                 CartItem::where('cart_id', $cart->id)
-                    ->whereIn('product_id', array_keys($requestedQuantities))
+                    ->whereIn('product_id', $productIds)
                     ->delete();
             }
 
@@ -446,5 +582,76 @@ class CheckoutService
                 'orders' => $createdOrders,
             ];
         });
+    }
+
+    /**
+     * Normalize and validate the optional Idempotency-Key header value.
+     */
+    protected function normalizeIdempotencyKey(?string $rawKey): ?string
+    {
+        if ($rawKey === null) {
+            return null;
+        }
+
+        $trimmed = trim($rawKey);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        return mb_substr($trimmed, 0, 128);
+    }
+
+    /**
+     * Persist compact order/payment references in short-term cache scoped to buyer_id.
+     */
+    protected function storeIdempotentResult(User $buyer, string $cacheKey, array $result): void
+    {
+        Cache::put($cacheKey, [
+            'buyer_id' => (int) $buyer->id,
+            'primary_order_id' => (int) $result['order']->id,
+            'primary_payment_id' => (int) $result['payment']->id,
+            'order_ids' => array_values(array_map(static fn (Order $order): int => (int) $order->id, $result['orders'])),
+        ], now()->addMinutes(self::IDEMPOTENCY_TTL_MINUTES));
+    }
+
+    /**
+     * Reload previously created orders & payment for an idempotent replay, enforcing buyer ownership.
+     */
+    protected function resolveCachedIdempotentResult(User $buyer, string $cacheKey): ?array
+    {
+        $cached = Cache::get($cacheKey);
+        if (! is_array($cached) || (int) ($cached['buyer_id'] ?? 0) !== (int) $buyer->id) {
+            return null;
+        }
+
+        $orderIds = array_values(array_filter(array_map('intval', (array) ($cached['order_ids'] ?? []))));
+        $primaryOrderId = (int) ($cached['primary_order_id'] ?? 0);
+        $primaryPaymentId = (int) ($cached['primary_payment_id'] ?? 0);
+
+        if (empty($orderIds) || $primaryOrderId <= 0 || $primaryPaymentId <= 0) {
+            return null;
+        }
+
+        $orders = Order::whereIn('id', $orderIds)
+            ->where('buyer_id', $buyer->id)
+            ->with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment'])
+            ->orderBy('id')
+            ->get();
+
+        $primaryOrder = $orders->firstWhere('id', $primaryOrderId);
+        $primaryPayment = Payment::where('id', $primaryPaymentId)
+            ->where('payer_id', $buyer->id)
+            ->first();
+
+        if (! $primaryOrder || ! $primaryPayment) {
+            return null;
+        }
+
+        return [
+            'order' => $primaryOrder,
+            'payment' => $primaryPayment,
+            'orders' => $orders->all(),
+            'idempotent_replay' => true,
+        ];
     }
 }

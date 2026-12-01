@@ -9,6 +9,7 @@ class ApiException implements Exception {
   final String message;
   final Map<String, List<String>> fieldErrors;
   final Map<String, dynamic>? latestState;
+  final List<int> outOfStockProductIds;
   final DateTime? serverTime;
 
   const ApiException({
@@ -18,11 +19,21 @@ class ApiException implements Exception {
     required this.message,
     this.fieldErrors = const {},
     this.latestState,
+    this.outOfStockProductIds = const [],
     this.serverTime,
   });
 
+  bool get isOutOfStockConflict {
+    final normalized = errorCode?.trim().toUpperCase();
+    return statusCode == 409 ||
+        normalized == 'OUT_OF_STOCK' ||
+        normalized == 'PRODUCT_OUT_OF_STOCK' ||
+        errorCodeEnum == ErrorCodeEnum.outOfStock ||
+        errorCodeEnum == ErrorCodeEnum.productOutOfStock;
+  }
+
   /// Factory constructing ApiException from Backend ApiEnvelope error payload:
-  /// {"success": false, "error_code": "...", "message": "...", "errors": {...}, "latest_state": {...}, "server_time": "..."}
+  /// {"success": false, "error_code": "...", "message": "...", "errors": {...}, "latest_state": {...}, "out_of_stock_product_ids": [...], "server_time": "..."}
   factory ApiException.fromResponse({
     int? statusCode,
     Map<String, dynamic>? data,
@@ -61,6 +72,18 @@ class ApiException implements Exception {
       parsedLatestState = Map<String, dynamic>.from(data['latest_state'] as Map);
     }
 
+    // Extract out_of_stock_product_ids (e.g. for 409 OUT_OF_STOCK)
+    final List<int> parsedOutOfStockIds = [];
+    final rawIds = data['out_of_stock_product_ids'];
+    if (rawIds is List) {
+      for (final item in rawIds) {
+        final id = SafeJsonParser.toInt(item);
+        if (id > 0) {
+          parsedOutOfStockIds.add(id);
+        }
+      }
+    }
+
     final parsedServerTime = SafeJsonParser.toDateTime(data['server_time']);
 
     return ApiException(
@@ -70,6 +93,7 @@ class ApiException implements Exception {
       message: rawMessage,
       fieldErrors: parsedFieldErrors,
       latestState: parsedLatestState,
+      outOfStockProductIds: parsedOutOfStockIds,
       serverTime: parsedServerTime,
     );
   }
