@@ -6,10 +6,12 @@ import '../../../core/router/app_routes.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/product_image_resolver.dart';
+import '../../auctions/repositories/auction_repository.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../../catalog/models/product_summary_model.dart';
 import '../../catalog/repositories/home_catalog_repository.dart';
+import '../models/auction_summary_model.dart';
 import '../models/featured_seller_model.dart';
 import '../models/home_feed_model.dart';
 
@@ -254,12 +256,57 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     }
   }
 
-  /// Builds a coherent demo feed if the backend server is offline during a presentation.
-  HomeFeedModel _buildDemoFallbackFeed() {
+  /// Fetches real live auctions directly from GET /api/v1/auctions (never demo data).
+  Future<List<AuctionSummaryModel>> _fetchRealLiveAuctions() async {
+    try {
+      final currentUserId = ref.read(authViewModelProvider).currentUser?.id;
+      final res = await ref
+          .read(auctionRepositoryProvider)
+          .fetchHubAuctions(
+            tab: 'live',
+            page: 1,
+            perPage: 6,
+            currentUserId: currentUserId,
+          )
+          .timeout(const Duration(seconds: 4));
+      return res.items
+          .map(
+            (card) => AuctionSummaryModel(
+              id: card.id,
+              productId: card.productId,
+              title: card.productTitle,
+              currentBid: card.currentHighestBid > 0
+                  ? card.currentHighestBid
+                  : card.startingPrice,
+              startingPrice: card.startingPrice,
+              bidCount: card.bidCount,
+              watchCount: card.watchCount,
+              startsAt: card.auctionStartsAt,
+              endsAt: card.auctionEndsAt,
+              primaryImageUrl: card.primaryImageUrl,
+              status: card.status,
+              extendedCount: card.extendedCount,
+              isOwner: card.isOwner,
+              sellerDisplayName: card.sellerDisplayName,
+              categoryName: card.categoryName,
+              condition: card.condition,
+            ),
+          )
+          .toList();
+    } catch (_) {
+      return const <AuctionSummaryModel>[];
+    }
+  }
+
+  /// Builds a fallback feed for non-auction sections when GET /api/v1/home is unreachable,
+  /// keeping liveAuctions strictly sourced from real API data (never demo auctions).
+  HomeFeedModel _buildDemoFallbackFeed({
+    List<AuctionSummaryModel> realAuctions = const <AuctionSummaryModel>[],
+  }) {
     final demoStore = ref.read(retroDemoStoreProvider);
     return HomeFeedModel(
       categories: RetroDemoMarketplaceStore.fallbackCategories,
-      liveAuctions: demoStore.demoHomeAuctionSummaries,
+      liveAuctions: realAuctions,
       featuredSellers: RetroDemoMarketplaceStore.fallbackFeaturedSellers,
       latestProducts: demoStore.demoCatalogProducts,
     );
@@ -272,19 +319,22 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     try {
       final feed = await repository.fetchHomeFeed();
       await bannersFuture;
+      final realAuctions = feed.liveAuctions.isNotEmpty
+          ? feed.liveAuctions
+          : await _fetchRealLiveAuctions();
       final isFeedEmpty = feed.categories.isEmpty &&
-          feed.liveAuctions.isEmpty &&
+          realAuctions.isEmpty &&
           feed.featuredSellers.isEmpty &&
           feed.latestProducts.isEmpty;
       if (isFeedEmpty) {
-        setSuccess(_buildDemoFallbackFeed());
+        setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
       } else {
-        setSuccess(feed);
+        setSuccess(feed.copyWith(liveAuctions: realAuctions));
       }
     } catch (_) {
       await bannersFuture;
-      // Graceful demo-compatible fallback when backend API is unreachable
-      setSuccess(_buildDemoFallbackFeed());
+      final realAuctions = await _fetchRealLiveAuctions();
+      setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
     }
   }
 
@@ -296,17 +346,25 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     try {
       final feed = await repository.fetchHomeFeed();
       await bannersFuture;
+      final realAuctions = feed.liveAuctions.isNotEmpty
+          ? feed.liveAuctions
+          : await _fetchRealLiveAuctions();
       final isFeedEmpty = feed.categories.isEmpty &&
-          feed.liveAuctions.isEmpty &&
+          realAuctions.isEmpty &&
           feed.featuredSellers.isEmpty &&
           feed.latestProducts.isEmpty;
-      setSuccess(isFeedEmpty ? _buildDemoFallbackFeed() : feed);
+      setSuccess(
+        isFeedEmpty
+            ? _buildDemoFallbackFeed(realAuctions: realAuctions)
+            : feed.copyWith(liveAuctions: realAuctions),
+      );
     } catch (e) {
       await bannersFuture;
       if (state.data != null) {
         setSuccess(state.data!);
       } else {
-        setSuccess(_buildDemoFallbackFeed());
+        final realAuctions = await _fetchRealLiveAuctions();
+        setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
       }
     }
   }

@@ -37,7 +37,8 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
     await fetchInitial();
   }
 
-  /// Fetches page 1 of current tab with graceful demo fallback if backend is offline
+  /// Fetches page 1 of current tab directly from GET /api/v1/auctions
+  /// without mixing or falling back to demo data.
   Future<void> fetchInitial() async {
     setLoading();
     try {
@@ -49,36 +50,14 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
         currentUserId: currentUserId,
       );
 
-      _items.clear();
-      _items.addAll(res.items);
-
-      if (demoStore != null && (_currentTab == 'all' || _items.length < 3)) {
-        final existingIds = _items.map((e) => e.id).toSet();
-        for (final demo in demoStore!.demoAuctionCardsForTab(_currentTab)) {
-          if (!existingIds.contains(demo.id)) {
-            _items.add(demo);
-          }
-        }
-      }
+      _items
+        ..clear()
+        ..addAll(res.items);
       _paginationMeta = res.meta;
 
       setSuccess(List.unmodifiable(_items));
     } catch (e) {
-      if (demoStore != null) {
-        _items
-          ..clear()
-          ..addAll(demoStore!.demoAuctionCardsForTab(_currentTab));
-        _paginationMeta = PaginationMeta(
-          currentPage: 1,
-          perPage: 12,
-          total: _items.length,
-          lastPage: 1,
-          hasMorePages: false,
-        );
-        setSuccess(List.unmodifiable(_items));
-      } else {
-        setError(e.toString());
-      }
+      setError(e.toString());
     }
   }
 
@@ -122,13 +101,6 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
     _items[idx] = oldItem.copyWith(isWatching: newIsWatching);
     notifyListeners();
 
-    if (demoStore != null && demoStore!.getDemoAuctionDetail(auctionId) != null) {
-      final synced = demoStore!.toggleLocalAuctionRegistration(auctionId);
-      _items[idx] = oldItem.copyWith(isWatching: synced);
-      notifyListeners();
-      return;
-    }
-
     try {
       final actualStatus = await repository.toggleWatch(auctionId);
       if (_items[idx].isWatching != actualStatus) {
@@ -136,26 +108,21 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
         notifyListeners();
       }
     } catch (_) {
-      if (demoStore != null) {
-        demoStore!.toggleLocalAuctionRegistration(auctionId);
-      } else {
-        _items[idx] = oldItem;
-        notifyListeners();
-      }
+      _items[idx] = oldItem;
+      notifyListeners();
     }
   }
 }
 
 /// Riverpod provider for AuctionHubViewModel
-final auctionHubViewModelProvider = ChangeNotifierProvider.autoDispose<AuctionHubViewModel>((ref) {
-  final repo = ref.watch(auctionRepositoryProvider);
-  final authVm = ref.watch(authViewModelProvider);
-  final demoStore = ref.read(retroDemoStoreProvider);
-  final vm = AuctionHubViewModel(
-    repository: repo,
-    currentUserId: authVm.currentUser?.id,
-    demoStore: demoStore,
-  );
-  vm.fetchInitial();
-  return vm;
-});
+final auctionHubViewModelProvider =
+    ChangeNotifierProvider.autoDispose<AuctionHubViewModel>((ref) {
+      final repo = ref.watch(auctionRepositoryProvider);
+      final authVm = ref.watch(authViewModelProvider);
+      final vm = AuctionHubViewModel(
+        repository: repo,
+        currentUserId: authVm.currentUser?.id,
+      );
+      vm.fetchInitial();
+      return vm;
+    });
