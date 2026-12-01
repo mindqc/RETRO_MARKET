@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/error/api_exception.dart';
@@ -7,6 +8,7 @@ import '../../../core/services/lifecycle_polling_controller.dart';
 import '../../../core/services/server_time_service.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
+import '../../engagement/viewmodels/notification_view_model.dart';
 import '../models/auction_detail_model.dart';
 import '../models/outbid_conflict_state_model.dart';
 import '../repositories/auction_repository.dart';
@@ -19,6 +21,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   final int? currentUserId;
   final bool enablePolling;
   final RetroDemoMarketplaceStore? demoStore;
+  final VoidCallback? onAuctionSettled;
 
   static const int maxSettlementRetries = 5;
   static const Duration settlementRetryInterval = Duration(seconds: 2);
@@ -33,6 +36,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   bool _isSettlingAfterExpiry = false;
   bool _settlementFailed = false;
   int _settlementAttemptCount = 0;
+  int _settleRequestSeq = 0;
+  bool _hasNotifiedSettlement = false;
   bool _isDisposed = false;
 
   bool _isSubmittingBid = false;
@@ -40,7 +45,6 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   bool _isRelisting = false;
   bool _justTriggeredAntiSniping = false;
   int _antiSnipingNotificationVersion = 0;
-  bool _isUsingDemoFallback = false;
   OutbidConflictStateModel? _outbidConflict;
   String? _bidErrorMessage;
 
@@ -50,6 +54,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     this.currentUserId,
     this.enablePolling = true,
     this.demoStore,
+    this.onAuctionSettled,
   });
 
   AuctionDetailModel? get auction => _auction;
@@ -61,13 +66,20 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   int get settlementAttemptCount => _settlementAttemptCount;
   bool get justTriggeredAntiSniping => _justTriggeredAntiSniping;
   int get antiSnipingNotificationVersion => _antiSnipingNotificationVersion;
-  bool get isUsingDemoFallback => _isUsingDemoFallback;
+  bool get isUsingDemoFallback => false;
   OutbidConflictStateModel? get outbidConflict => _outbidConflict;
   String? get bidErrorMessage => _bidErrorMessage;
   LifecyclePollingController? get pollingController => _pollingController;
 
+  void _notifyAuctionSettled({bool force = false}) {
+    if (_isDisposed) return;
+    if (!force && _hasNotifiedSettlement) return;
+    _hasNotifiedSettlement = true;
+    onAuctionSettled?.call();
+  }
+
   void _startPolling() {
-    if (!enablePolling || _isDisposed || _isUsingDemoFallback) return;
+    if (!enablePolling || _isDisposed) return;
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(
       const Duration(seconds: 3),
@@ -80,14 +92,14 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     _expiryAutoSettleTimer?.cancel();
     _expiryAutoSettleTimer = null;
 
-    if (_isDisposed || _isUsingDemoFallback || !auction.isLive) return;
+    if (_isDisposed || !auction.isLive) return;
 
     final now = ServerTimeService.instance.now();
     final remaining = auction.auctionEndsAt.difference(now);
 
     if (remaining <= Duration.zero) {
-      if (!_isSettlingAfterExpiry && !_isSettleRequestInFlight && !_settlementFailed) {
-        unawaited(refreshAfterExpiry());
+      if (!_isSettleRequestInFlight && !_settlementFailed) {
+        unawaited(refreshAfterExpiry(retryAttempt: 0, force: true));
       }
       return;
     }
@@ -96,7 +108,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       remaining + const Duration(milliseconds: 120),
       () {
         if (_isDisposed || _auction == null || !_auction!.isLive) return;
-        unawaited(refreshAfterExpiry());
+        unawaited(refreshAfterExpiry(retryAttempt: 0, force: true));
       },
     );
   }
@@ -112,7 +124,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     _pollingController?.pause();
   }
 
-  /// Loads full auction room detail initially and starts polling if live
+  /// Loads full auction room detail directly from GET /api/v1/auctions/{id}
+  /// and starts polling or immediate settlement if already expired.
   Future<void> loadAuction() async {
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
@@ -124,78 +137,74 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     _settlementAttemptCount = 0;
     setLoading();
 
-    final demoAuction = demoStore?.getDemoAuctionDetail(auctionId);
-    if (demoAuction != null) {
-      _isUsingDemoFallback = true;
-      _auction = demoAuction;
-      setSuccess(demoAuction);
-      return;
-    }
-
     try {
       final res = await repository.fetchAuctionDetail(
         auctionId,
         currentUserId: currentUserId,
       );
-      _isUsingDemoFallback = false;
-      final locallyRegistered =
-          demoStore?.isAuctionRegistered(auctionId) ?? false;
-      _auction = locallyRegistered && !res.isWatching
-          ? res.copyWith(isWatching: true)
-          : res;
-      setSuccess(_auction!);
+      if (_isDisposed) return;
+
+      _auction = res;
+      setSuccess(res);
+
+      if (res.isCompleted) {
+        stopPolling();
+        _notifyAuctionSettled();
+        return;
+      }
 
       if (enablePolling && (res.isLive || res.isScheduled)) {
         _startPolling();
-      } else if (!res.isLive && !res.isScheduled) {
+      } else {
         stopPolling();
       }
 
       if (res.isLive) {
-        _scheduleAutoSettlement(_auction!);
+        final now = ServerTimeService.instance.now();
+        if (!res.auctionEndsAt.isAfter(now)) {
+          unawaited(refreshAfterExpiry(retryAttempt: 0, force: true));
+        } else {
+          _scheduleAutoSettlement(res);
+        }
       }
     } catch (e) {
-      final fallback = demoStore?.getDemoAuctionDetail(auctionId);
-      if (fallback != null) {
-        _isUsingDemoFallback = true;
-        _auction = fallback;
-        setSuccess(fallback);
-        return;
-      }
+      if (_isDisposed) return;
       setError(e.toString());
     }
   }
 
   /// Manually retries settlement when the user taps "Tải lại kết quả phiên".
+  /// Never blocked by loading/settling flags.
   Future<void> retrySettlement() {
-    return refreshAfterExpiry(retryAttempt: 0, manual: true);
+    return refreshAfterExpiry(retryAttempt: 0, manual: true, force: true);
   }
 
-  /// Immediately calls settlement when countdown hits zero.
+  /// Immediately calls POST /api/v1/auctions/{id}/settle when countdown hits 00:00:00
+  /// or when the user taps "Tải lại kết quả phiên".
   /// Retries every 2 seconds (up to 5 attempts) if the server still reports LIVE/ACTIVE
   /// due to minor clock drift. Stops loading immediately on ENDED/UNSOLD or API error.
   Future<void> refreshAfterExpiry({
     int retryAttempt = 0,
     bool manual = false,
+    bool force = false,
   }) async {
-    if (_isDisposed || _isUsingDemoFallback) return;
-    if (_isSettleRequestInFlight && !manual) return;
+    if (_isDisposed) return;
+    if (!manual && !force && _isSettleRequestInFlight) return;
 
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
     _expiryAutoSettleTimer?.cancel();
     _expiryAutoSettleTimer = null;
 
-    if (manual || retryAttempt == 0) {
+    final requestSeq = ++_settleRequestSeq;
+
+    if (manual || force || retryAttempt == 0) {
       _settlementFailed = false;
     }
     _settlementAttemptCount = retryAttempt + 1;
     _isSettleRequestInFlight = true;
-
-    if (!_isSettlingAfterExpiry) {
-      _isSettlingAfterExpiry = true;
-      notifyListeners();
-    }
+    _isSettlingAfterExpiry = true;
+    notifyListeners();
 
     try {
       final previous = _auction;
@@ -203,8 +212,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         auctionId,
         currentUserId: currentUserId,
       );
+      if (_isDisposed || requestSeq != _settleRequestSeq) return;
       _isSettleRequestInFlight = false;
-      if (_isDisposed) return;
 
       final endTimeExtended =
           previous != null &&
@@ -225,6 +234,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         _isSettlingAfterExpiry = false;
         _settlementFailed = false;
         stopPolling();
+        _notifyAuctionSettled(force: manual);
         notifyListeners();
         return;
       }
@@ -254,8 +264,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       _settlementFailed = true;
       notifyListeners();
     } catch (_) {
+      if (_isDisposed || requestSeq != _settleRequestSeq) return;
       _isSettleRequestInFlight = false;
-      if (_isDisposed) return;
       _isSettlingAfterExpiry = false;
       _settlementFailed = true;
       notifyListeners();
@@ -264,13 +274,13 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
 
   /// Forces a fresh GET /api/v1/auctions/{id} to synchronize overdue payment cancellation from server.
   Future<void> syncPaymentDeadlineExpiry() async {
-    if (_isDisposed || _isUsingDemoFallback) return;
+    if (_isDisposed) return;
     await _pollAuctionRoom(force: true);
   }
 
   /// Background polling cycle (every 3s) without triggering full screen loading indicator
   Future<void> _pollAuctionRoom({bool force = false}) async {
-    if (_isDisposed || _auction == null || _isUsingDemoFallback) return;
+    if (_isDisposed || _auction == null) return;
     if (_isPollingInFlight && !force) return;
     _isPollingInFlight = true;
     try {
@@ -293,11 +303,12 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       _auction = updated;
       setSuccess(updated);
 
-      // If auction finished, stop polling and clear any settling indicator immediately
+      // If auction finished, stop polling, refresh notifications, and clear settling indicator
       if (updated.isCompleted) {
         _isSettlingAfterExpiry = false;
         _settlementFailed = false;
         stopPolling();
+        _notifyAuctionSettled();
       } else if (updated.isLive) {
         _scheduleAutoSettlement(updated);
       }
@@ -315,38 +326,6 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     _bidErrorMessage = null;
     _outbidConflict = null;
     notifyListeners();
-
-    if (_isUsingDemoFallback && demoStore != null && _auction != null) {
-      if (bidAmount < _auction!.minimumNextBid) {
-        _isSubmittingBid = false;
-        _bidErrorMessage = 'Mức giá phải đạt tối thiểu theo bước giá quy định.';
-        notifyListeners();
-        return false;
-      }
-
-      final previousExtCount = _auction!.extendedCount;
-      final previousEndsAt = _auction!.auctionEndsAt;
-      final updated = demoStore!.placeLocalDemoBid(
-        auctionId: auctionId,
-        bidAmount: bidAmount,
-        bidderId: currentUserId ?? 999,
-      );
-      _isSubmittingBid = false;
-      if (updated != null) {
-        if (updated.extendedCount > previousExtCount ||
-            updated.auctionEndsAt.isAfter(previousEndsAt)) {
-          _justTriggeredAntiSniping = true;
-          _antiSnipingNotificationVersion++;
-        }
-        _auction = updated;
-        setSuccess(updated);
-        notifyListeners();
-        return true;
-      }
-      _bidErrorMessage = 'Không thể đặt giá cho phiên đấu giá này.';
-      notifyListeners();
-      return false;
-    }
 
     try {
       final previousEndsAt = _auction?.auctionEndsAt;
@@ -428,48 +407,25 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     notifyListeners();
   }
 
-  /// Toggles watch / seat reservation status
+  /// Toggles watch / seat reservation status directly via API
   Future<bool> toggleWatch() async {
     if (_auction == null) return false;
     final oldWatching = _auction!.isWatching;
     final newWatching = !oldWatching;
-
-    if (_isUsingDemoFallback && demoStore != null) {
-      final nowRegistered = demoStore!.toggleLocalAuctionRegistration(
-        auctionId,
-      );
-      _auction =
-          demoStore!.getDemoAuctionDetail(auctionId) ??
-          _auction!.copyWith(isWatching: nowRegistered);
-      setSuccess(_auction!);
-      return nowRegistered;
-    }
 
     _auction = _auction!.copyWith(isWatching: newWatching);
     setSuccess(_auction!);
 
     try {
       final actual = await repository.toggleWatch(auctionId);
+      if (_isDisposed) return actual;
       if (_auction!.isWatching != actual) {
         _auction = _auction!.copyWith(isWatching: actual);
         setSuccess(_auction!);
       }
-      if (demoStore != null &&
-          demoStore!.isAuctionRegistered(auctionId) != actual) {
-        demoStore!.toggleLocalAuctionRegistration(auctionId);
-      }
       return actual;
     } catch (_) {
-      if (demoStore != null) {
-        final localStatus = demoStore!.toggleLocalAuctionRegistration(
-          auctionId,
-        );
-        if (_auction!.isWatching != localStatus) {
-          _auction = _auction!.copyWith(isWatching: localStatus);
-          setSuccess(_auction!);
-        }
-        return localStatus;
-      }
+      if (_isDisposed) return oldWatching;
       _auction = _auction!.copyWith(isWatching: oldWatching);
       setSuccess(_auction!);
       return oldWatching;
@@ -489,6 +445,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       _auction = res;
       setSuccess(res);
       stopPolling();
+      if (res.isCompleted) {
+        _notifyAuctionSettled();
+      }
       _isClosingEarly = false;
       notifyListeners();
       return true;
@@ -556,12 +515,15 @@ final liveAuctionViewModelProvider =
     ) {
       final repo = ref.watch(auctionRepositoryProvider);
       final authVm = ref.watch(authViewModelProvider);
-      final demoStore = ref.read(retroDemoStoreProvider);
       final vm = LiveAuctionViewModel(
         auctionId: auctionId,
         repository: repo,
         currentUserId: authVm.currentUser?.id,
-        demoStore: demoStore,
+        onAuctionSettled: () {
+          unawaited(
+            ref.read(notificationViewModelProvider).refreshUnreadCount(),
+          );
+        },
       );
       vm.loadAuction();
       return vm;

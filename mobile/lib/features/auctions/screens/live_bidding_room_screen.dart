@@ -21,6 +21,7 @@ import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../../engagement/models/chat_context_card_model.dart';
 import '../../engagement/repositories/communication_engagement_repository.dart';
+import '../../engagement/viewmodels/notification_view_model.dart';
 import '../../orders/repositories/order_fulfillment_repository.dart';
 import '../models/auction_detail_model.dart';
 import '../viewmodels/live_auction_view_model.dart';
@@ -66,6 +67,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   // Auto-navigate WINNER to payment screen 2 seconds after auction settles
   Timer? _winnerAutoNavTimer;
   int? _autoNavTriggeredForAuctionId;
+  int? _notificationRefreshedForAuctionId;
 
   @override
   void dispose() {
@@ -462,7 +464,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
       int? orderId = auction.winnerOrderId;
 
       if (paymentId == null && orderId == null) {
-        await vm.refreshAfterExpiry();
+        await vm.refreshAfterExpiry(retryAttempt: 0, manual: true, force: true);
         paymentId = vm.auction?.paymentId;
         orderId = vm.auction?.winnerOrderId;
       }
@@ -870,7 +872,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                     _selectedQuickBidStep = null;
                   });
                 }
-                vm.refreshAfterExpiry();
+                unawaited(vm.refreshAfterExpiry(retryAttempt: 0, force: true));
               }
             },
           ),
@@ -1654,9 +1656,26 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     final isCurrentUserLoser =
         !isCurrentUserSeller && participation == 'LOSER';
 
+    if (auction.isCompleted &&
+        _notificationRefreshedForAuctionId != auction.id) {
+      _notificationRefreshedForAuctionId = auction.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(ref.read(notificationViewModelProvider).refreshUnreadCount());
+      });
+    }
+
+    final hasWinnerPaymentTarget =
+        (auction.winnerOrderId != null && auction.winnerOrderId! > 0) ||
+        (auction.paymentId != null && auction.paymentId! > 0);
+    final isWinnerOrderAwaitingPayment =
+        !auction.isWinnerOrderCancelled &&
+        !auction.isWinnerOrderPaid &&
+        (auction.isWinnerOrderPending || hasWinnerPaymentTarget);
+
     final shouldTrackPaymentCountdown =
         auction.isCompleted &&
-        auction.isWinnerOrderPending &&
+        isWinnerOrderAwaitingPayment &&
         (isCurrentUserWinner || isCurrentUserSeller);
     _syncPaymentCountdown(
       vm,
@@ -1675,10 +1694,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     final shouldAutoNavigateWinner =
         auction.isCompleted &&
         isCurrentUserWinner &&
-        auction.isWinnerOrderPending &&
+        isWinnerOrderAwaitingPayment &&
         !isPaymentExpired &&
-        ((auction.winnerOrderId != null && auction.winnerOrderId! > 0) ||
-            (auction.paymentId != null && auction.paymentId! > 0));
+        hasWinnerPaymentTarget;
     _syncWinnerAutoNavigation(
       vm,
       auction,
@@ -1758,7 +1776,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                   height: 48,
                   child: ElevatedButton.icon(
                     key: const Key('btn_reload_settlement'),
-                    onPressed: () => vm.retrySettlement(),
+                    onPressed: () => unawaited(vm.retrySettlement()),
                     icon: const Icon(Icons.refresh_rounded, size: 19),
                     label: Text(
                       'Tải lại kết quả phiên',
@@ -1974,7 +1992,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                   height: 50,
                   child: ElevatedButton.icon(
                     key: const Key('btn_reload_settlement'),
-                    onPressed: () => vm.retrySettlement(),
+                    onPressed: () => unawaited(vm.retrySettlement()),
                     icon: const Icon(Icons.refresh_rounded, color: Colors.white),
                     label: Text(
                       'Tải lại kết quả phiên',

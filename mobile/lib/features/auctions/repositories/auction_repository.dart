@@ -114,8 +114,8 @@ class AuctionRepository {
   }
 
   /// Explicitly settles an expired auction (POST /api/v1/auctions/{id}/settle),
-  /// falling back to GET /api/v1/auctions/{id} if the settle route is not present,
-  /// already settled, or returns a minimal payload without full participation metadata.
+  /// enriching minimal settlement payloads via GET /api/v1/auctions/{id} and
+  /// falling back to GET /api/v1/auctions/{id} on server-side settle errors.
   Future<AuctionDetailModel> settleAuction(
     int auctionId, {
     int? currentUserId,
@@ -133,29 +133,50 @@ class AuctionRepository {
         ServerTimeService.instance.syncWithServer(serverTime);
       }
 
-      final hasAuctionPayload =
-          data['auction'] is Map || SafeJsonParser.toInt(data['id']) > 0;
-      if (!hasAuctionPayload) {
-        return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
+      final hasFullAuctionPayload =
+          data['auction'] is Map ||
+          (SafeJsonParser.toInt(data['id']) > 0 && data['product'] is Map);
+
+      if (hasFullAuctionPayload) {
+        return AuctionDetailModel.fromJson(
+          data,
+          currentUserId: currentUserId,
+        );
       }
 
-      final parsed = AuctionDetailModel.fromJson(
+      // Minimal settlement response (e.g. status, user_participation, winner_order_id,
+      // payment_deadline, remaining_payment_seconds) -> fetch full detail and merge.
+      final settledMeta = AuctionDetailModel.fromJson(
         data,
         currentUserId: currentUserId,
       );
-      if (parsed.id <= 0 ||
-          (data['auction'] == null &&
-              data['product'] == null &&
-              parsed.userParticipation == null)) {
-        return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
-      }
+      final detail = await fetchAuctionDetail(
+        auctionId,
+        currentUserId: currentUserId,
+      );
 
-      return parsed;
+      return detail.copyWith(
+        status: settledMeta.isCompleted ? settledMeta.status : detail.status,
+        userParticipation:
+            settledMeta.userParticipation ?? detail.userParticipation,
+        winnerId: settledMeta.winnerId ?? detail.winnerId,
+        orderId: settledMeta.winnerOrderId ?? detail.winnerOrderId,
+        paymentId: settledMeta.paymentId ?? detail.paymentId,
+        winnerOrderStatus:
+            settledMeta.winnerOrderStatus ?? detail.winnerOrderStatus,
+        paymentDeadlineAt:
+            settledMeta.paymentDeadlineAt ?? detail.paymentDeadlineAt,
+        remainingPaymentSeconds:
+            settledMeta.remainingPaymentSeconds ??
+            detail.remainingPaymentSeconds,
+        finalPrice: settledMeta.finalPrice ?? detail.finalPrice,
+      );
     } on ApiException catch (e) {
       if (e.statusCode == 404 ||
           e.statusCode == 405 ||
           e.statusCode == 409 ||
-          e.statusCode == 422) {
+          e.statusCode == 422 ||
+          (e.statusCode != null && e.statusCode! >= 500)) {
         return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
       }
       rethrow;
