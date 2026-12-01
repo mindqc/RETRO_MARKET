@@ -58,6 +58,26 @@ class Auction extends Model
     }
 
     /**
+     * Alias accessor so callers referencing $auction->end_time resolve auction_ends_at seamlessly.
+     */
+    public function getEndTimeAttribute()
+    {
+        return $this->auction_ends_at;
+    }
+
+    /**
+     * Check whether this auction is currently in an active/open status (LIVE or ACTIVE).
+     */
+    public function isActiveStatus(): bool
+    {
+        $status = $this->status instanceof AuctionStatus
+            ? $this->status->value
+            : (string) $this->status;
+
+        return in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true);
+    }
+
+    /**
      * Calculate minimum valid next bid amount.
      */
     public function minimumNextBidAmount(): float

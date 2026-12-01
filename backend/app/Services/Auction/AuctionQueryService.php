@@ -47,7 +47,7 @@ class AuctionQueryService
 
         // Tab filters
         match ($tab) {
-            'ending_soon' => $query->where('status', AuctionStatus::LIVE)
+            'ending_soon' => $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])
                 ->orderBy('auction_ends_at', 'asc'),
             'upcoming' => $query->where('status', AuctionStatus::SCHEDULED)
                 ->orderBy('auction_starts_at', 'asc'),
@@ -58,7 +58,7 @@ class AuctionQueryService
                 AuctionStatus::ENDED_UNSOLD,
                 AuctionStatus::WINNER_DEFAULTED,
             ])->orderByDesc('closed_at')->orderByDesc('id'),
-            default => $query->where('status', AuctionStatus::LIVE)
+            default => $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])
                 ->orderBy('auction_ends_at', 'asc'),
         };
 
@@ -164,7 +164,7 @@ class AuctionQueryService
      */
     public function getAuctionRoomDetail(int $auctionId, ?User $viewer = null): array
     {
-        $rawAuction = Auction::select(['id', 'status', 'auction_ends_at'])->findOrFail($auctionId);
+        $rawAuction = Auction::select(['id', 'status', 'auction_ends_at', 'winner_id'])->findOrFail($auctionId);
         $rawStatus = $rawAuction->status instanceof AuctionStatus
             ? $rawAuction->status->value
             : (string) $rawAuction->status;
@@ -172,8 +172,18 @@ class AuctionQueryService
         $nowUtc = Carbon::now('UTC');
         $rawEndsAtUtc = $rawAuction->auction_ends_at?->copy()->utc();
 
-        $terminalStatuses = ['ENDED', 'UNSOLD', 'COMPLETED', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'];
-        if (! in_array($rawStatus, $terminalStatuses, true) && $rawStatus !== 'SCHEDULED' && $rawEndsAtUtc !== null && $nowUtc->gte($rawEndsAtUtc)) {
+        $isActiveAndExpired = (
+            in_array($rawStatus, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true)
+            && $rawEndsAtUtc !== null
+            && $nowUtc->gte($rawEndsAtUtc)
+        );
+        $needsOrderRecovery = (
+            $rawStatus === AuctionStatus::ENDED->value
+            && $rawAuction->winner_id !== null
+            && ! Order::where('auction_id', $rawAuction->id)->exists()
+        );
+
+        if ($isActiveAndExpired || $needsOrderRecovery) {
             $this->lifecycleService->finalizeIfExpired($rawAuction->id, $viewer);
         }
 
@@ -290,7 +300,7 @@ class AuctionQueryService
     protected function syncExpiredLiveAuctions(): void
     {
         $nowUtcIso = Carbon::now('UTC')->toIso8601String();
-        $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, 'ACTIVE'])
+        $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
             ->where('auction_ends_at', '<=', $nowUtcIso)
             ->exists();
 

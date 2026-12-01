@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/constants/api_endpoints.dart';
 import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/state/base_view_model.dart';
@@ -9,6 +10,7 @@ import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../../catalog/models/product_summary_model.dart';
 import '../../catalog/repositories/home_catalog_repository.dart';
+import '../models/featured_seller_model.dart';
 import '../models/home_feed_model.dart';
 
 /// ViewModel for Home Discovery Feed (M-HM-01, M-HM-02) & Promotional Banner Carousel (Task 2C)
@@ -70,6 +72,9 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   List<HomeBannerModel> _banners = List<HomeBannerModel>.unmodifiable(
     fallbackBanners,
   );
+  final Map<int, List<ProductSummaryModel>> _sellerPreviewProductsCache = {};
+  final Set<int> _loadingSellerPreviewIds = {};
+  final Set<int> _attemptedSellerPreviewIds = {};
 
   HomeViewModel({
     required this.repository,
@@ -77,6 +82,159 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   });
 
   List<HomeBannerModel> get banners => _banners;
+
+  bool _matchesSeller(ProductSummaryModel product, FeaturedSellerModel seller) {
+    final targetId = seller.targetSellerId;
+    if (product.sellerId != null && product.sellerId! > 0) {
+      if (product.sellerId == targetId ||
+          (seller.id > 0 && product.sellerId == seller.id) ||
+          (seller.userId > 0 && product.sellerId == seller.userId)) {
+        return true;
+      }
+    }
+
+    final sellerSlug = seller.shopSlug.trim().toLowerCase();
+    final productSlug = product.sellerShopSlug?.trim().toLowerCase() ?? '';
+    if (sellerSlug.isNotEmpty &&
+        productSlug.isNotEmpty &&
+        sellerSlug == productSlug) {
+      return true;
+    }
+
+    final sellerName = seller.shopName.trim().toLowerCase();
+    if (sellerName.isNotEmpty && sellerName != 'tiệm đồ si retro') {
+      final pShop = product.sellerShopName?.trim().toLowerCase() ?? '';
+      final pDisplay = product.sellerDisplayName?.trim().toLowerCase() ?? '';
+      if (pShop == sellerName || pDisplay == sellerName) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Resolves up to [limit] featured products belonging to [seller],
+  /// combining API-embedded products, cached storefront products, current home
+  /// feed items, and matching demo catalog items.
+  List<ProductSummaryModel> featuredProductsForSeller(
+    FeaturedSellerModel seller, {
+    int limit = 3,
+  }) {
+    final results = <ProductSummaryModel>[];
+    final seenIds = <int>{};
+
+    void addCandidate(ProductSummaryModel product) {
+      if (results.length >= limit) return;
+      if (product.id <= 0 || !seenIds.add(product.id)) return;
+      results.add(product);
+    }
+
+    for (final p in seller.featuredProducts) {
+      addCandidate(p);
+    }
+
+    final cached = _sellerPreviewProductsCache[seller.targetSellerId];
+    if (cached != null) {
+      for (final p in cached) {
+        addCandidate(p);
+      }
+    }
+
+    final feedProducts = state.data?.latestProducts ?? const <ProductSummaryModel>[];
+    for (final p in feedProducts) {
+      if (results.length >= limit) break;
+      if (_matchesSeller(p, seller)) {
+        addCandidate(p);
+      }
+    }
+
+    if (results.length < limit) {
+      final demoProducts = ref.read(retroDemoStoreProvider).demoCatalogProducts;
+      for (final p in demoProducts) {
+        if (results.length >= limit) break;
+        if (_matchesSeller(p, seller)) {
+          addCandidate(p);
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /// Lazily loads up to [limit] preview products from GET /api/v1/sellers/{id}
+  /// for visible shops that do not yet have enough products in memory.
+  Future<void> ensureFeaturedProductsForSellers(
+    List<FeaturedSellerModel> sellers, {
+    int limit = 3,
+  }) async {
+    final toFetch = <FeaturedSellerModel>[];
+    for (final seller in sellers) {
+      final sellerId = seller.targetSellerId;
+      if (sellerId <= 0) continue;
+      if (featuredProductsForSeller(seller, limit: limit).length >= limit) {
+        continue;
+      }
+      if (_loadingSellerPreviewIds.contains(sellerId) ||
+          _attemptedSellerPreviewIds.contains(sellerId)) {
+        continue;
+      }
+      _loadingSellerPreviewIds.add(sellerId);
+      _attemptedSellerPreviewIds.add(sellerId);
+      toFetch.add(seller);
+    }
+
+    if (toFetch.isEmpty) return;
+
+    bool didUpdate = false;
+    await Future.wait(
+      toFetch.map((seller) async {
+        final sellerId = seller.targetSellerId;
+        try {
+          final response = await repository.dioClient
+              .get<Map<String, dynamic>>(ApiEndpoints.sellerDetail(sellerId))
+              .timeout(const Duration(seconds: 4));
+          final rawData = response.data?['data'];
+          final Map<String, dynamic> data;
+          if (rawData is Map<String, dynamic>) {
+            data = rawData;
+          } else if (rawData is Map) {
+            data = Map<String, dynamic>.from(rawData);
+          } else {
+            data = const <String, dynamic>{};
+          }
+
+          final rawProducts = data['products'] ?? data['active_listings'];
+          final parsed = <ProductSummaryModel>[];
+          if (rawProducts is List) {
+            for (final item in rawProducts) {
+              if (item is Map) {
+                final product = ProductSummaryModel.fromJson(
+                  item is Map<String, dynamic>
+                      ? item
+                      : Map<String, dynamic>.from(item),
+                );
+                if (!product.isSoldOut) {
+                  parsed.add(product);
+                }
+              }
+            }
+          }
+
+          if (parsed.isNotEmpty) {
+            _sellerPreviewProductsCache[sellerId] = parsed.take(limit).toList();
+            didUpdate = true;
+          }
+        } catch (_) {
+          // Silently fall back to already-available products or hide preview row.
+        } finally {
+          _loadingSellerPreviewIds.remove(sellerId);
+        }
+      }),
+    );
+
+    if (didUpdate) {
+      notifyListeners();
+    }
+  }
 
   /// Loads promotional banners from GET /api/v1/banners with graceful fallback.
   Future<void> _loadBannersWithFallback() async {
@@ -132,6 +290,8 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
 
   /// Pull-to-refresh without clearing the screen
   Future<void> refresh() async {
+    _sellerPreviewProductsCache.clear();
+    _attemptedSellerPreviewIds.clear();
     final bannersFuture = _loadBannersWithFallback();
     try {
       final feed = await repository.fetchHomeFeed();

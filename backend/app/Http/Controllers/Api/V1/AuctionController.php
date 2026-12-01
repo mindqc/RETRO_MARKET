@@ -61,10 +61,12 @@ class AuctionController extends Controller
 
     /**
      * Get auction room detail (M-AC-03).
+     * Guarantees expired LIVE/ACTIVE auctions are finalized immediately before returning room state.
      */
     public function show(Request $request, int $id): JsonResponse
     {
         $viewer = $request->user();
+        $this->lifecycleService->finalizeIfExpired($id, $viewer);
         $room = $this->queryService->getAuctionRoomDetail($id, $viewer);
         $payload = $this->buildRoomPayload($room, $viewer);
 
@@ -108,7 +110,10 @@ class AuctionController extends Controller
         $canViewOrder = $room['is_owner'] || $isWinner || $isStaff;
 
         $nowUtc = Carbon::now('UTC');
-        $order = $canViewOrder ? $auction->order : null;
+        $order = null;
+        if ($canViewOrder) {
+            $order = $auction->relationLoaded('order') ? $auction->order : $auction->order()->first();
+        }
         $winnerOrderStatus = $order
             ? ($order->order_status?->value ?? (string) $order->order_status)
             : null;
@@ -203,20 +208,22 @@ class AuctionController extends Controller
         $order = $result['order'];
         $nowUtc = Carbon::now('UTC');
         $statusVal = $auction->status instanceof AuctionStatus ? $auction->status->value : (string) $auction->status;
-        $orderStatus = $order->order_status?->value ?? (string) $order->order_status;
-        $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
+        $orderStatus = $order
+            ? ($order->order_status?->value ?? (string) $order->order_status)
+            : null;
+        $remainingPaymentSeconds = ($order && $orderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
             ? max(0, $order->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
 
         return ApiResponse::success(
             [
                 'auction' => new AuctionDetailResource($auction),
-                'order' => new OrderResource($order),
+                'order' => $order ? new OrderResource($order) : null,
                 'status' => $statusVal,
                 'winner_id' => $auction->winner_id,
-                'winner_order_id' => $order->id,
+                'winner_order_id' => $order?->id,
                 'winner_order_status' => $orderStatus,
-                'payment_deadline' => $order->payment_expires_at?->copy()->utc()->toIso8601String(),
+                'payment_deadline' => $order?->payment_expires_at?->copy()->utc()->toIso8601String(),
                 'remaining_payment_seconds' => $remainingPaymentSeconds,
                 'server_time' => $nowUtc->toIso8601String(),
             ],

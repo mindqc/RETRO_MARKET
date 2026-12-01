@@ -1171,4 +1171,102 @@ class AuctionEngineTest extends TestCase
             );
         }
     }
+
+    /**
+     * 15. Test expired ACTIVE auction settles immediately with safe order fallbacks and bid history reflects live bidder names.
+     */
+    public function test_expired_active_auction_settles_without_address_and_syncs_live_bidder_names(): void
+    {
+        $seller = null;
+        $winner = null;
+        $loser = null;
+        $product = null;
+        $auction = null;
+
+        try {
+            $seller = $this->createIsolatedUser('act_seller');
+            $winner = $this->createIsolatedUser('act_winner');
+            $loser = $this->createIsolatedUser('act_loser');
+
+            $winner->update(['display_name' => 'Nguyễn Minh Đức']);
+            $loser->update(['display_name' => 'Trần Văn B']);
+
+            $product = $this->createIsolatedProduct($seller, 150000.00);
+            $auction = Auction::create([
+                'auction_code' => 'AUC-ACT-' . time(),
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 150000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 180000.00,
+                'leading_bidder_id' => $winner->id,
+                'bid_count' => 2,
+                'watch_count' => 0,
+                'status' => AuctionStatus::ACTIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(10),
+            ]);
+
+            AuctionBid::create([
+                'auction_id' => $auction->id,
+                'bidder_id' => $loser->id,
+                'bid_amount' => 160000.00,
+                'previous_highest_bid' => 0.00,
+                'triggered_anti_sniping' => false,
+            ]);
+            AuctionBid::create([
+                'auction_id' => $auction->id,
+                'bidder_id' => $winner->id,
+                'bid_amount' => 180000.00,
+                'previous_highest_bid' => 160000.00,
+                'triggered_anti_sniping' => false,
+            ]);
+
+            // Winner has NO UserAddress row -> fallback shipping snapshot must succeed without rollback
+            $winnerToken = $winner->createToken('act_w_tok')->plainTextToken;
+            auth()->forgetGuards();
+
+            $res = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+
+            $res->assertStatus(200);
+            $this->assertEquals('ENDED', $res->json('data.status'));
+            $this->assertEquals('ENDED', $res->json('data.auction.status'));
+            $this->assertEquals('WINNER', $res->json('data.user_participation'));
+            $this->assertNotNull($res->json('data.winner_order_id'));
+            $this->assertNotNull($res->json('data.payment_deadline'));
+            $this->assertGreaterThan(0, (int) $res->json('data.remaining_payment_seconds'));
+            $this->assertEquals('Nguyễn Minh Đức', $res->json('data.recent_bids.0.bidder.display_name'));
+            $this->assertEquals('Nguyễn Minh Đức', $res->json('data.recent_bids.0.bidder_name'));
+
+            // Verify notifications created for both winner and loser via NotificationService
+            $this->assertDatabaseHas('notifications', [
+                'user_id' => $winner->id,
+                'type' => 'AUCTION_WON',
+                'target_type' => 'auction',
+                'target_id' => $auction->id,
+            ]);
+            $this->assertDatabaseHas('notifications', [
+                'user_id' => $loser->id,
+                'type' => 'AUCTION_ENDED',
+                'target_type' => 'auction',
+                'target_id' => $auction->id,
+            ]);
+
+            // Verify GET /api/v1/auctions/{id}/bids reflects live updated user name immediately
+            $winner->update(['display_name' => 'Nguyễn Minh Đức (Updated)']);
+            $bidsRes = $this->getJson("/api/v1/auctions/{$auction->id}/bids");
+            $bidsRes->assertStatus(200);
+            $this->assertEquals('Nguyễn Minh Đức (Updated)', $bidsRes->json('data.0.bidder.display_name'));
+            $this->assertEquals('Nguyễn Minh Đức (Updated)', $bidsRes->json('data.0.bidder.full_name'));
+            $this->assertEquals('Nguyễn Minh Đức (Updated)', $bidsRes->json('data.0.bidder_name'));
+        } finally {
+            $this->cleanUpAuction(
+                $auction?->id,
+                $product?->id,
+                array_filter([$seller?->id, $winner?->id, $loser?->id])
+            );
+        }
+    }
 }

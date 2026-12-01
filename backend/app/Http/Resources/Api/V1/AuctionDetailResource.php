@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Api\V1;
 
 use App\Enums\AuctionStatus;
+use App\Models\AuctionBid;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -41,8 +42,21 @@ class AuctionDetailResource extends JsonResource
 
         $userParticipation = $this->user_participation ?? null;
         if ($userParticipation === null) {
-            $userParticipation = $isWinner ? 'WINNER' : 'SPECTATOR';
+            if ($isWinner) {
+                $userParticipation = 'WINNER';
+            } elseif ($viewer !== null && AuctionBid::where('auction_id', $this->id)->where('bidder_id', $viewer->id)->exists()) {
+                $userParticipation = 'LOSER';
+            } else {
+                $userParticipation = 'SPECTATOR';
+            }
         }
+
+        $leadingBidderName = $this->leadingBidder
+            ? trim((string) (($this->leadingBidder->full_name ?: $this->leadingBidder->display_name) ?: $this->leadingBidder->name))
+            : null;
+        $winnerName = $this->winner
+            ? trim((string) (($this->winner->full_name ?: $this->winner->display_name) ?: $this->winner->name))
+            : null;
 
         return [
             'id' => $this->id,
@@ -90,7 +104,9 @@ class AuctionDetailResource extends JsonResource
             ],
             'leading_bidder' => $this->leadingBidder ? [
                 'id' => $this->leadingBidder->id,
-                'display_name' => $this->leadingBidder->display_name,
+                'display_name' => $leadingBidderName,
+                'full_name' => $leadingBidderName,
+                'name' => $leadingBidderName,
                 'avatar_url' => $this->leadingBidder->profile?->avatar_url,
             ] : null,
             'winner_id' => $this->winner_id,
@@ -100,7 +116,9 @@ class AuctionDetailResource extends JsonResource
             'remaining_payment_seconds' => $canViewOrder ? $remainingPaymentSeconds : 0,
             'winner' => $this->winner ? [
                 'id' => $this->winner->id,
-                'display_name' => $this->winner->display_name,
+                'display_name' => $winnerName,
+                'full_name' => $winnerName,
+                'name' => $winnerName,
                 'avatar_url' => $this->winner->profile?->avatar_url,
             ] : null,
             'order' => $canViewOrder ? new OrderResource($this->whenLoaded('order')) : null,

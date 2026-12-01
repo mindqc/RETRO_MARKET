@@ -14,6 +14,7 @@ import '../../features/profile/screens/add_edit_address_screen.dart';
 import '../../features/profile/screens/app_settings_screen.dart';
 import '../../features/home/screens/home_screen.dart';
 import '../../features/home/screens/featured_sellers_and_collections_screen.dart';
+import '../../features/catalog/models/product_filter_query.dart';
 import '../../features/catalog/screens/category_taxonomy_screen.dart';
 import '../../features/catalog/screens/product_search_screen.dart';
 import '../../features/catalog/screens/product_detail_screen.dart';
@@ -119,8 +120,34 @@ class AppRouter {
       ),
       GoRoute(
         path: AppRoutes.search,
-        builder: (context, state) =>
-            ProductSearchScreen(initialKeyword: state.uri.queryParameters['q']),
+        builder: (context, state) {
+          final params = state.uri.queryParameters;
+          final modeParam = params['mode']?.toLowerCase();
+          final ProductCatalogDisplayMode displayMode;
+          switch (modeParam) {
+            case 'browse':
+              displayMode = ProductCatalogDisplayMode.browse;
+              break;
+            case 'filtered':
+              displayMode = ProductCatalogDisplayMode.filtered;
+              break;
+            default:
+              displayMode = ProductCatalogDisplayMode.search;
+          }
+          final autoFocus = params['autofocus'] == 'true';
+          final initialQuery = state.extra is ProductFilterQuery
+              ? state.extra as ProductFilterQuery
+              : null;
+
+          return ProductSearchScreen(
+            initialKeyword: params['q'],
+            displayMode: displayMode,
+            screenTitle: params['title'],
+            autoFocusSearch: autoFocus,
+            initialSort: params['sort'],
+            initialQuery: initialQuery,
+          );
+        },
       ),
       GoRoute(
         path: AppRoutes.featuredSellers,

@@ -56,6 +56,11 @@ class User extends Authenticatable
         return $this->display_name ?? '';
     }
 
+    public function getNameAttribute(): string
+    {
+        return $this->display_name ?? '';
+    }
+
     // Role & Status Convenience Helpers
     public function isAdmin(): bool
     {

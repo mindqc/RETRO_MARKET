@@ -1,4 +1,5 @@
 import '../../../core/utils/safe_json_parser.dart';
+import '../../catalog/models/product_summary_model.dart';
 
 /// Featured vintage seller model displayed on Home & Discovery (M-HM-01, M-HM-02)
 class FeaturedSellerModel {
@@ -12,6 +13,8 @@ class FeaturedSellerModel {
   final String? avatarUrl;
   final double ratingAvg;
   final int ratingCount;
+  final String? region;
+  final List<ProductSummaryModel> featuredProducts;
 
   const FeaturedSellerModel({
     required this.id,
@@ -24,33 +27,143 @@ class FeaturedSellerModel {
     this.avatarUrl,
     this.ratingAvg = 5.0,
     this.ratingCount = 0,
+    this.region,
+    this.featuredProducts = const [],
   });
 
   double get rating => ratingAvg;
   int get activeListingsCount => completedOrdersCount;
+  String get name => shopName;
+  String get displayName => shopName;
+  int get targetSellerId => userId > 0 ? userId : id;
+
+  static Map<String, dynamic>? _asMap(dynamic raw) {
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return null;
+  }
+
+  static String? _firstValidShopName(Iterable<dynamic> candidates) {
+    for (final raw in candidates) {
+      final candidate = SafeJsonParser.toNullableString(raw)?.trim();
+      if (candidate == null || candidate.isEmpty) continue;
+      if (ProductSummaryModel.isTechnicalIdentifier(candidate)) continue;
+      return candidate;
+    }
+    return null;
+  }
+
+  static String? _humanizeSlug(String slug) {
+    final trimmed = slug.trim();
+    if (trimmed.isEmpty || ProductSummaryModel.isTechnicalIdentifier(trimmed)) {
+      return null;
+    }
+    final words = trimmed
+        .split(RegExp(r'[-_]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+    return words.isEmpty ? null : words;
+  }
 
   factory FeaturedSellerModel.fromJson(Map<String, dynamic> json) {
-    String? avatar;
-    if (json['user'] is Map) {
-      final uMap = json['user'] as Map;
-      if (uMap['profile'] is Map) {
-        final pMap = uMap['profile'] as Map;
-        avatar = SafeJsonParser.toNullableString(pMap['avatar_url']);
+    final userMap = _asMap(json['user']);
+    final userProfileMap = _asMap(userMap?['profile']);
+    final sellerProfileMap = _asMap(
+      json['seller_profile'] ?? userMap?['seller_profile'],
+    );
+
+    final avatar = SafeJsonParser.toNullableString(
+      userProfileMap?['avatar_url'] ??
+          userMap?['avatar_url'] ??
+          sellerProfileMap?['avatar_url'] ??
+          json['avatar_url'],
+    );
+
+    final slug = SafeJsonParser.toStringValue(
+      json['shop_slug'] ??
+          sellerProfileMap?['shop_slug'] ??
+          userMap?['shop_slug'],
+    );
+
+    final resolvedShopName = _firstValidShopName([
+          json['shop_name'],
+          sellerProfileMap?['shop_name'],
+          json['display_name'],
+          json['name'],
+          json['full_name'],
+          sellerProfileMap?['display_name'],
+          userProfileMap?['shop_name'],
+          userProfileMap?['display_name'],
+          userMap?['display_name'],
+          userMap?['full_name'],
+          userMap?['name'],
+        ]) ??
+        _humanizeSlug(slug) ??
+        'Tiệm đồ si Retro';
+
+    final resolvedId = SafeJsonParser.toInt(json['id']);
+    final resolvedUserId = SafeJsonParser.toInt(
+      json['user_id'] ?? userMap?['id'] ?? json['id'],
+    );
+
+    final resolvedBio = SafeJsonParser.toNullableString(
+      json['bio'] ?? sellerProfileMap?['bio'] ?? userProfileMap?['bio'],
+    );
+
+    final resolvedRegion = SafeJsonParser.toNullableString(
+      json['region'] ??
+          json['city'] ??
+          json['district'] ??
+          sellerProfileMap?['city'] ??
+          userProfileMap?['city'],
+    );
+
+    final rawProducts = json['featured_products'] ??
+        json['products'] ??
+        json['preview_products'] ??
+        json['sample_products'] ??
+        json['active_listings'];
+    final List<ProductSummaryModel> parsedProducts = [];
+    if (rawProducts is List) {
+      for (final item in rawProducts) {
+        final itemMap = _asMap(item);
+        if (itemMap != null) {
+          parsedProducts.add(ProductSummaryModel.fromJson(itemMap));
+        }
       }
     }
-    avatar ??= SafeJsonParser.toNullableString(json['avatar_url']);
 
     return FeaturedSellerModel(
-      id: SafeJsonParser.toInt(json['id']),
-      userId: SafeJsonParser.toInt(json['user_id']),
-      shopName: SafeJsonParser.toStringValue(json['shop_name'], defaultValue: 'Tiệm đồ si Retro'),
-      shopSlug: SafeJsonParser.toStringValue(json['shop_slug']),
-      bio: SafeJsonParser.toNullableString(json['bio']),
-      trustScore: SafeJsonParser.toDouble(json['trust_score'], defaultValue: 100.0),
-      completedOrdersCount: SafeJsonParser.toInt(json['completed_orders_count'], defaultValue: 0),
+      id: resolvedId > 0 ? resolvedId : resolvedUserId,
+      userId: resolvedUserId,
+      shopName: resolvedShopName,
+      shopSlug: slug,
+      bio: resolvedBio,
+      trustScore: SafeJsonParser.toDouble(
+        json['trust_score'] ?? sellerProfileMap?['trust_score'],
+        defaultValue: 100.0,
+      ),
+      completedOrdersCount: SafeJsonParser.toInt(
+        json['completed_orders_count'] ??
+            sellerProfileMap?['completed_orders_count'],
+        defaultValue: 0,
+      ),
       avatarUrl: avatar,
-      ratingAvg: SafeJsonParser.toDouble(json['rating_avg'], defaultValue: 5.0),
-      ratingCount: SafeJsonParser.toInt(json['rating_count'], defaultValue: 0),
+      ratingAvg: SafeJsonParser.toDouble(
+        json['rating_avg'] ??
+            json['average_rating'] ??
+            sellerProfileMap?['average_rating'],
+        defaultValue: 5.0,
+      ),
+      ratingCount: SafeJsonParser.toInt(
+        json['rating_count'] ??
+            json['review_count'] ??
+            sellerProfileMap?['review_count'],
+        defaultValue: 0,
+      ),
+      region: resolvedRegion,
+      featuredProducts: parsedProducts,
     );
   }
 
@@ -66,6 +179,7 @@ class FeaturedSellerModel {
       'avatar_url': avatarUrl,
       'rating_avg': ratingAvg,
       'rating_count': ratingCount,
+      'region': region,
     };
   }
 }

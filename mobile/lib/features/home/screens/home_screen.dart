@@ -23,6 +23,7 @@ import '../../catalog/models/product_filter_query.dart';
 import '../../catalog/models/product_summary_model.dart';
 import '../../catalog/repositories/home_catalog_repository.dart';
 import '../../catalog/viewmodels/catalog_search_view_model.dart';
+import '../../catalog/widgets/product_filter_bottom_sheet.dart';
 import '../models/auction_summary_model.dart';
 import '../models/featured_seller_model.dart';
 import '../models/home_feed_model.dart';
@@ -423,7 +424,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   child: RetroSearchPill(
                     placeholder: 'Tìm kiếm sản phẩm, thương hiệu...',
                     showTrailingFilter: false,
-                    onTap: () => context.push(AppRoutes.search),
+                    onTap: () => context.push(
+                      '${AppRoutes.search}?mode=search&autofocus=true',
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -431,7 +434,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   color: AppColors.surfaceCard,
                   borderRadius: DesignTokens.borderRadiusFull,
                   child: InkWell(
-                    onTap: () => context.push(AppRoutes.search),
+                    onTap: () => _openQuickFilterBottomSheet(context),
                     borderRadius: DesignTokens.borderRadiusFull,
                     child: Ink(
                       width: 46,
@@ -489,6 +492,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Opens the standalone "Bộ lọc sản phẩm" bottom sheet directly on Home.
+  /// Only after the user taps "Áp dụng bộ lọc" does it navigate to the
+  /// dedicated "Sản phẩm đã lọc" results screen.
+  void _openQuickFilterBottomSheet(BuildContext context) {
+    final searchVM = ref.read(catalogSearchViewModelProvider);
+    searchVM.loadTaxonomy();
+    ProductFilterBottomSheet.show(
+      context,
+      title: 'Bộ lọc sản phẩm',
+      initialQuery: const ProductFilterQuery(sort: 'newest'),
+      taxonomy: searchVM.taxonomy,
+      onApply: (selectedQuery) {
+        if (!mounted) return;
+        context.push(
+          '${AppRoutes.search}?mode=filtered&title=${Uri.encodeComponent('Sản phẩm đã lọc')}',
+          extra: selectedQuery,
+        );
+      },
     );
   }
 
@@ -1549,7 +1573,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               _buildSectionActionPill(
                 label: 'Xem tất cả',
                 color: AppColors.pineDeep,
-                onTap: () => context.push(AppRoutes.search),
+                onTap: () => context.push(
+                  '${AppRoutes.search}?mode=browse&title=${Uri.encodeComponent('Hàng mới lên kệ')}&sort=newest',
+                ),
               ),
             ],
           ),
@@ -2072,7 +2098,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   _buildSectionActionPill(
                     label: 'Tìm thêm',
                     color: AppColors.pineDeep,
-                    onTap: () => context.push(AppRoutes.search),
+                    onTap: () => context.push(
+                      '${AppRoutes.search}?mode=search&autofocus=true',
+                    ),
                   ),
                 ],
               ),

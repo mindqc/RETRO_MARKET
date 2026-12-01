@@ -10,12 +10,14 @@ class ProductFilterBottomSheet extends StatefulWidget {
   final ProductFilterQuery initialQuery;
   final TaxonomyModel? taxonomy;
   final ValueChanged<ProductFilterQuery> onApply;
+  final String title;
 
   const ProductFilterBottomSheet({
     super.key,
     required this.initialQuery,
     this.taxonomy,
     required this.onApply,
+    this.title = 'Bộ lọc sản phẩm',
   });
 
   static Future<void> show(
@@ -23,6 +25,7 @@ class ProductFilterBottomSheet extends StatefulWidget {
     required ProductFilterQuery initialQuery,
     TaxonomyModel? taxonomy,
     required ValueChanged<ProductFilterQuery> onApply,
+    String title = 'Bộ lọc sản phẩm',
   }) {
     return showModalBottomSheet(
       context: context,
@@ -37,6 +40,7 @@ class ProductFilterBottomSheet extends StatefulWidget {
         initialQuery: initialQuery,
         taxonomy: taxonomy,
         onApply: onApply,
+        title: title,
       ),
     );
   }
@@ -92,12 +96,15 @@ class _ProductFilterBottomSheetState extends State<ProductFilterBottomSheet> {
     super.dispose();
   }
 
-  void _validatePrices() {
-    final minText = _minPriceController.text.trim();
-    final maxText = _maxPriceController.text.trim();
+  double? _parsePriceInput(String raw) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'[\.,\s]'), '');
+    if (cleaned.isEmpty) return null;
+    return double.tryParse(cleaned);
+  }
 
-    final min = double.tryParse(minText);
-    final max = double.tryParse(maxText);
+  void _validatePrices() {
+    final min = _parsePriceInput(_minPriceController.text);
+    final max = _parsePriceInput(_maxPriceController.text);
 
     if (min != null && max != null && min > max) {
       if (_priceErrorMessage != 'Giá tối thiểu không được lớn hơn giá tối đa') {
@@ -132,26 +139,25 @@ class _ProductFilterBottomSheetState extends State<ProductFilterBottomSheet> {
   void _applyFilters() {
     if (!_isPriceValid) return;
 
-    final min = double.tryParse(_minPriceController.text.trim());
-    final max = double.tryParse(_maxPriceController.text.trim());
+    final min = _parsePriceInput(_minPriceController.text);
+    final max = _parsePriceInput(_maxPriceController.text);
 
-    final updatedQuery = widget.initialQuery.copyWith(
-      listingType: _listingType,
-      condition: _condition,
+    final updatedQuery = ProductFilterQuery(
+      q: widget.initialQuery.q,
       categoryId: _categoryId,
       brandId: _brandId,
-      sort: _sort,
+      listingType: _listingType,
+      condition: _condition,
+      verificationLevel: widget.initialQuery.verificationLevel,
       minPrice: min,
       maxPrice: max,
-      clearListingType: _listingType == null,
-      clearCondition: _condition == null,
-      clearCategory: _categoryId == null,
-      clearBrand: _brandId == null,
-      clearPriceRange: min == null && max == null,
+      sort: _sort ?? 'newest',
+      page: 1,
+      perPage: widget.initialQuery.perPage,
     );
 
-    widget.onApply(updatedQuery);
     Navigator.of(context).pop();
+    widget.onApply(updatedQuery);
   }
 
   @override
@@ -183,7 +189,7 @@ class _ProductFilterBottomSheetState extends State<ProductFilterBottomSheet> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Bộ lọc tìm kiếm',
+                  widget.title,
                   style: AppTypography.headingMedium.copyWith(fontSize: 19),
                 ),
                 TextButton(

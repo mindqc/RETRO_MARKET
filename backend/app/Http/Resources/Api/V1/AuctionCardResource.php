@@ -58,10 +58,16 @@ class AuctionCardResource extends JsonResource
                 'shop_slug' => $this->seller?->sellerProfile?->shop_slug,
                 'trust_score' => (float) ($this->seller?->sellerProfile?->trust_score ?? 100.00),
             ],
-            'leading_bidder' => $this->leadingBidder ? [
-                'id' => $this->leadingBidder->id,
-                'display_name' => $this->leadingBidder->display_name,
-            ] : null,
+            'leading_bidder' => $this->leadingBidder ? (function () {
+                $name = trim((string) (($this->leadingBidder->full_name ?: $this->leadingBidder->display_name) ?: $this->leadingBidder->name));
+
+                return [
+                    'id' => $this->leadingBidder->id,
+                    'display_name' => $name,
+                    'full_name' => $name,
+                    'name' => $name,
+                ];
+            })() : null,
             'winner_id' => $this->winner_id,
             'winner_order_id' => $this->whenLoaded('order', fn () => $orderLoaded?->id),
             'winner_order_status' => $this->whenLoaded('order', fn () => $winnerOrderStatus),

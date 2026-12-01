@@ -20,6 +20,7 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\UserAddress;
+use App\Services\Communication\NotificationService;
 use App\Services\Governance\AuditLogService;
 use App\Services\Governance\PlatformConfigService;
 use Carbon\Carbon;
@@ -31,8 +32,11 @@ class AuctionLifecycleService
 {
     public function __construct(
         protected PlatformConfigService $platformConfig,
-        protected AuditLogService $auditLogService
-    ) {}
+        protected AuditLogService $auditLogService,
+        protected ?NotificationService $notificationService = null
+    ) {
+        $this->notificationService = $this->notificationService ?? app(NotificationService::class);
+    }
 
     /**
      * Seller closes an auction early for the leading bidder (BR-AU-05 / AF-06 / M-AC-05).
@@ -57,10 +61,10 @@ class AuctionLifecycleService
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            // Rule BR-AU-05: Must be LIVE, not expired (UTC), have bids, and highest bid >= reserve_price (or starting_price)
+            // Rule BR-AU-05: Must be LIVE/ACTIVE, not expired (UTC), have bids, and highest bid >= reserve_price (or starting_price)
             $nowUtc = Carbon::now('UTC');
             $endsAtUtc = $auction->auction_ends_at?->copy()->utc();
-            $isLive = ($status === 'LIVE' && $endsAtUtc !== null && $nowUtc->lt($endsAtUtc));
+            $isLive = (in_array($status, ['LIVE', 'ACTIVE'], true) && $endsAtUtc !== null && $nowUtc->lt($endsAtUtc));
             $hasBids = ((int) $auction->bid_count > 0 && $auction->leading_bidder_id !== null);
             $targetFloor = (float) ($auction->reserve_price ?? $auction->starting_price);
             $reserveMet = ((float) $auction->current_highest_bid >= $targetFloor);
@@ -86,7 +90,7 @@ class AuctionLifecycleService
                 [
                     'winner_id' => $result['auction']->winner_id,
                     'winning_price' => $result['auction']->current_highest_bid,
-                    'order_id' => $result['order']->id,
+                    'order_id' => $result['order']?->id,
                 ]
             );
 
@@ -96,6 +100,7 @@ class AuctionLifecycleService
 
     /**
      * Finalize an auction when a valid winner is determined (Idempotent order & payment generation).
+     * Never rolls back auctions.status = ENDED if order creation hits an unexpected edge case.
      */
     public function finalizeAuctionWithWinner(Auction $auction, ?User $actor = null): array
     {
@@ -122,6 +127,12 @@ class AuctionLifecycleService
                     $lockedAuction->save();
                 }
 
+                $this->notifyAuctionParticipantsEnded(
+                    $lockedAuction,
+                    $lockedAuction->winner_id ? (int) $lockedAuction->winner_id : (int) $existingOrder->buyer_id,
+                    $existingOrder
+                );
+
                 $lockedAuction->setRelation('order', $existingOrder);
 
                 return [
@@ -132,7 +143,7 @@ class AuctionLifecycleService
 
             $this->hydrateHighestBidIfMissing($lockedAuction);
 
-            $winnerId = $lockedAuction->leading_bidder_id;
+            $winnerId = $lockedAuction->leading_bidder_id ?? $lockedAuction->winner_id;
             $winningPrice = round((float) $lockedAuction->current_highest_bid, 2);
 
             if ($winnerId === null || (int) $winnerId === (int) $lockedAuction->seller_id || $winningPrice <= 0.0) {
@@ -141,79 +152,96 @@ class AuctionLifecycleService
                 );
             }
 
-            // 1. Mark Auction as ENDED
+            // 1. Mark Auction as ENDED and persist immediately
             $lockedAuction->status = AuctionStatus::ENDED;
-            $lockedAuction->winner_id = $winnerId;
-            $lockedAuction->closed_at = $nowUtc;
+            $lockedAuction->winner_id = (int) $winnerId;
+            $lockedAuction->closed_at = $lockedAuction->closed_at ?? $nowUtc;
             $lockedAuction->save();
 
-            // 2. Lock & mark Product as SOLD so no other buyer can purchase it
-            $lockedProduct = Product::with(['primaryImage', 'images'])
-                ->where('id', $lockedAuction->product_id)
-                ->lockForUpdate()
-                ->first();
-            if ($lockedProduct) {
-                $lockedProduct->update([
-                    'status' => ProductStatus::SOLD,
-                    'available_quantity' => 0,
-                ]);
-                $lockedAuction->setRelation('product', $lockedProduct);
-            }
-
-            // 3. Calculate Buyer Protection Fee (DEC-04)
-            $feeCalc = $this->platformConfig->calculateBuyerProtectionFee($winningPrice);
-
-            // 4. Resolve shipping address snapshot from winner's default UserAddress with safe User fallback (OQ-P6-02)
-            $winnerUser = User::find($winnerId);
-            $winnerAddress = UserAddress::where('user_id', $winnerId)
-                ->orderByDesc('is_default')
-                ->orderByDesc('id')
-                ->first();
-
-            $fallbackName = trim((string) ($winnerUser?->display_name ?? ''));
-            if ($fallbackName === '') {
-                $fallbackName = 'Người thắng đấu giá';
-            }
-
-            $fallbackPhone = trim((string) ($winnerUser?->phone ?? ''));
-            if ($fallbackPhone === '') {
-                $fallbackPhone = '0900000000';
-            }
-
-            if ($winnerAddress) {
-                $recipientName = trim((string) ($winnerAddress->recipient_name ?? ''));
-                $recipientPhone = trim((string) ($winnerAddress->recipient_phone ?? ''));
-                $provinceCity = trim((string) ($winnerAddress->province_city ?? ''));
-                $districtWard = trim((string) ($winnerAddress->district_ward ?? ''));
-                $streetAddress = trim((string) ($winnerAddress->street_address ?? ''));
-
-                $resolvedPhone = $recipientPhone !== '' ? $recipientPhone : $fallbackPhone;
-                $addressSnapshot = [
-                    'recipient_name' => $recipientName !== '' ? $recipientName : $fallbackName,
-                    'phone' => $resolvedPhone,
-                    'recipient_phone' => $resolvedPhone,
-                    'province_city' => $provinceCity !== '' ? $provinceCity : 'Chưa cập nhật',
-                    'district_ward' => $districtWard !== '' ? $districtWard : 'Chưa cập nhật',
-                    'street_address' => $streetAddress !== '' ? $streetAddress : 'Địa chỉ sẽ được cập nhật khi thanh toán',
-                ];
-            } else {
-                $addressSnapshot = [
-                    'recipient_name' => $fallbackName,
-                    'phone' => $fallbackPhone,
-                    'recipient_phone' => $fallbackPhone,
-                    'province_city' => 'Chưa cập nhật',
-                    'district_ward' => 'Chưa cập nhật',
-                    'street_address' => 'Địa chỉ sẽ được cập nhật khi thanh toán',
-                ];
-            }
-
-            // 5. Calculate payment deadline in exact UTC seconds (BR-AU-07: demo 300s / prod 1800s)
-            $paymentExpiresAt = $nowUtc->copy()->addSeconds($this->platformConfig->auctionWinnerPaymentWindowSeconds());
-
-            // 6-8. Create Order, OrderItem snapshot, and Payment with detailed error logging on failure
+            // 2. Lock & mark Product as SOLD inside a nested savepoint so settlement never rolls back
+            $lockedProduct = $lockedAuction->product;
             try {
+                DB::transaction(function () use ($lockedAuction, &$lockedProduct) {
+                    $productRow = Product::with(['primaryImage', 'images'])
+                        ->where('id', $lockedAuction->product_id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($productRow) {
+                        $productRow->update([
+                            'status' => ProductStatus::SOLD,
+                            'available_quantity' => 0,
+                        ]);
+                        $lockedProduct = $productRow;
+                        $lockedAuction->setRelation('product', $productRow);
+                    }
+                });
+            } catch (\Throwable $e) {
+                Log::error('Auction settlement could not update product status to SOLD.', [
+                    'auction_id' => $lockedAuction->id,
+                    'product_id' => $lockedAuction->product_id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            // 3. Create Order, OrderItem snapshot, and Payment inside a nested savepoint with strict fallbacks
+            $order = $this->createWinningOrderWithFallbacks(
+                $lockedAuction,
+                $lockedProduct,
+                (int) $winnerId,
+                $winningPrice,
+                $nowUtc
+            );
+
+            // 4. Send notifications via NotificationService (isolated in savepoint so settlement never rolls back)
+            $this->notifyAuctionParticipantsEnded($lockedAuction, (int) $winnerId, $order);
+            $this->notifyAuctionSellerEnded($lockedAuction, $order, $winningPrice);
+
+            $freshOrder = $order ? $order->fresh(['items', 'payments']) : null;
+            $freshAuction = $lockedAuction->fresh(['winner.profile', 'leadingBidder.profile', 'product.primaryImage']);
+            $freshAuction->setRelation('order', $freshOrder);
+
+            return [
+                'auction' => $freshAuction,
+                'order' => $freshOrder,
+            ];
+        });
+    }
+
+    /**
+     * Create winning Order + OrderItem + Payment inside a PostgreSQL savepoint with guaranteed valid fallbacks.
+     * Never throws/rolls back the outer auction settlement transaction.
+     */
+    protected function createWinningOrderWithFallbacks(
+        Auction $lockedAuction,
+        ?Product $lockedProduct,
+        int $winnerId,
+        float $winningPrice,
+        Carbon $nowUtc
+    ): ?Order {
+        $feeCalc = $this->resolveOrderFeesWithFallback($winningPrice);
+        $addressSnapshot = $this->resolveWinnerAddressSnapshot($winnerId);
+        $windowSeconds = $this->resolvePaymentWindowSecondsWithFallback();
+        $paymentExpiresAt = $nowUtc->copy()->addSeconds($windowSeconds);
+
+        try {
+            return DB::transaction(function () use (
+                $lockedAuction,
+                $lockedProduct,
+                $winnerId,
+                $feeCalc,
+                $addressSnapshot,
+                $paymentExpiresAt
+            ) {
+                $existingOrder = Order::where('auction_id', $lockedAuction->id)->first();
+                if ($existingOrder) {
+                    return $existingOrder;
+                }
+
+                $orderCode = $this->generateUniqueAuctionOrderCode($lockedAuction->id);
+
                 $order = Order::create([
-                    'order_code' => 'ORD-AUC-' . strtoupper(Str::random(10)),
+                    'order_code' => $orderCode,
                     'buyer_id' => $winnerId,
                     'seller_id' => $lockedAuction->seller_id,
                     'order_source' => 'AUCTION',
@@ -234,7 +262,7 @@ class AuctionLifecycleService
                     'payment_expires_at' => $paymentExpiresAt,
                 ]);
 
-                // 7. Create OrderItem snapshot populating all NOT NULL columns safely within column lengths
+                // Create OrderItem snapshot populating all NOT NULL columns safely within column lengths
                 $product = $lockedProduct ?? $lockedAuction->product;
                 $conditionVal = $product?->condition instanceof \BackedEnum
                     ? $product->condition->value
@@ -250,7 +278,7 @@ class AuctionLifecycleService
 
                 $productTitleSnapshot = trim((string) ($product?->title ?? ''));
                 if ($productTitleSnapshot === '') {
-                    $productTitleSnapshot = 'Sản phẩm thắng đấu giá';
+                    $productTitleSnapshot = 'Sản phẩm thắng đấu giá #' . $lockedAuction->auction_code;
                 }
 
                 $defectInfoSnapshot = trim((string) ($product?->defect_info ?? ''));
@@ -280,9 +308,9 @@ class AuctionLifecycleService
                     'primary_image_snapshot' => Str::limit($primaryImageUrl, 500, ''),
                 ]);
 
-                // 8. Create mock Payment record
+                // Create pending Payment record with unique payment_reference
                 Payment::create([
-                    'payment_reference' => 'REF-AUC-' . strtoupper(Str::random(12)),
+                    'payment_reference' => $this->generateUniquePaymentReference($order->id),
                     'order_id' => $order->id,
                     'payer_id' => $winnerId,
                     'amount' => $order->total_amount,
@@ -290,51 +318,191 @@ class AuctionLifecycleService
                     'status' => PaymentStatus::PENDING,
                     'expires_at' => $paymentExpiresAt,
                 ]);
-            } catch (\Throwable $e) {
-                Log::error('Auction settlement failed while creating winning order.', [
-                    'auction_id' => $lockedAuction->id,
-                    'auction_code' => $lockedAuction->auction_code,
-                    'winner_id' => $winnerId,
-                    'seller_id' => $lockedAuction->seller_id,
-                    'product_id' => $lockedAuction->product_id,
-                    'winning_price' => $winningPrice,
-                    'payment_expires_at' => $paymentExpiresAt->toIso8601String(),
-                    'error' => $e->getMessage(),
-                ]);
 
-                throw $e;
-            }
-
-            // 9. Send notifications to all participating bidders (winner + losers) and seller
-            $this->notifyAuctionParticipantsEnded($lockedAuction, (int) $winnerId);
-
-            Notification::create([
-                'user_id' => $lockedAuction->seller_id,
-                'type' => 'AUCTION_COMPLETED',
-                'title' => 'Phiên đấu giá của bạn đã có người thắng',
-                'body' => "Phiên đấu giá #{$lockedAuction->auction_code} đã hoàn tất với mức giá " . number_format($winningPrice, 0, ',', '.') . 'đ. Đơn hàng đang chờ người mua thanh toán.',
-                'target_type' => 'order',
-                'target_id' => $order->id,
-                'deep_link_route' => "/seller/orders/{$order->id}",
-                'is_read' => false,
+                return $order;
+            });
+        } catch (\Throwable $e) {
+            Log::error('Auction settlement failed while creating winning order; auction status ENDED preserved.', [
+                'auction_id' => $lockedAuction->id,
+                'auction_code' => $lockedAuction->auction_code,
+                'winner_id' => $winnerId,
+                'seller_id' => $lockedAuction->seller_id,
+                'product_id' => $lockedAuction->product_id,
+                'winning_price' => $winningPrice,
+                'payment_expires_at' => $paymentExpiresAt->toIso8601String(),
+                'error' => $e->getMessage(),
             ]);
 
-            $freshOrder = $order->fresh(['items', 'payments']);
-            $freshAuction = $lockedAuction->fresh(['winner.profile', 'leadingBidder.profile']);
-            $freshAuction->setRelation('order', $freshOrder);
-
-            return [
-                'auction' => $freshAuction,
-                'order' => $freshOrder,
-            ];
-        });
+            // Recover if a concurrent worker already created the winning order
+            return Order::with(['items', 'payments'])->where('auction_id', $lockedAuction->id)->first();
+        }
     }
 
     /**
-     * Idempotently finalize a single expired LIVE auction on demand with pessimistic row-locking and UTC checks.
+     * Resolve order fee breakdown with guaranteed PostgreSQL CHECK constraint invariants.
+     */
+    protected function resolveOrderFeesWithFallback(float $winningPrice): array
+    {
+        $subtotal = max(1.00, round($winningPrice, 2));
+        $rate = 0.0600;
+        $fixed = 7000.00;
+
+        try {
+            $calculated = $this->platformConfig->calculateBuyerProtectionFee($subtotal);
+            $parsedRate = (float) ($calculated['protection_fee_rate'] ?? $rate);
+            $parsedFixed = (float) ($calculated['protection_fixed_fee'] ?? $fixed);
+
+            if ($parsedRate >= 0.0 && $parsedRate <= 0.20) {
+                $rate = $parsedRate;
+            }
+            if ($parsedFixed >= 0.0) {
+                $fixed = round($parsedFixed, 2);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Falling back to default buyer protection fee during auction settlement.', [
+                'winning_price' => $subtotal,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        $shipping = 0.00;
+        $protectionFee = max(0.00, round($subtotal * $rate) + $fixed);
+        $total = round($subtotal + $shipping + $protectionFee, 2);
+
+        return [
+            'item_subtotal' => number_format($subtotal, 2, '.', ''),
+            'shipping_fee' => number_format($shipping, 2, '.', ''),
+            'protection_fee_rate' => number_format($rate, 4, '.', ''),
+            'protection_fixed_fee' => number_format($fixed, 2, '.', ''),
+            'buyer_protection_fee' => number_format($protectionFee, 2, '.', ''),
+            'total_amount' => number_format($total, 2, '.', ''),
+            'seller_net_amount' => number_format($subtotal, 2, '.', ''),
+        ];
+    }
+
+    /**
+     * Resolve payment deadline window in seconds with safe fallback.
+     */
+    protected function resolvePaymentWindowSecondsWithFallback(): int
+    {
+        try {
+            return max(60, (int) $this->platformConfig->auctionWinnerPaymentWindowSeconds());
+        } catch (\Throwable) {
+            return config('retromarket.demo_mode', false) ? 300 : 1800;
+        }
+    }
+
+    /**
+     * Resolve winner shipping address snapshot with guaranteed non-empty fallbacks.
+     */
+    protected function resolveWinnerAddressSnapshot(int $winnerId): array
+    {
+        $winnerUser = User::find($winnerId);
+        $winnerAddress = UserAddress::where('user_id', $winnerId)
+            ->orderByDesc('is_default')
+            ->orderByDesc('id')
+            ->first();
+
+        $fallbackName = trim((string) ($winnerUser?->full_name ?: ($winnerUser?->display_name ?? '')));
+        if ($fallbackName === '') {
+            $fallbackName = 'Người thắng đấu giá';
+        }
+
+        $fallbackPhone = trim((string) ($winnerUser?->phone ?? ''));
+        if ($fallbackPhone === '') {
+            $fallbackPhone = '0900000000';
+        }
+
+        if ($winnerAddress) {
+            $recipientName = trim((string) ($winnerAddress->recipient_name ?? ''));
+            $recipientPhone = trim((string) ($winnerAddress->recipient_phone ?? ''));
+            $provinceCity = trim((string) ($winnerAddress->province_city ?? ''));
+            $districtWard = trim((string) ($winnerAddress->district_ward ?? ''));
+            $streetAddress = trim((string) ($winnerAddress->street_address ?? ''));
+
+            $resolvedPhone = $recipientPhone !== '' ? $recipientPhone : $fallbackPhone;
+
+            return [
+                'recipient_name' => $recipientName !== '' ? $recipientName : $fallbackName,
+                'phone' => $resolvedPhone,
+                'recipient_phone' => $resolvedPhone,
+                'province_city' => $provinceCity !== '' ? $provinceCity : 'Chưa cập nhật',
+                'district_ward' => $districtWard !== '' ? $districtWard : 'Chưa cập nhật',
+                'street_address' => $streetAddress !== '' ? $streetAddress : 'Địa chỉ sẽ được cập nhật khi thanh toán',
+            ];
+        }
+
+        return [
+            'recipient_name' => $fallbackName,
+            'phone' => $fallbackPhone,
+            'recipient_phone' => $fallbackPhone,
+            'province_city' => 'Chưa cập nhật',
+            'district_ward' => 'Chưa cập nhật',
+            'street_address' => 'Địa chỉ sẽ được cập nhật khi thanh toán',
+        ];
+    }
+
+    /**
+     * Generate a guaranteed unique order_code within the 30-char column limit.
+     */
+    protected function generateUniqueAuctionOrderCode(int $auctionId): string
+    {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $code = Str::limit('ORD-AUC-' . strtoupper(Str::random(10)), 30, '');
+            if (! Order::where('order_code', $code)->exists()) {
+                return $code;
+            }
+        }
+
+        return Str::limit('ORD-AUC-' . $auctionId . '-' . strtoupper(Str::random(6)), 30, '');
+    }
+
+    /**
+     * Generate a guaranteed unique payment_reference within the 50-char column limit.
+     */
+    protected function generateUniquePaymentReference(int $orderId): string
+    {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $ref = Str::limit('REF-AUC-' . strtoupper(Str::random(12)), 50, '');
+            if (! Payment::where('payment_reference', $ref)->exists()) {
+                return $ref;
+            }
+        }
+
+        return Str::limit('REF-AUC-' . $orderId . '-' . strtoupper(Str::random(8)), 50, '');
+    }
+
+    /**
+     * Idempotently finalize a single expired LIVE/ACTIVE auction on demand with pessimistic row-locking and UTC checks.
      */
     public function finalizeIfExpired(int $auctionId, ?User $triggeredBy = null): ?Auction
     {
+        $precheck = Auction::select(['id', 'status', 'auction_ends_at', 'winner_id'])->find($auctionId);
+        if (! $precheck) {
+            return null;
+        }
+
+        $preStatus = $precheck->status instanceof AuctionStatus
+            ? $precheck->status->value
+            : (string) $precheck->status;
+        $preEndsAtUtc = $precheck->auction_ends_at?->copy()->utc();
+        $preNowUtc = Carbon::now('UTC');
+
+        $needsSettlement = (
+            in_array($preStatus, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true)
+            && $preEndsAtUtc !== null
+            && $preNowUtc->gte($preEndsAtUtc)
+        );
+        $needsOrderRecovery = (
+            $preStatus === AuctionStatus::ENDED->value
+            && $precheck->winner_id !== null
+            && ! Order::where('auction_id', $precheck->id)->exists()
+        );
+
+        if (! $needsSettlement && ! $needsOrderRecovery) {
+            return $precheck;
+        }
+
         return DB::transaction(function () use ($auctionId, $triggeredBy) {
             /** @var Auction|null $auction */
             $auction = Auction::with(['product.primaryImage', 'product.images', 'winner', 'seller'])
@@ -352,8 +520,19 @@ class AuctionLifecycleService
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            $terminalStatuses = ['ENDED', 'UNSOLD', 'COMPLETED', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'];
-            if (in_array($status, $terminalStatuses, true) || $status === 'SCHEDULED' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
+            // Self-heal ENDED auction if winning order was somehow missing
+            if (
+                $status === AuctionStatus::ENDED->value
+                && $auction->winner_id !== null
+                && ! Order::where('auction_id', $auction->id)->exists()
+            ) {
+                $result = $this->finalizeAuctionWithWinner($auction, $triggeredBy);
+
+                return $result['auction'];
+            }
+
+            $isActiveStatus = in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true);
+            if (! $isActiveStatus || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
                 return $auction;
             }
 
@@ -371,33 +550,32 @@ class AuctionLifecycleService
                 return $result['auction'];
             }
 
-            $auction->update([
-                'status' => AuctionStatus::UNSOLD,
-                'closed_at' => $nowUtc,
-            ]);
+            $auction->status = AuctionStatus::UNSOLD;
+            $auction->closed_at = $nowUtc;
+            $auction->save();
 
-            $lockedProduct = Product::where('id', $auction->product_id)
-                ->lockForUpdate()
-                ->first();
-            if ($lockedProduct) {
-                $lockedProduct->update([
-                    'status' => ProductStatus::APPROVED,
-                    'available_quantity' => 1,
+            try {
+                DB::transaction(function () use ($auction) {
+                    $lockedProduct = Product::where('id', $auction->product_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($lockedProduct) {
+                        $lockedProduct->update([
+                            'status' => ProductStatus::APPROVED,
+                            'available_quantity' => 1,
+                        ]);
+                    }
+                });
+            } catch (\Throwable $e) {
+                Log::error('Failed to restore product status after UNSOLD auction settlement.', [
+                    'auction_id' => $auction->id,
+                    'product_id' => $auction->product_id,
+                    'error' => $e->getMessage(),
                 ]);
             }
 
-            $this->notifyAuctionParticipantsEnded($auction, null);
-
-            Notification::create([
-                'user_id' => $auction->seller_id,
-                'type' => 'AUCTION_ENDED_UNSOLD',
-                'title' => 'Phiên đấu giá đã kết thúc',
-                'body' => "Phiên đấu giá #{$auction->auction_code} đã kết thúc nhưng không có người thắng hợp lệ. Bạn có thể đăng lại sản phẩm này.",
-                'target_type' => 'auction',
-                'target_id' => $auction->id,
-                'deep_link_route' => "/seller/products/{$auction->product_id}",
-                'is_read' => false,
-            ]);
+            $this->notifyAuctionParticipantsEnded($auction, null, null);
+            $this->notifyAuctionSellerEnded($auction, null, null);
 
             return $auction->fresh();
         });
@@ -427,7 +605,7 @@ class AuctionLifecycleService
 
             // Check if there is an active/scheduled auction for this product (uq_auctions_active_product guard)
             $activeExists = Auction::where('product_id', $lockedProduct->id)
-                ->whereIn('status', [AuctionStatus::SCHEDULED, AuctionStatus::LIVE])
+                ->whereIn('status', [AuctionStatus::SCHEDULED, AuctionStatus::LIVE, AuctionStatus::ACTIVE])
                 ->exists();
 
             if ($activeExists) {
@@ -597,12 +775,12 @@ class AuctionLifecycleService
     }
 
     /**
-     * Batch close live auctions that have reached auction_ends_at (UTC + FOR UPDATE SKIP LOCKED).
+     * Batch close live/active auctions that have reached auction_ends_at (UTC + FOR UPDATE SKIP LOCKED).
      */
     public function closeExpiredLiveAuctions(?User $triggeredBy = null): array
     {
         $nowUtcIso = Carbon::now('UTC')->toIso8601String();
-        $expiredAuctionIds = Auction::whereIn('status', [AuctionStatus::LIVE->value, 'ACTIVE'])
+        $expiredAuctionIds = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
             ->where('auction_ends_at', '<=', $nowUtcIso)
             ->pluck('id')
             ->toArray();
@@ -628,8 +806,8 @@ class AuctionLifecycleService
                     ? $auction->status->value
                     : (string) $auction->status;
 
-                $terminalStatuses = ['ENDED', 'UNSOLD', 'COMPLETED', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'];
-                if (in_array($status, $terminalStatuses, true) || $status === 'SCHEDULED' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
+                $isActiveStatus = in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true);
+                if (! $isActiveStatus || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
                     return;
                 }
 
@@ -645,35 +823,34 @@ class AuctionLifecycleService
                     $this->finalizeAuctionWithWinner($auction, $triggeredBy);
                     $completedIds[] = $auction->id;
                 } else {
-                    $auction->update([
-                        'status' => AuctionStatus::UNSOLD,
-                        'closed_at' => $nowUtc,
-                    ]);
+                    $auction->status = AuctionStatus::UNSOLD;
+                    $auction->closed_at = $nowUtc;
+                    $auction->save();
 
-                    $lockedProduct = Product::where('id', $auction->product_id)
-                        ->lockForUpdate()
-                        ->first();
-                    if ($lockedProduct) {
-                        $lockedProduct->update([
-                            'status' => ProductStatus::APPROVED,
-                            'available_quantity' => 1,
+                    try {
+                        DB::transaction(function () use ($auction) {
+                            $lockedProduct = Product::where('id', $auction->product_id)
+                                ->lockForUpdate()
+                                ->first();
+                            if ($lockedProduct) {
+                                $lockedProduct->update([
+                                    'status' => ProductStatus::APPROVED,
+                                    'available_quantity' => 1,
+                                ]);
+                            }
+                        });
+                    } catch (\Throwable $e) {
+                        Log::error('Failed to restore product status after batch UNSOLD settlement.', [
+                            'auction_id' => $auction->id,
+                            'product_id' => $auction->product_id,
+                            'error' => $e->getMessage(),
                         ]);
                     }
 
                     $unsoldIds[] = $auction->id;
 
-                    $this->notifyAuctionParticipantsEnded($auction, null);
-
-                    Notification::create([
-                        'user_id' => $auction->seller_id,
-                        'type' => 'AUCTION_ENDED_UNSOLD',
-                        'title' => 'Phiên đấu giá đã kết thúc',
-                        'body' => "Phiên đấu giá #{$auction->auction_code} đã kết thúc nhưng không có người thắng hợp lệ. Bạn có thể đăng lại sản phẩm này.",
-                        'target_type' => 'auction',
-                        'target_id' => $auction->id,
-                        'deep_link_route' => "/seller/products/{$auction->product_id}",
-                        'is_read' => false,
-                    ]);
+                    $this->notifyAuctionParticipantsEnded($auction, null, null);
+                    $this->notifyAuctionSellerEnded($auction, null, null);
                 }
             });
         }
@@ -687,49 +864,39 @@ class AuctionLifecycleService
     }
 
     /**
-     * Send auction-ended notifications to all bidders who participated in the auction (winner + losers).
+     * Delegate auction-ended participant notifications to NotificationService inside a safe savepoint.
      */
-    protected function notifyAuctionParticipantsEnded(Auction $auction, ?int $winnerId): void
+    protected function notifyAuctionParticipantsEnded(Auction $auction, ?int $winnerId, ?Order $order = null): void
     {
-        $productTitle = trim((string) ($auction->product?->title ?? ''));
-        if ($productTitle === '') {
-            $productTitle = "#{$auction->auction_code}";
+        try {
+            $windowMinutes = (int) ceil($this->resolvePaymentWindowSecondsWithFallback() / 60);
+            DB::transaction(function () use ($auction, $winnerId, $order, $windowMinutes) {
+                $this->notificationService->notifyAuctionEndedParticipants($auction, $winnerId, $order, $windowMinutes);
+            });
+        } catch (\Throwable $e) {
+            Log::error('Failed to dispatch auction participant notifications via NotificationService.', [
+                'auction_id' => $auction->id,
+                'winner_id' => $winnerId,
+                'error' => $e->getMessage(),
+            ]);
         }
+    }
 
-        $bidderIds = AuctionBid::where('auction_id', $auction->id)
-            ->distinct()
-            ->pluck('bidder_id')
-            ->map(static fn ($id): int => (int) $id)
-            ->all();
-
-        if ($winnerId !== null && ! in_array($winnerId, $bidderIds, true)) {
-            $bidderIds[] = $winnerId;
-        }
-
-        foreach ($bidderIds as $bidderId) {
-            if ($winnerId !== null && $bidderId === $winnerId) {
-                Notification::create([
-                    'user_id' => $bidderId,
-                    'type' => 'AUCTION_WON',
-                    'title' => '🎉 Chúc mừng bạn đã thắng đấu giá!',
-                    'body' => "Phiên đấu giá {$productTitle} đã khép lại. Hãy thanh toán trong 5 phút để giữ món đồ này nhé!",
-                    'target_type' => 'auction',
-                    'target_id' => $auction->id,
-                    'deep_link_route' => "/auctions/{$auction->id}",
-                    'is_read' => false,
-                ]);
-            } else {
-                Notification::create([
-                    'user_id' => $bidderId,
-                    'type' => 'AUCTION_ENDED',
-                    'title' => '🔔 Phiên đấu giá đã khép lại',
-                    'body' => "Phiên đấu giá {$productTitle} đã hoàn thành. Nhấn để xem kết quả chi tiết tại đây!",
-                    'target_type' => 'auction',
-                    'target_id' => $auction->id,
-                    'deep_link_route' => "/auctions/{$auction->id}",
-                    'is_read' => false,
-                ]);
-            }
+    /**
+     * Delegate auction-ended seller notification to NotificationService inside a safe savepoint.
+     */
+    protected function notifyAuctionSellerEnded(Auction $auction, ?Order $order = null, ?float $winningPrice = null): void
+    {
+        try {
+            DB::transaction(function () use ($auction, $order, $winningPrice) {
+                $this->notificationService->notifyAuctionEndedSeller($auction, $order, $winningPrice);
+            });
+        } catch (\Throwable $e) {
+            Log::error('Failed to dispatch auction seller notification via NotificationService.', [
+                'auction_id' => $auction->id,
+                'seller_id' => $auction->seller_id,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 
@@ -780,7 +947,7 @@ class AuctionLifecycleService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (! in_array($auction->status, [AuctionStatus::SCHEDULED, AuctionStatus::LIVE], true)) {
+            if (! in_array($auction->status, [AuctionStatus::SCHEDULED, AuctionStatus::LIVE, AuctionStatus::ACTIVE], true)) {
                 throw new InvalidStateTransitionException('Chỉ có thể hủy phiên đấu giá đang diễn ra (LIVE) hoặc sắp mở (SCHEDULED).');
             }
 

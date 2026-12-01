@@ -52,7 +52,13 @@ class AuctionBiddingService
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            if ($status !== 'LIVE' || ! $startsAtUtc || ! $endsAtUtc || $nowUtc->lt($startsAtUtc) || $nowUtc->gte($endsAtUtc)) {
+            if (
+                ! in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true)
+                || ! $startsAtUtc
+                || ! $endsAtUtc
+                || $nowUtc->lt($startsAtUtc)
+                || $nowUtc->gte($endsAtUtc)
+            ) {
                 throw new InvalidStateTransitionException(
                     'Phiên đấu giá chưa mở hoặc đã kết thúc theo thời gian máy chủ (BR-AU-01).'
                 );
@@ -131,6 +137,7 @@ class AuctionBiddingService
             }
 
             $freshAuction = $auction->fresh(['leadingBidder.profile', 'session']);
+            $bid->load('bidder.profile');
 
             return [
                 'auction' => $freshAuction,

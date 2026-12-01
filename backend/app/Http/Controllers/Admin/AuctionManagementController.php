@@ -36,7 +36,7 @@ class AuctionManagementController extends Controller
         // Tab or Status Filter
         $tab = $request->input('tab', 'all');
         if ($tab === 'live') {
-            $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::SCHEDULED]);
+            $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE, AuctionStatus::SCHEDULED]);
         } elseif ($tab === 'history') {
             $query->whereIn('status', [
                 AuctionStatus::ENDED,
@@ -57,7 +57,7 @@ class AuctionManagementController extends Controller
         // Stats summary
         $stats = [
             'total' => Auction::count(),
-            'live' => Auction::where('status', AuctionStatus::LIVE)->count(),
+            'live' => Auction::whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])->count(),
             'scheduled' => Auction::where('status', AuctionStatus::SCHEDULED)->count(),
             'completed' => Auction::whereIn('status', [AuctionStatus::ENDED, AuctionStatus::COMPLETED])->count(),
             'defaulted' => Auction::where('status', AuctionStatus::WINNER_DEFAULTED)->count(),

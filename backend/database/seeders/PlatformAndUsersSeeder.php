@@ -230,10 +230,10 @@ class PlatformAndUsersSeeder extends Seeder
         }
 
         // 3. Fixed Demo User Account (registered_user)
-        $demoUser = User::firstOrCreate(
+        $demoUser = User::updateOrCreate(
             ['email' => '23520310@gmail.com'],
             [
-                'display_name' => 'Người Dùng Demo 23520310',
+                'display_name' => 'Nguyễn Minh Đức',
                 'phone' => '0903235210',
                 'password_hash' => Hash::make('12345678'),
                 'role' => UserRole::REGISTERED_USER,
@@ -268,10 +268,10 @@ class PlatformAndUsersSeeder extends Seeder
             ]
         );
 
-        UserAddress::firstOrCreate(
+        UserAddress::updateOrCreate(
             ['user_id' => $demoUser->id, 'is_default' => true],
             [
-                'recipient_name' => $demoUser->display_name,
+                'recipient_name' => 'Nguyễn Minh Đức',
                 'recipient_phone' => $demoUser->phone,
                 'province_city' => 'Thành phố Hồ Chí Minh',
                 'district_ward' => 'Phường Linh Trung, TP. Thủ Đức',
