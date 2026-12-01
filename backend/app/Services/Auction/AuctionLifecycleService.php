@@ -24,6 +24,7 @@ use App\Services\Governance\AuditLogService;
 use App\Services\Governance\PlatformConfigService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class AuctionLifecycleService
@@ -114,8 +115,8 @@ class AuctionLifecycleService
                     ? $lockedAuction->status->value
                     : (string) $lockedAuction->status;
 
-                if ($currentStatus === 'LIVE') {
-                    $lockedAuction->status = AuctionStatus::COMPLETED;
+                if (in_array($currentStatus, ['LIVE', 'ACTIVE'], true)) {
+                    $lockedAuction->status = AuctionStatus::ENDED;
                     $lockedAuction->winner_id = $lockedAuction->winner_id ?? $existingOrder->buyer_id;
                     $lockedAuction->closed_at = $lockedAuction->closed_at ?? $nowUtc;
                     $lockedAuction->save();
@@ -140,8 +141,8 @@ class AuctionLifecycleService
                 );
             }
 
-            // 1. Mark Auction as COMPLETED
-            $lockedAuction->status = AuctionStatus::COMPLETED;
+            // 1. Mark Auction as ENDED
+            $lockedAuction->status = AuctionStatus::ENDED;
             $lockedAuction->winner_id = $winnerId;
             $lockedAuction->closed_at = $nowUtc;
             $lockedAuction->save();
@@ -209,104 +210,110 @@ class AuctionLifecycleService
             // 5. Calculate payment deadline in exact UTC seconds (BR-AU-07: demo 300s / prod 1800s)
             $paymentExpiresAt = $nowUtc->copy()->addSeconds($this->platformConfig->auctionWinnerPaymentWindowSeconds());
 
-            // 6. Create Order populating all NOT NULL columns and respecting every PostgreSQL CHECK constraint
-            $order = Order::create([
-                'order_code' => 'ORD-AUC-' . strtoupper(Str::random(10)),
-                'buyer_id' => $winnerId,
-                'seller_id' => $lockedAuction->seller_id,
-                'order_source' => 'AUCTION',
-                'auction_id' => $lockedAuction->id,
-                'item_subtotal' => $feeCalc['item_subtotal'],
-                'shipping_fee' => $feeCalc['shipping_fee'],
-                'protection_fee_rate_applied' => $feeCalc['protection_fee_rate'],
-                'protection_fixed_fee_applied' => $feeCalc['protection_fixed_fee'],
-                'buyer_protection_fee' => $feeCalc['buyer_protection_fee'],
-                'total_amount' => $feeCalc['total_amount'],
-                'seller_net_amount' => $feeCalc['seller_net_amount'],
-                'shipping_address_snapshot' => $addressSnapshot,
-                'order_status' => OrderStatus::PENDING_PAYMENT,
-                'payment_status' => PaymentStatus::UNPAID,
-                'escrow_status' => EscrowStatus::NONE,
-                'dispute_status' => DisputeStatus::NONE,
-                'cancellation_requested' => false,
-                'payment_expires_at' => $paymentExpiresAt,
-            ]);
+            // 6-8. Create Order, OrderItem snapshot, and Payment with detailed error logging on failure
+            try {
+                $order = Order::create([
+                    'order_code' => 'ORD-AUC-' . strtoupper(Str::random(10)),
+                    'buyer_id' => $winnerId,
+                    'seller_id' => $lockedAuction->seller_id,
+                    'order_source' => 'AUCTION',
+                    'auction_id' => $lockedAuction->id,
+                    'item_subtotal' => $feeCalc['item_subtotal'],
+                    'shipping_fee' => $feeCalc['shipping_fee'],
+                    'protection_fee_rate_applied' => $feeCalc['protection_fee_rate'],
+                    'protection_fixed_fee_applied' => $feeCalc['protection_fixed_fee'],
+                    'buyer_protection_fee' => $feeCalc['buyer_protection_fee'],
+                    'total_amount' => $feeCalc['total_amount'],
+                    'seller_net_amount' => $feeCalc['seller_net_amount'],
+                    'shipping_address_snapshot' => $addressSnapshot,
+                    'order_status' => OrderStatus::PENDING_PAYMENT,
+                    'payment_status' => PaymentStatus::UNPAID,
+                    'escrow_status' => EscrowStatus::NONE,
+                    'dispute_status' => DisputeStatus::NONE,
+                    'cancellation_requested' => false,
+                    'payment_expires_at' => $paymentExpiresAt,
+                ]);
 
-            // 7. Create OrderItem snapshot populating all NOT NULL columns safely within column lengths
-            $product = $lockedProduct ?? $lockedAuction->product;
-            $conditionVal = $product?->condition instanceof \BackedEnum
-                ? $product->condition->value
-                : trim((string) ($product?->condition ?? ''));
-            if ($conditionVal === '') {
-                $conditionVal = 'GOOD';
+                // 7. Create OrderItem snapshot populating all NOT NULL columns safely within column lengths
+                $product = $lockedProduct ?? $lockedAuction->product;
+                $conditionVal = $product?->condition instanceof \BackedEnum
+                    ? $product->condition->value
+                    : trim((string) ($product?->condition ?? ''));
+                if ($conditionVal === '') {
+                    $conditionVal = 'GOOD';
+                }
+
+                $productCodeSnapshot = trim((string) ($product?->product_code ?? ''));
+                if ($productCodeSnapshot === '') {
+                    $productCodeSnapshot = 'PRD-AUC-' . $lockedAuction->product_id;
+                }
+
+                $productTitleSnapshot = trim((string) ($product?->title ?? ''));
+                if ($productTitleSnapshot === '') {
+                    $productTitleSnapshot = 'Sản phẩm thắng đấu giá';
+                }
+
+                $defectInfoSnapshot = trim((string) ($product?->defect_info ?? ''));
+                if ($defectInfoSnapshot === '') {
+                    $defectInfoSnapshot = 'Không có lỗi';
+                }
+
+                $primaryImageUrl = trim((string) (
+                    $product?->primaryImage?->image_url
+                    ?? $product?->images?->first()?->image_url
+                    ?? ''
+                ));
+                if ($primaryImageUrl === '') {
+                    $primaryImageUrl = 'https://izithrift.local/storage/placeholder.jpg';
+                }
+
+                OrderItem::create([
+                    'order_id' => $order->id,
+                    'product_id' => $lockedAuction->product_id,
+                    'product_code_snapshot' => Str::limit($productCodeSnapshot, 30, ''),
+                    'product_title_snapshot' => Str::limit($productTitleSnapshot, 150, ''),
+                    'unit_price_snapshot' => $feeCalc['item_subtotal'],
+                    'quantity' => 1,
+                    'line_total' => $feeCalc['item_subtotal'],
+                    'condition_snapshot' => Str::limit($conditionVal, 25, ''),
+                    'defect_info_snapshot' => $defectInfoSnapshot,
+                    'primary_image_snapshot' => Str::limit($primaryImageUrl, 500, ''),
+                ]);
+
+                // 8. Create mock Payment record
+                Payment::create([
+                    'payment_reference' => 'REF-AUC-' . strtoupper(Str::random(12)),
+                    'order_id' => $order->id,
+                    'payer_id' => $winnerId,
+                    'amount' => $order->total_amount,
+                    'qr_payload' => 'vietqr://' . $order->order_code,
+                    'status' => PaymentStatus::PENDING,
+                    'expires_at' => $paymentExpiresAt,
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('Auction settlement failed while creating winning order.', [
+                    'auction_id' => $lockedAuction->id,
+                    'auction_code' => $lockedAuction->auction_code,
+                    'winner_id' => $winnerId,
+                    'seller_id' => $lockedAuction->seller_id,
+                    'product_id' => $lockedAuction->product_id,
+                    'winning_price' => $winningPrice,
+                    'payment_expires_at' => $paymentExpiresAt->toIso8601String(),
+                    'error' => $e->getMessage(),
+                ]);
+
+                throw $e;
             }
 
-            $productCodeSnapshot = trim((string) ($product?->product_code ?? ''));
-            if ($productCodeSnapshot === '') {
-                $productCodeSnapshot = 'PRD-AUC-' . $lockedAuction->product_id;
-            }
-
-            $productTitleSnapshot = trim((string) ($product?->title ?? ''));
-            if ($productTitleSnapshot === '') {
-                $productTitleSnapshot = 'Sản phẩm thắng đấu giá';
-            }
-
-            $defectInfoSnapshot = trim((string) ($product?->defect_info ?? ''));
-            if ($defectInfoSnapshot === '') {
-                $defectInfoSnapshot = 'Không có lỗi';
-            }
-
-            $primaryImageUrl = trim((string) (
-                $product?->primaryImage?->image_url
-                ?? $product?->images?->first()?->image_url
-                ?? ''
-            ));
-            if ($primaryImageUrl === '') {
-                $primaryImageUrl = 'https://izithrift.local/storage/placeholder.jpg';
-            }
-
-            OrderItem::create([
-                'order_id' => $order->id,
-                'product_id' => $lockedAuction->product_id,
-                'product_code_snapshot' => Str::limit($productCodeSnapshot, 30, ''),
-                'product_title_snapshot' => Str::limit($productTitleSnapshot, 150, ''),
-                'unit_price_snapshot' => $feeCalc['item_subtotal'],
-                'quantity' => 1,
-                'line_total' => $feeCalc['item_subtotal'],
-                'condition_snapshot' => Str::limit($conditionVal, 25, ''),
-                'defect_info_snapshot' => $defectInfoSnapshot,
-                'primary_image_snapshot' => Str::limit($primaryImageUrl, 500, ''),
-            ]);
-
-            // 8. Create mock Payment record
-            Payment::create([
-                'payment_reference' => 'REF-AUC-' . strtoupper(Str::random(12)),
-                'order_id' => $order->id,
-                'payer_id' => $winnerId,
-                'amount' => $order->total_amount,
-                'qr_payload' => 'vietqr://' . $order->order_code,
-                'status' => PaymentStatus::PENDING,
-                'expires_at' => $paymentExpiresAt,
-            ]);
-
-            // 9. Send notifications
-            Notification::create([
-                'user_id' => $winnerId,
-                'type' => 'AUCTION_WON',
-                'title' => 'Chúc mừng! Bạn đã thắng phiên đấu giá',
-                'body' => "Bạn đã thắng phiên #{$lockedAuction->auction_code} với mức giá " . number_format($winningPrice, 0, ',', '.') . "đ. Vui lòng hoàn tất thanh toán trước khi hết hạn.",
-                'target_type' => 'orders',
-                'target_id' => $order->id,
-                'deep_link_route' => "/buyer/orders/{$order->id}",
-                'is_read' => false,
-            ]);
+            // 9. Send notifications to all participating bidders (winner + losers) and seller
+            $this->notifyAuctionParticipantsEnded($lockedAuction, (int) $winnerId);
 
             Notification::create([
                 'user_id' => $lockedAuction->seller_id,
                 'type' => 'AUCTION_COMPLETED',
                 'title' => 'Phiên đấu giá của bạn đã có người thắng',
-                'body' => "Phiên đấu giá #{$lockedAuction->auction_code} đã hoàn tất với mức giá " . number_format($winningPrice, 0, ',', '.') . "đ. Đơn hàng đang chờ người mua thanh toán.",
-                'target_type' => 'orders',
+                'body' => "Phiên đấu giá #{$lockedAuction->auction_code} đã hoàn tất với mức giá " . number_format($winningPrice, 0, ',', '.') . 'đ. Đơn hàng đang chờ người mua thanh toán.',
+                'target_type' => 'order',
                 'target_id' => $order->id,
                 'deep_link_route' => "/seller/orders/{$order->id}",
                 'is_read' => false,
@@ -345,7 +352,8 @@ class AuctionLifecycleService
                 ? $auction->status->value
                 : (string) $auction->status;
 
-            if ($status !== 'LIVE' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
+            $terminalStatuses = ['ENDED', 'UNSOLD', 'COMPLETED', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'];
+            if (in_array($status, $terminalStatuses, true) || $status === 'SCHEDULED' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
                 return $auction;
             }
 
@@ -364,7 +372,7 @@ class AuctionLifecycleService
             }
 
             $auction->update([
-                'status' => AuctionStatus::ENDED_UNSOLD,
+                'status' => AuctionStatus::UNSOLD,
                 'closed_at' => $nowUtc,
             ]);
 
@@ -378,12 +386,14 @@ class AuctionLifecycleService
                 ]);
             }
 
+            $this->notifyAuctionParticipantsEnded($auction, null);
+
             Notification::create([
                 'user_id' => $auction->seller_id,
                 'type' => 'AUCTION_ENDED_UNSOLD',
                 'title' => 'Phiên đấu giá đã kết thúc',
                 'body' => "Phiên đấu giá #{$auction->auction_code} đã kết thúc nhưng không có người thắng hợp lệ. Bạn có thể đăng lại sản phẩm này.",
-                'target_type' => 'auctions',
+                'target_type' => 'auction',
                 'target_id' => $auction->id,
                 'deep_link_route' => "/seller/products/{$auction->product_id}",
                 'is_read' => false,
@@ -433,9 +443,9 @@ class AuctionLifecycleService
                     ? $latestAuction->status->value
                     : (string) $latestAuction->status;
 
-                if (!in_array($latestStatus, ['ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'], true)) {
+                if (! in_array($latestStatus, ['UNSOLD', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'], true)) {
                     throw new InvalidStateTransitionException(
-                        'Chỉ có thể đăng lại đấu giá sau khi phiên trước đó kết thúc không người mua (ENDED_UNSOLD), người thắng bỏ cọc (WINNER_DEFAULTED) hoặc đã hủy (DEC-02).'
+                        'Chỉ có thể đăng lại đấu giá sau khi phiên trước đó kết thúc không người mua (UNSOLD), người thắng bỏ cọc (WINNER_DEFAULTED) hoặc đã hủy (DEC-02).'
                     );
                 }
             }
@@ -592,7 +602,7 @@ class AuctionLifecycleService
     public function closeExpiredLiveAuctions(?User $triggeredBy = null): array
     {
         $nowUtcIso = Carbon::now('UTC')->toIso8601String();
-        $expiredAuctionIds = Auction::where('status', AuctionStatus::LIVE)
+        $expiredAuctionIds = Auction::whereIn('status', [AuctionStatus::LIVE->value, 'ACTIVE'])
             ->where('auction_ends_at', '<=', $nowUtcIso)
             ->pluck('id')
             ->toArray();
@@ -608,7 +618,7 @@ class AuctionLifecycleService
                     ->lock('FOR UPDATE SKIP LOCKED')
                     ->first();
 
-                if (!$auction) {
+                if (! $auction) {
                     return;
                 }
 
@@ -618,7 +628,8 @@ class AuctionLifecycleService
                     ? $auction->status->value
                     : (string) $auction->status;
 
-                if ($status !== 'LIVE' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
+                $terminalStatuses = ['ENDED', 'UNSOLD', 'COMPLETED', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'];
+                if (in_array($status, $terminalStatuses, true) || $status === 'SCHEDULED' || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
                     return;
                 }
 
@@ -635,7 +646,7 @@ class AuctionLifecycleService
                     $completedIds[] = $auction->id;
                 } else {
                     $auction->update([
-                        'status' => AuctionStatus::ENDED_UNSOLD,
+                        'status' => AuctionStatus::UNSOLD,
                         'closed_at' => $nowUtc,
                     ]);
 
@@ -651,12 +662,14 @@ class AuctionLifecycleService
 
                     $unsoldIds[] = $auction->id;
 
+                    $this->notifyAuctionParticipantsEnded($auction, null);
+
                     Notification::create([
                         'user_id' => $auction->seller_id,
                         'type' => 'AUCTION_ENDED_UNSOLD',
                         'title' => 'Phiên đấu giá đã kết thúc',
                         'body' => "Phiên đấu giá #{$auction->auction_code} đã kết thúc nhưng không có người thắng hợp lệ. Bạn có thể đăng lại sản phẩm này.",
-                        'target_type' => 'auctions',
+                        'target_type' => 'auction',
                         'target_id' => $auction->id,
                         'deep_link_route' => "/seller/products/{$auction->product_id}",
                         'is_read' => false,
@@ -674,11 +687,62 @@ class AuctionLifecycleService
     }
 
     /**
+     * Send auction-ended notifications to all bidders who participated in the auction (winner + losers).
+     */
+    protected function notifyAuctionParticipantsEnded(Auction $auction, ?int $winnerId): void
+    {
+        $productTitle = trim((string) ($auction->product?->title ?? ''));
+        if ($productTitle === '') {
+            $productTitle = "#{$auction->auction_code}";
+        }
+
+        $bidderIds = AuctionBid::where('auction_id', $auction->id)
+            ->distinct()
+            ->pluck('bidder_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+
+        if ($winnerId !== null && ! in_array($winnerId, $bidderIds, true)) {
+            $bidderIds[] = $winnerId;
+        }
+
+        foreach ($bidderIds as $bidderId) {
+            if ($winnerId !== null && $bidderId === $winnerId) {
+                Notification::create([
+                    'user_id' => $bidderId,
+                    'type' => 'AUCTION_WON',
+                    'title' => '🎉 Chúc mừng bạn đã thắng đấu giá!',
+                    'body' => "Phiên đấu giá {$productTitle} đã khép lại. Hãy thanh toán trong 5 phút để giữ món đồ này nhé!",
+                    'target_type' => 'auction',
+                    'target_id' => $auction->id,
+                    'deep_link_route' => "/auctions/{$auction->id}",
+                    'is_read' => false,
+                ]);
+            } else {
+                Notification::create([
+                    'user_id' => $bidderId,
+                    'type' => 'AUCTION_ENDED',
+                    'title' => '🔔 Phiên đấu giá đã khép lại',
+                    'body' => "Phiên đấu giá {$productTitle} đã hoàn thành. Nhấn để xem kết quả chi tiết tại đây!",
+                    'target_type' => 'auction',
+                    'target_id' => $auction->id,
+                    'deep_link_route' => "/auctions/{$auction->id}",
+                    'is_read' => false,
+                ]);
+            }
+        }
+    }
+
+    /**
      * Fallback safeguard: ensure leading_bidder_id and current_highest_bid reflect the top AuctionBid row.
      */
     protected function hydrateHighestBidIfMissing(Auction $auction): void
     {
-        if ($auction->leading_bidder_id !== null && (int) $auction->bid_count > 0) {
+        if (
+            $auction->leading_bidder_id !== null
+            && (int) $auction->bid_count > 0
+            && (float) $auction->current_highest_bid > 0.0
+        ) {
             return;
         }
 

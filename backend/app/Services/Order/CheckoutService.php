@@ -17,6 +17,7 @@ use App\Exceptions\SelfTransactionForbiddenException;
 use App\Models\Auction;
 use App\Models\Cart;
 use App\Models\CartItem;
+use App\Models\Notification;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
@@ -563,6 +564,17 @@ class CheckoutService
                     'qr_payload' => $qrPayload,
                     'status' => PaymentStatus::PENDING,
                     'expires_at' => $paymentExpiresAt,
+                ]);
+
+                Notification::create([
+                    'user_id' => $buyer->id,
+                    'type' => 'ORDER_CREATED',
+                    'title' => 'Đặt hàng thành công',
+                    'body' => "Đặt hàng thành công đơn {$order->order_code}.",
+                    'target_type' => 'order',
+                    'target_id' => $order->id,
+                    'deep_link_route' => "/buyer/orders/{$order->id}",
+                    'is_read' => false,
                 ]);
 
                 $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);

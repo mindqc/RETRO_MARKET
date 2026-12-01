@@ -27,7 +27,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   LifecyclePollingController? _pollingController;
   Timer? _pollTimer;
   Timer? _settlementRetryTimer;
+  Timer? _expiryAutoSettleTimer;
   bool _isPollingInFlight = false;
+  bool _isSettleRequestInFlight = false;
   bool _isSettlingAfterExpiry = false;
   bool _settlementFailed = false;
   int _settlementAttemptCount = 0;
@@ -73,12 +75,40 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     );
   }
 
-  /// Stops active 3-second polling timer and any settlement retry timer immediately.
+  /// Schedules automatic settlement at the exact moment the live auction countdown reaches 00:00:00.
+  void _scheduleAutoSettlement(AuctionDetailModel auction) {
+    _expiryAutoSettleTimer?.cancel();
+    _expiryAutoSettleTimer = null;
+
+    if (_isDisposed || _isUsingDemoFallback || !auction.isLive) return;
+
+    final now = ServerTimeService.instance.now();
+    final remaining = auction.auctionEndsAt.difference(now);
+
+    if (remaining <= Duration.zero) {
+      if (!_isSettlingAfterExpiry && !_isSettleRequestInFlight && !_settlementFailed) {
+        unawaited(refreshAfterExpiry());
+      }
+      return;
+    }
+
+    _expiryAutoSettleTimer = Timer(
+      remaining + const Duration(milliseconds: 120),
+      () {
+        if (_isDisposed || _auction == null || !_auction!.isLive) return;
+        unawaited(refreshAfterExpiry());
+      },
+    );
+  }
+
+  /// Stops active 3-second polling timer and any settlement timers immediately.
   void stopPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
+    _expiryAutoSettleTimer?.cancel();
+    _expiryAutoSettleTimer = null;
     _pollingController?.pause();
   }
 
@@ -86,6 +116,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
   Future<void> loadAuction() async {
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
+    _expiryAutoSettleTimer?.cancel();
+    _expiryAutoSettleTimer = null;
+    _isSettleRequestInFlight = false;
     _isSettlingAfterExpiry = false;
     _settlementFailed = false;
     _settlementAttemptCount = 0;
@@ -114,8 +147,12 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
 
       if (enablePolling && (res.isLive || res.isScheduled)) {
         _startPolling();
-      } else {
+      } else if (!res.isLive && !res.isScheduled) {
         stopPolling();
+      }
+
+      if (res.isLive) {
+        _scheduleAutoSettlement(_auction!);
       }
     } catch (e) {
       final fallback = demoStore?.getDemoAuctionDetail(auctionId);
@@ -142,13 +179,18 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     bool manual = false,
   }) async {
     if (_isDisposed || _isUsingDemoFallback) return;
+    if (_isSettleRequestInFlight && !manual) return;
+
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
+    _expiryAutoSettleTimer?.cancel();
+    _expiryAutoSettleTimer = null;
 
     if (manual || retryAttempt == 0) {
       _settlementFailed = false;
     }
     _settlementAttemptCount = retryAttempt + 1;
+    _isSettleRequestInFlight = true;
 
     if (!_isSettlingAfterExpiry) {
       _isSettlingAfterExpiry = true;
@@ -161,6 +203,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         auctionId,
         currentUserId: currentUserId,
       );
+      _isSettleRequestInFlight = false;
       if (_isDisposed) return;
 
       final endTimeExtended =
@@ -192,6 +235,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         _isSettlingAfterExpiry = false;
         _settlementFailed = false;
         _startPolling();
+        _scheduleAutoSettlement(updated);
         notifyListeners();
         return;
       }
@@ -210,6 +254,7 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       _settlementFailed = true;
       notifyListeners();
     } catch (_) {
+      _isSettleRequestInFlight = false;
       if (_isDisposed) return;
       _isSettlingAfterExpiry = false;
       _settlementFailed = true;
@@ -253,6 +298,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         _isSettlingAfterExpiry = false;
         _settlementFailed = false;
         stopPolling();
+      } else if (updated.isLive) {
+        _scheduleAutoSettlement(updated);
       }
     } catch (_) {
       // Swallowed during background polling
@@ -323,6 +370,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
       }
 
       setSuccess(updatedAuction);
+      if (updatedAuction.isLive) {
+        _scheduleAutoSettlement(updatedAuction);
+      }
       _isSubmittingBid = false;
       notifyListeners();
       return true;
@@ -491,6 +541,8 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     _pollTimer = null;
     _settlementRetryTimer?.cancel();
     _settlementRetryTimer = null;
+    _expiryAutoSettleTimer?.cancel();
+    _expiryAutoSettleTimer = null;
     _pollingController?.dispose();
     super.dispose();
   }

@@ -4,21 +4,97 @@ import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/product_image_resolver.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../../catalog/models/product_summary_model.dart';
 import '../../catalog/repositories/home_catalog_repository.dart';
 import '../models/home_feed_model.dart';
 
-/// ViewModel for Home Discovery Feed (M-HM-01, M-HM-02)
+/// ViewModel for Home Discovery Feed (M-HM-01, M-HM-02) & Promotional Banner Carousel (Task 2C)
 class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   final HomeCatalogRepository repository;
   final Ref ref;
+
+  static const List<HomeBannerModel> fallbackBanners = [
+    HomeBannerModel(
+      id: 1,
+      badgeText: 'BỘ SƯU TẬP MÙA ĐÔNG',
+      title: 'Sống chất hơn\nvới đồ si tuyển chọn!',
+      subtitle: 'Hàng vintage nguyên bản cho mùa lễ hội ấm áp',
+      ctaLabel: 'Khám phá ngay',
+      fallbackAsset: ProductImageResolver.assetVarsityJacket,
+      tagLabel: 'Retro 90s',
+      targetType: 'DISCOVER',
+      themeKey: 'pine',
+      sortOrder: 1,
+    ),
+    HomeBannerModel(
+      id: 2,
+      badgeText: 'ĐẤU GIÁ GIỜ VÀNG',
+      title: 'Săn món vintage hiếm\ntheo thời gian thực!',
+      subtitle: 'Gia hạn 30 giây công bằng, bảo vệ thanh toán an toàn',
+      ctaLabel: 'Vào phòng đấu giá',
+      fallbackAsset: ProductImageResolver.assetFilmCamera,
+      tagLabel: 'LIVE BID',
+      targetType: 'AUCTION',
+      themeKey: 'burgundy',
+      sortOrder: 2,
+    ),
+    HomeBannerModel(
+      id: 3,
+      badgeText: 'TIỆM ĐỒ SI UY TÍN',
+      title: 'Ghé các shop tuyển chọn\nưu đãi đến 30% mùa lễ!',
+      subtitle: 'Tuyển tập tiệm vintage có đánh giá 5 sao gần bạn',
+      ctaLabel: 'Xem tiệm nổi bật',
+      fallbackAsset: ProductImageResolver.assetLeatherBag,
+      tagLabel: 'Shop Uy Tín',
+      targetType: 'SELLER',
+      themeKey: 'vintageBrown',
+      sortOrder: 3,
+    ),
+    HomeBannerModel(
+      id: 4,
+      badgeText: 'DENIM & STREETWEAR',
+      title: 'Áo khoác & quần jeans\nđộc bản mỗi ngày!',
+      subtitle: 'Denim Jacket',
+      ctaLabel: 'Săn ngay',
+      fallbackAsset: ProductImageResolver.assetDenimJeans,
+      tagLabel: 'Unique 1/1',
+      targetType: 'SEARCH',
+      themeKey: 'terracotta',
+      sortOrder: 4,
+    ),
+  ];
+
+  List<HomeBannerModel> _banners = List<HomeBannerModel>.unmodifiable(
+    fallbackBanners,
+  );
 
   HomeViewModel({
     required this.repository,
     required this.ref,
   });
+
+  List<HomeBannerModel> get banners => _banners;
+
+  /// Loads promotional banners from GET /api/v1/banners with graceful fallback.
+  Future<void> _loadBannersWithFallback() async {
+    try {
+      final fetched = await repository
+          .fetchBanners()
+          .timeout(const Duration(seconds: 4));
+      if (fetched.isNotEmpty) {
+        _banners = List<HomeBannerModel>.unmodifiable(fetched);
+      } else {
+        _banners = List<HomeBannerModel>.unmodifiable(fallbackBanners);
+      }
+    } catch (_) {
+      if (_banners.isEmpty) {
+        _banners = List<HomeBannerModel>.unmodifiable(fallbackBanners);
+      }
+    }
+  }
 
   /// Builds a coherent demo feed if the backend server is offline during a presentation.
   HomeFeedModel _buildDemoFallbackFeed() {
@@ -31,11 +107,13 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     );
   }
 
-  /// Fetches aggregated home feed from GET /api/v1/home
+  /// Fetches aggregated home feed from GET /api/v1/home and banners from GET /api/v1/banners
   Future<void> loadHomeFeed() async {
     setLoading();
+    final bannersFuture = _loadBannersWithFallback();
     try {
       final feed = await repository.fetchHomeFeed();
+      await bannersFuture;
       final isFeedEmpty = feed.categories.isEmpty &&
           feed.liveAuctions.isEmpty &&
           feed.featuredSellers.isEmpty &&
@@ -46,6 +124,7 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
         setSuccess(feed);
       }
     } catch (_) {
+      await bannersFuture;
       // Graceful demo-compatible fallback when backend API is unreachable
       setSuccess(_buildDemoFallbackFeed());
     }
@@ -53,14 +132,17 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
 
   /// Pull-to-refresh without clearing the screen
   Future<void> refresh() async {
+    final bannersFuture = _loadBannersWithFallback();
     try {
       final feed = await repository.fetchHomeFeed();
+      await bannersFuture;
       final isFeedEmpty = feed.categories.isEmpty &&
           feed.liveAuctions.isEmpty &&
           feed.featuredSellers.isEmpty &&
           feed.latestProducts.isEmpty;
       setSuccess(isFeedEmpty ? _buildDemoFallbackFeed() : feed);
     } catch (e) {
+      await bannersFuture;
       if (state.data != null) {
         setSuccess(state.data!);
       } else {

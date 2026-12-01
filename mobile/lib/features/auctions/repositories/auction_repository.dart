@@ -114,7 +114,8 @@ class AuctionRepository {
   }
 
   /// Explicitly settles an expired auction (POST /api/v1/auctions/{id}/settle),
-  /// falling back to GET /api/v1/auctions/{id} if the settle route is not present.
+  /// falling back to GET /api/v1/auctions/{id} if the settle route is not present,
+  /// already settled, or returns a minimal payload without full participation metadata.
   Future<AuctionDetailModel> settleAuction(
     int auctionId, {
     int? currentUserId,
@@ -132,9 +133,29 @@ class AuctionRepository {
         ServerTimeService.instance.syncWithServer(serverTime);
       }
 
-      return AuctionDetailModel.fromJson(data, currentUserId: currentUserId);
+      final hasAuctionPayload =
+          data['auction'] is Map || SafeJsonParser.toInt(data['id']) > 0;
+      if (!hasAuctionPayload) {
+        return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
+      }
+
+      final parsed = AuctionDetailModel.fromJson(
+        data,
+        currentUserId: currentUserId,
+      );
+      if (parsed.id <= 0 ||
+          (data['auction'] == null &&
+              data['product'] == null &&
+              parsed.userParticipation == null)) {
+        return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
+      }
+
+      return parsed;
     } on ApiException catch (e) {
-      if (e.statusCode == 404 || e.statusCode == 405) {
+      if (e.statusCode == 404 ||
+          e.statusCode == 405 ||
+          e.statusCode == 409 ||
+          e.statusCode == 422) {
         return fetchAuctionDetail(auctionId, currentUserId: currentUserId);
       }
       rethrow;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -19,6 +21,7 @@ import '../../../core/widgets/state_feedback_views.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../../catalog/models/product_filter_query.dart';
 import '../../catalog/models/product_summary_model.dart';
+import '../../catalog/repositories/home_catalog_repository.dart';
 import '../../catalog/viewmodels/catalog_search_view_model.dart';
 import '../models/auction_summary_model.dart';
 import '../models/featured_seller_model.dart';
@@ -150,6 +153,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final ScrollController _categoryScrollController = ScrollController();
   double _categoryScrollProgress = 0.0;
 
+  final PageController _bannerPageController = PageController();
+  Timer? _bannerAutoScrollTimer;
+  int _currentBannerIndex = 0;
+  bool _isBannerUserInteracting = false;
+
   String _selectedSecondhandFilter = 'Tất cả';
   int _visibleFeedCount = _feedBatchSize;
 
@@ -166,9 +174,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _categoryScrollController.addListener(_onCategoryScroll);
+    _startBannerAutoScroll();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(homeViewModelProvider).loadHomeFeed();
     });
+  }
+
+  void _startBannerAutoScroll() {
+    _bannerAutoScrollTimer?.cancel();
+    _bannerAutoScrollTimer = Timer.periodic(
+      const Duration(seconds: 4),
+      (_) {
+        if (!mounted ||
+            _isBannerUserInteracting ||
+            !_bannerPageController.hasClients) {
+          return;
+        }
+        final bannerCount = ref.read(homeViewModelProvider).banners.length;
+        if (bannerCount <= 1) return;
+        final nextIndex = (_currentBannerIndex + 1) % bannerCount;
+        _bannerPageController.animateToPage(
+          nextIndex,
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic,
+        );
+      },
+    );
+  }
+
+  void _pauseBannerAutoScroll() {
+    _isBannerUserInteracting = true;
+    _bannerAutoScrollTimer?.cancel();
+    _bannerAutoScrollTimer = null;
+  }
+
+  void _resumeBannerAutoScroll() {
+    if (!mounted) return;
+    _isBannerUserInteracting = false;
+    _startBannerAutoScroll();
   }
 
   void _onCategoryScroll() {
@@ -184,6 +227,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    _bannerAutoScrollTimer?.cancel();
+    _bannerAutoScrollTimer = null;
+    _bannerPageController.dispose();
     _categoryScrollController.removeListener(_onCategoryScroll);
     _categoryScrollController.dispose();
     super.dispose();
@@ -415,8 +461,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           _buildCategoriesContainer(context, ref, feed.categories),
           const SizedBox(height: DesignTokens.spaceMd + 2),
 
-          // ── 3. Seasonal Curated Hero Banner (Cozy Vintage Christmas) ─────
-          _buildHeroBanner(context),
+          // ── 3. Promotional Hero Banner Carousel (Auto-slide 4s + Dots) ───
+          _buildHeroBannerCarousel(context, homeVM.banners),
           const SizedBox(height: DesignTokens.spaceLg + 4),
 
           // ── 4. Featured Auctions ("Đấu giá nổi bật") — Horizontal Carousel
@@ -798,219 +844,477 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Cozy Editorial Winter Hero Banner (Deep Pine Green + Gold + Terracotta)
+  // 3. Promotional Hero Banner Carousel (PageView.builder + 4s Auto-Slide + Dots)
   // ---------------------------------------------------------------------------
-  Widget _buildHeroBanner(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: DesignTokens.borderRadiusBanner,
-          boxShadow: DesignTokens.bannerElevation,
+  List<Color> _bannerGradientColors(String themeKey, int index) {
+    switch (themeKey.toLowerCase()) {
+      case 'burgundy':
+        return const [
+          Color(0xFF4F1D24),
+          Color(0xFF873A43),
+          Color(0xFFA24B54),
+        ];
+      case 'vintagebrown':
+      case 'vintage_brown':
+      case 'gold':
+        return const [
+          Color(0xFF4E3928),
+          Color(0xFF7B5B3F),
+          Color(0xFF9C7652),
+        ];
+      case 'terracotta':
+        return const [
+          Color(0xFF6B2D1C),
+          Color(0xFFA84227),
+          Color(0xFFC65335),
+        ];
+      case 'pine':
+        return const [
+          Color(0xFF103728),
+          AppColors.pineDeep,
+          Color(0xFF1F6349),
+        ];
+      default:
+        final palettes = <List<Color>>[
+          const [Color(0xFF103728), AppColors.pineDeep, Color(0xFF1F6349)],
+          const [Color(0xFF4F1D24), Color(0xFF873A43), Color(0xFFA24B54)],
+          const [Color(0xFF4E3928), Color(0xFF7B5B3F), Color(0xFF9C7652)],
+          const [Color(0xFF6B2D1C), Color(0xFFA84227), Color(0xFFC65335)],
+        ];
+        return palettes[index % palettes.length];
+    }
+  }
+
+  IconData _bannerBadgeIcon(String? targetType) {
+    switch (targetType?.toUpperCase()) {
+      case 'AUCTION':
+        return Icons.gavel_rounded;
+      case 'SELLER':
+      case 'SHOP':
+      case 'STORE':
+        return Icons.storefront_rounded;
+      case 'PRODUCT':
+      case 'SEARCH':
+        return Icons.local_offer_rounded;
+      default:
+        return Icons.park_rounded;
+    }
+  }
+
+  void _handleBannerTap(BuildContext context, HomeBannerModel banner) {
+    final deepLink = banner.deepLinkRoute?.trim();
+    if (deepLink != null && deepLink.startsWith('/')) {
+      if (deepLink == AppRoutes.auctions ||
+          deepLink == AppRoutes.messages ||
+          deepLink == AppRoutes.home) {
+        context.go(deepLink);
+      } else {
+        context.push(deepLink);
+      }
+      return;
+    }
+
+    final targetType = banner.targetType?.trim().toUpperCase();
+    final targetId = banner.targetId;
+
+    switch (targetType) {
+      case 'AUCTION':
+        final route = (targetId != null && targetId > 0)
+            ? AppRoutes.auctionRoomPath(targetId)
+            : AppRoutes.auctions;
+        final useGo = targetId == null || targetId <= 0;
+        final allowed = requireAuthOrPrompt(
+          context,
+          ref,
+          featureTitle: 'Đăng nhập để tham gia Đấu giá',
+          description:
+              'Theo dõi phiên trực tiếp, đặt giá thời gian thực và săn món đồ vintage hiếm.',
+          intendedTarget: PendingNavigationTarget(route: route, useGo: useGo),
+          icon: Icons.gavel_rounded,
+        );
+        if (allowed) {
+          if (useGo) {
+            context.go(route);
+          } else {
+            context.push(route);
+          }
+        }
+        return;
+
+      case 'PRODUCT':
+        if (targetId != null && targetId > 0) {
+          context.push(AppRoutes.productDetailPath(targetId));
+        } else {
+          context.push(AppRoutes.discover);
+        }
+        return;
+
+      case 'SELLER':
+      case 'SHOP':
+      case 'STORE':
+        if (targetId != null && targetId > 0) {
+          context.push(AppRoutes.sellerStorefrontPath(targetId));
+        } else {
+          context.push(AppRoutes.featuredSellers);
+        }
+        return;
+
+      case 'CATEGORY':
+        if (targetId != null && targetId > 0) {
+          ref.read(catalogSearchViewModelProvider).search(
+                ProductFilterQuery(categoryId: targetId),
+              );
+          context.push(AppRoutes.search);
+        } else {
+          context.push(AppRoutes.discoverPath(tab: 'categories'));
+        }
+        return;
+
+      case 'BRAND':
+        context.push(AppRoutes.discoverPath(tab: 'brands'));
+        return;
+
+      case 'SEARCH':
+        final keyword = (banner.subtitle != null && banner.subtitle!.isNotEmpty)
+            ? banner.subtitle!
+            : banner.title.replaceAll('\n', ' ');
+        final searchVM = ref.read(catalogSearchViewModelProvider);
+        searchVM.addRecentKeyword(keyword);
+        searchVM.search(ProductFilterQuery(q: keyword));
+        context.push(AppRoutes.search);
+        return;
+
+      case 'ORDER':
+        if (targetId != null && targetId > 0) {
+          context.push(AppRoutes.orderDetailPath(targetId));
+        } else {
+          context.push(AppRoutes.myOrders);
+        }
+        return;
+
+      default:
+        context.push(AppRoutes.discover);
+        return;
+    }
+  }
+
+  Widget _buildBannerArtwork(HomeBannerModel banner, int index) {
+    const defaultAssets = [
+      ProductImageResolver.assetVarsityJacket,
+      ProductImageResolver.assetFilmCamera,
+      ProductImageResolver.assetLeatherBag,
+      ProductImageResolver.assetDenimJeans,
+    ];
+    final assetPath =
+        banner.fallbackAsset ?? defaultAssets[index % defaultAssets.length];
+    final hasNetworkImage =
+        banner.imageUrl != null &&
+        banner.imageUrl!.trim().isNotEmpty &&
+        (banner.imageUrl!.startsWith('http://') ||
+            banner.imageUrl!.startsWith('https://'));
+
+    final Widget imageWidget = hasNetworkImage
+        ? Image.network(
+            banner.imageUrl!,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Image.asset(assetPath, fit: BoxFit.cover),
+          )
+        : Image.asset(assetPath, fit: BoxFit.cover);
+
+    return Container(
+      width: 104,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppColors.starGold.withValues(alpha: 0.42),
+          width: 1.2,
         ),
-        child: ClipRRect(
-          borderRadius: DesignTokens.borderRadiusBanner,
-          child: SnowfallOverlay(
-            maxFlakes: 9,
-            child: Container(
-              decoration: const BoxDecoration(
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(13),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            imageWidget,
+            DecoratedBox(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
                   colors: [
-                    Color(0xFF103728),
-                    AppColors.pineDeep,
-                    Color(0xFF1F6349),
+                    Colors.transparent,
+                    Colors.black.withValues(alpha: 0.50),
                   ],
-                  stops: [0.0, 0.55, 1.0],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
                 ),
               ),
-              child: Stack(
-                clipBehavior: Clip.antiAlias,
-                children: [
-                  Positioned(
-                    right: -22,
-                    bottom: -26,
-                    child: Container(
-                      width: 155,
-                      height: 155,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            AppColors.starGold.withValues(alpha: 0.28),
-                            Colors.transparent,
-                          ],
+            ),
+            if (banner.tagLabel != null && banner.tagLabel!.isNotEmpty)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.pineDeep.withValues(alpha: 0.88),
+                    borderRadius: DesignTokens.borderRadiusFull,
+                  ),
+                  child: Text(
+                    banner.tagLabel!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: AppTypography.fontBody,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.starGold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBannerSlideCard(
+    BuildContext context,
+    HomeBannerModel banner,
+    int index,
+  ) {
+    final gradientColors = _bannerGradientColors(banner.themeKey, index);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
+      child: GestureDetector(
+        key: Key('home_banner_slide_$index'),
+        onTap: () => _handleBannerTap(context, banner),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: DesignTokens.borderRadiusBanner,
+            boxShadow: DesignTokens.bannerElevation,
+          ),
+          child: ClipRRect(
+            borderRadius: DesignTokens.borderRadiusBanner,
+            child: SnowfallOverlay(
+              maxFlakes: 8,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: gradientColors,
+                    stops: const [0.0, 0.55, 1.0],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: Stack(
+                  clipBehavior: Clip.antiAlias,
+                  children: [
+                    Positioned(
+                      right: -22,
+                      bottom: -26,
+                      child: Container(
+                        width: 155,
+                        height: 155,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              AppColors.starGold.withValues(alpha: 0.28),
+                              Colors.transparent,
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    top: 10,
-                    right: 108,
-                    child: Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 18,
-                      color: AppColors.starGold.withValues(alpha: 0.72),
-                    ),
-                  ),
-                  Positioned(
-                    right: 14,
-                    top: 14,
-                    bottom: 14,
-                    child: Container(
-                      width: 104,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: AppColors.starGold.withValues(alpha: 0.42),
-                          width: 1.2,
-                        ),
+                    Positioned(
+                      top: 10,
+                      right: 108,
+                      child: Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 18,
+                        color: AppColors.starGold.withValues(alpha: 0.72),
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(13),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.asset(
-                              ProductImageResolver.assetVarsityJacket,
-                              fit: BoxFit.cover,
+                    ),
+                    Positioned(
+                      right: 14,
+                      top: 14,
+                      bottom: 14,
+                      child: _buildBannerArtwork(banner, index),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 128, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3.5,
                             ),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Colors.black.withValues(alpha: 0.50),
+                            decoration: BoxDecoration(
+                              color: AppColors.creamBadgeBg,
+                              borderRadius: DesignTokens.borderRadiusFull,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _bannerBadgeIcon(banner.targetType),
+                                  size: 11,
+                                  color: AppColors.pineDeep,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    banner.badgeText.toUpperCase(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: AppTypography.fontBody,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.pineDeep,
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                banner.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: AppTypography.fontHeading,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  height: 1.18,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Material(
+                            color: AppColors.ctaTerracotta,
+                            borderRadius: DesignTokens.borderRadiusFull,
+                            child: InkWell(
+                              onTap: () => _handleBannerTap(context, banner),
+                              borderRadius: DesignTokens.borderRadiusFull,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      banner.ctaLabel,
+                                      style: const TextStyle(
+                                        fontFamily: AppTypography.fontBody,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    const Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 14,
+                                      color: Colors.white,
+                                    ),
                                   ],
                                 ),
                               ),
                             ),
-                            Align(
-                              alignment: Alignment.bottomCenter,
-                              child: Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.pineDeep.withValues(
-                                    alpha: 0.88,
-                                  ),
-                                  borderRadius: DesignTokens.borderRadiusFull,
-                                ),
-                                child: const Text(
-                                  'Retro 90s',
-                                  style: TextStyle(
-                                    fontFamily: AppTypography.fontBody,
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.starGold,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 128, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 3.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.creamBadgeBg,
-                            borderRadius: DesignTokens.borderRadiusFull,
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.park_rounded,
-                                size: 11,
-                                color: AppColors.pineDeep,
-                              ),
-                              SizedBox(width: 4),
-                              Text(
-                                'BỘ SƯU TẬP MÙA ĐÔNG',
-                                style: TextStyle(
-                                  fontFamily: AppTypography.fontBody,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.pineDeep,
-                                  letterSpacing: 0.3,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Sống chất hơn\nvới đồ si tuyển chọn!',
-                          style: TextStyle(
-                            fontFamily: AppTypography.fontHeading,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            height: 1.18,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        const SizedBox(height: 11),
-                        Material(
-                          color: AppColors.ctaTerracotta,
-                          borderRadius: DesignTokens.borderRadiusFull,
-                          child: InkWell(
-                            onTap: () => context.push(AppRoutes.discover),
-                            borderRadius: DesignTokens.borderRadiusFull,
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 7.5,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    'Khám phá ngay',
-                                    style: TextStyle(
-                                      fontFamily: AppTypography.fontBody,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  SizedBox(width: 5),
-                                  Icon(
-                                    Icons.arrow_forward_rounded,
-                                    size: 14,
-                                    color: Colors.white,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildHeroBannerCarousel(
+    BuildContext context,
+    List<HomeBannerModel> banners,
+  ) {
+    final slides = banners.isNotEmpty ? banners : HomeViewModel.fallbackBanners;
+    final activeIndex = _currentBannerIndex.clamp(0, slides.length - 1);
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 172,
+          child: Listener(
+            onPointerDown: (_) => _pauseBannerAutoScroll(),
+            onPointerUp: (_) => _resumeBannerAutoScroll(),
+            onPointerCancel: (_) => _resumeBannerAutoScroll(),
+            child: PageView.builder(
+              key: const Key('home_banner_carousel'),
+              controller: _bannerPageController,
+              itemCount: slides.length,
+              onPageChanged: (index) {
+                if (!mounted) return;
+                setState(() => _currentBannerIndex = index);
+              },
+              itemBuilder: (context, index) =>
+                  _buildBannerSlideCard(context, slides[index], index),
+            ),
+          ),
+        ),
+        if (slides.length > 1) ...[
+          const SizedBox(height: 10),
+          Row(
+            key: const Key('home_banner_dot_indicators'),
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(slides.length, (index) {
+              final isActive = index == activeIndex;
+              return GestureDetector(
+                onTap: () {
+                  if (!_bannerPageController.hasClients) return;
+                  _bannerPageController.animateToPage(
+                    index,
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                  );
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  margin: const EdgeInsets.symmetric(horizontal: 3.5),
+                  width: isActive ? 22 : 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: isActive
+                        ? AppColors.pineDeep
+                        : AppColors.borderWarm,
+                    borderRadius: DesignTokens.borderRadiusFull,
+                  ),
+                ),
+              );
+            }),
+          ),
+        ],
+      ],
     );
   }
 

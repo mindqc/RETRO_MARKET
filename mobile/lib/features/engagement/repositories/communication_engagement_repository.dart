@@ -162,9 +162,23 @@ class CommunicationEngagementRepository {
     );
 
     final data = response.data ?? {};
-    final rawList = data['data'] as List? ?? [];
-    final List<NotificationItemModel> items = [];
+    final dynamic rawDataNode = data['data'];
+    final List<dynamic> rawList;
+    Map<String, dynamic>? nestedDataMap;
+    if (rawDataNode is List) {
+      rawList = rawDataNode;
+    } else if (rawDataNode is Map) {
+      nestedDataMap = Map<String, dynamic>.from(rawDataNode);
+      final candidate =
+          nestedDataMap['items'] ??
+          nestedDataMap['notifications'] ??
+          nestedDataMap['data'];
+      rawList = candidate is List ? candidate : const [];
+    } else {
+      rawList = const [];
+    }
 
+    final List<NotificationItemModel> items = [];
     for (final item in rawList) {
       if (item is Map<String, dynamic>) {
         items.add(NotificationItemModel.fromJson(item));
@@ -173,9 +187,19 @@ class CommunicationEngagementRepository {
       }
     }
 
-    final metaJson = data['meta'] as Map<String, dynamic>?;
+    final metaJson = data['meta'] is Map
+        ? Map<String, dynamic>.from(data['meta'] as Map)
+        : (nestedDataMap?['meta'] is Map
+              ? Map<String, dynamic>.from(nestedDataMap!['meta'] as Map)
+              : null);
     final meta = PaginationMeta.fromJson(metaJson);
-    final unreadCount = SafeJsonParser.toInt(data['unread_count'] ?? metaJson?['unread_count'], defaultValue: 0);
+    final dynamic rawUnread =
+        data['unread_count'] ??
+        metaJson?['unread_count'] ??
+        nestedDataMap?['unread_count'];
+    final unreadCount = rawUnread != null
+        ? SafeJsonParser.toInt(rawUnread, defaultValue: 0)
+        : items.where((n) => !n.isRead).length;
 
     return {
       'items': items,
@@ -199,8 +223,14 @@ class CommunicationEngagementRepository {
     final response = await dioClient.post<Map<String, dynamic>>(
       ApiEndpoints.markAllNotificationsRead,
     );
-    final data = response.data?['data'] as Map<String, dynamic>? ?? {};
-    return SafeJsonParser.toInt(data['marked_count'], defaultValue: 0);
+    final rawData = response.data?['data'];
+    final data = rawData is Map
+        ? Map<String, dynamic>.from(rawData)
+        : <String, dynamic>{};
+    return SafeJsonParser.toInt(
+      data['marked_count'] ?? data['updated_count'] ?? response.data?['marked_count'],
+      defaultValue: 0,
+    );
   }
 
   // ==========================================

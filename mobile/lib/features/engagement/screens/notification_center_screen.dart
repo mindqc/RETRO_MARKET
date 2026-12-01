@@ -9,6 +9,21 @@ import '../../../core/widgets/state_feedback_views.dart';
 import '../models/notification_item_model.dart';
 import '../viewmodels/notification_view_model.dart';
 
+/// Visual styling tokens per notification category.
+class _NotificationVisualStyle {
+  final IconData icon;
+  final Color accentColor;
+  final Color backgroundColor;
+  final String categoryLabel;
+
+  const _NotificationVisualStyle({
+    required this.icon,
+    required this.accentColor,
+    required this.backgroundColor,
+    required this.categoryLabel,
+  });
+}
+
 /// M-NT-01: In-App Notification Center Screen with Deep-Link Navigation
 class NotificationCenterScreen extends ConsumerStatefulWidget {
   const NotificationCenterScreen({super.key});
@@ -28,33 +43,97 @@ class _NotificationCenterScreenState
     });
   }
 
+  _NotificationVisualStyle _resolveVisualStyle(NotificationItemModel item) {
+    if (item.isAuctionType) {
+      return const _NotificationVisualStyle(
+        icon: Icons.gavel_rounded,
+        accentColor: AppColors.priceCrimson,
+        backgroundColor: AppColors.priceCrimsonSoft,
+        categoryLabel: 'Đấu giá',
+      );
+    }
+    if (item.isReviewType) {
+      return const _NotificationVisualStyle(
+        icon: Icons.star_rate_rounded,
+        accentColor: AppColors.statusWarning,
+        backgroundColor: AppColors.creamBadgeSoft,
+        categoryLabel: 'Đánh giá shop',
+      );
+    }
+    if (item.isOrderType) {
+      return const _NotificationVisualStyle(
+        icon: Icons.local_shipping_outlined,
+        accentColor: AppColors.pineDeep,
+        backgroundColor: AppColors.verifiedLeafBg,
+        categoryLabel: 'Đơn hàng',
+      );
+    }
+    if (item.isShopPromoType) {
+      return const _NotificationVisualStyle(
+        icon: Icons.local_offer_rounded,
+        accentColor: Color(0xFF873A43),
+        backgroundColor: Color(0xFFF9ECEE),
+        categoryLabel: 'Khuyến mãi Shop',
+      );
+    }
+    return const _NotificationVisualStyle(
+      icon: Icons.campaign_rounded,
+      accentColor: Color(0xFF1D5D8F),
+      backgroundColor: Color(0xFFEAF4FB),
+      categoryLabel: 'Chương trình izithrift',
+    );
+  }
+
+  Future<void> _handleMarkAllAsRead(NotificationViewModel notifVm) async {
+    await notifVm.markAllAsRead();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Đã đánh dấu tất cả thông báo là đã đọc.'),
+          backgroundColor: AppColors.pineDeep,
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final notifVm = ref.watch(notificationViewModelProvider);
+    final hasUnread = notifVm.unreadCount > 0;
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
       appBar: IzithriftGlobalAppBar.subPage(
         title: 'Thông Báo',
         activeDestination: IzithriftUpperNavDestination.notifications,
-        showNotificationsAction: true,
+        showNotificationsAction: false,
         showCartAction: false,
         extraActions: [
-          if (notifVm.unreadCount > 0)
-            TextButton(
-              onPressed: () => notifVm.markAllAsRead(),
-              style: TextButton.styleFrom(
-                foregroundColor: AppColors.pineDeep,
-                shape: const StadiumBorder(),
-              ),
-              child: Text(
-                'Đọc tất cả',
-                style: AppTypography.labelStrong.copyWith(
-                  color: AppColors.pineDeep,
-                  fontSize: 13,
-                ),
+          TextButton.icon(
+            key: const Key('btn_mark_all_notifications_read'),
+            onPressed: (hasUnread && !notifVm.isMarkingAllRead)
+                ? () => _handleMarkAllAsRead(notifVm)
+                : null,
+            icon: Icon(
+              Icons.done_all_rounded,
+              size: 16,
+              color: hasUnread ? AppColors.pineDeep : AppColors.textMuted,
+            ),
+            label: Text(
+              'Đánh dấu đã đọc tất cả',
+              style: AppTypography.labelStrong.copyWith(
+                color: hasUnread ? AppColors.pineDeep : AppColors.textMuted,
+                fontSize: 12,
               ),
             ),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.pineDeep,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              shape: const StadiumBorder(),
+            ),
+          ),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(50),
@@ -80,7 +159,7 @@ class _NotificationCenterScreenState
 
           if (list.isEmpty) {
             return RefreshIndicator(
-              onRefresh: () => notifVm.fetchNotifications(),
+              onRefresh: () => notifVm.fetchNotifications(refresh: true),
               color: AppColors.pineDeep,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -90,7 +169,7 @@ class _NotificationCenterScreenState
                     icon: Icons.notifications_none_rounded,
                     title: 'Chưa có thông báo nào',
                     message:
-                        'Các cập nhật về đơn hàng, phòng đấu giá và tin tức hệ thống sẽ hiển thị tại đây.',
+                        'Các cập nhật về đấu giá, đơn hàng, đánh giá shop, khuyến mãi và chương trình izithrift sẽ hiển thị tại đây.',
                   ),
                 ],
               ),
@@ -98,7 +177,7 @@ class _NotificationCenterScreenState
           }
 
           return RefreshIndicator(
-            onRefresh: () => notifVm.fetchNotifications(),
+            onRefresh: () => notifVm.fetchNotifications(refresh: true),
             color: AppColors.pineDeep,
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -160,28 +239,15 @@ class _NotificationCenterScreenState
     NotificationItemModel item,
     NotificationViewModel notifVm,
   ) {
-    IconData icon;
-    Color iconColor;
-    Color iconBg;
-
-    if (item.isOrderType) {
-      icon = Icons.local_shipping_outlined;
-      iconColor = AppColors.ctaTerracotta;
-      iconBg = AppColors.priceCrimsonSoft;
-    } else if (item.isAuctionType) {
-      icon = Icons.gavel_rounded;
-      iconColor = AppColors.creamBadgeText;
-      iconBg = AppColors.creamBadgeSoft;
-    } else {
-      icon = Icons.campaign_outlined;
-      iconColor = AppColors.verifiedLeaf;
-      iconBg = AppColors.verifiedLeafBg;
-    }
+    final style = _resolveVisualStyle(item);
 
     return Material(
-      color: item.isRead ? AppColors.surfaceCard : AppColors.surfaceSection,
+      color: item.isRead
+          ? AppColors.surfaceCard
+          : style.backgroundColor.withValues(alpha: 0.42),
       borderRadius: DesignTokens.borderRadiusLg,
       child: InkWell(
+        key: Key('notification_tile_${item.id}'),
         borderRadius: DesignTokens.borderRadiusLg,
         onTap: () => notifVm.handleNotificationTap(context, item),
         child: Container(
@@ -191,7 +257,7 @@ class _NotificationCenterScreenState
             border: Border.all(
               color: item.isRead
                   ? AppColors.borderWarm
-                  : AppColors.creamBadgeBorder,
+                  : style.accentColor.withValues(alpha: 0.45),
               width: item.isRead ? 1 : 1.3,
             ),
             boxShadow: DesignTokens.cardElevation,
@@ -204,11 +270,13 @@ class _NotificationCenterScreenState
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: iconBg,
+                  color: style.backgroundColor,
                   shape: BoxShape.circle,
-                  border: Border.all(color: iconColor.withValues(alpha: 0.28)),
+                  border: Border.all(
+                    color: style.accentColor.withValues(alpha: 0.30),
+                  ),
                 ),
-                child: Icon(icon, color: iconColor, size: 21),
+                child: Icon(style.icon, color: style.accentColor, size: 21),
               ),
               const SizedBox(width: 12),
 
@@ -218,48 +286,69 @@ class _NotificationCenterScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: style.backgroundColor,
+                            borderRadius: DesignTokens.borderRadiusFull,
+                            border: Border.all(
+                              color: style.accentColor.withValues(alpha: 0.25),
+                            ),
+                          ),
                           child: Text(
-                            item.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTypography.labelStrong.copyWith(
-                              fontSize: 14,
-                              color: AppColors.textCharcoal,
+                            style.categoryLabel,
+                            style: AppTypography.caption.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: style.accentColor,
                             ),
                           ),
                         ),
+                        const Spacer(),
+                        Text(
+                          item.formattedTime,
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
                         if (!item.isRead) ...[
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Container(
                             width: 8,
                             height: 8,
-                            decoration: const BoxDecoration(
-                              color: AppColors.priceCrimson,
+                            decoration: BoxDecoration(
+                              color: style.accentColor,
                               shape: BoxShape.circle,
                             ),
                           ),
                         ],
                       ],
                     ),
+                    const SizedBox(height: 6),
+                    Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.labelStrong.copyWith(
+                        fontSize: 14,
+                        fontWeight:
+                            item.isRead ? FontWeight.w600 : FontWeight.w800,
+                        color: AppColors.textCharcoal,
+                      ),
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       item.body,
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.bodySmall.copyWith(
                         color: AppColors.textMuted,
                         height: 1.4,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      item.formattedTime,
-                      style: AppTypography.caption.copyWith(
-                        color: AppColors.textMuted,
-                        fontSize: 11,
                       ),
                     ),
                   ],

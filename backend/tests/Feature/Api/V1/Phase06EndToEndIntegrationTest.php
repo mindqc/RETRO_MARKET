@@ -412,7 +412,7 @@ class Phase06EndToEndIntegrationTest extends TestCase
             app(CloseExpiredAuctionsJob::class)->handle(app(AuctionLifecycleService::class));
 
             $auction->refresh();
-            $this->assertEquals('COMPLETED', $auction->status instanceof AuctionStatus ? $auction->status->value : (string) $auction->status);
+            $this->assertEquals('ENDED', $auction->status instanceof AuctionStatus ? $auction->status->value : (string) $auction->status);
             $this->assertEquals($buyer2->id, $auction->winner_id);
 
             $order = Order::where('auction_id', $auction->id)->firstOrFail();
@@ -460,7 +460,7 @@ class Phase06EndToEndIntegrationTest extends TestCase
             $closeEarlyRes->assertStatus(200);
 
             $relistedAuction->refresh();
-            $this->assertEquals('COMPLETED', $relistedAuction->status instanceof AuctionStatus ? $relistedAuction->status->value : (string) $relistedAuction->status);
+            $this->assertEquals('ENDED', $relistedAuction->status instanceof AuctionStatus ? $relistedAuction->status->value : (string) $relistedAuction->status);
             $this->assertEquals($buyer1->id, $relistedAuction->winner_id);
             $this->assertTrue((bool) $relistedAuction->closed_early_by_seller);
         } finally {

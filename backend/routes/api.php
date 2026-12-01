@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AddressController;
 use App\Http\Controllers\Api\V1\AuctionController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\BannerController;
 use App\Http\Controllers\Api\V1\BootstrapController;
 use App\Http\Controllers\Api\V1\BuyerOrderController;
 use App\Http\Controllers\Api\V1\CartController;
@@ -52,6 +53,7 @@ Route::prefix('v1')->group(function () {
     // 2. Public Catalog & Storefront Routes (P6-03)
     Route::middleware(['optional.sanctum', 'active.user'])->group(function () {
         Route::get('/home', [CatalogController::class, 'home']);
+        Route::get('/banners', [BannerController::class, 'index']);
         Route::get('/catalog/taxonomy', [CatalogController::class, 'taxonomy']);
         Route::get('/sellers/{id}', [SellerStorefrontController::class, 'show']);
         Route::get('/sellers/{id}/reviews', [SellerStorefrontController::class, 'reviews']);

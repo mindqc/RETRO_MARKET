@@ -35,7 +35,7 @@ class AuctionCardResource extends JsonResource
             'starting_price' => (float) $this->starting_price,
             'min_bid_increment' => (float) $this->min_bid_increment,
             'current_highest_bid' => (float) $this->current_highest_bid,
-            'final_price' => in_array($statusVal, ['COMPLETED', 'WINNER_DEFAULTED'], true)
+            'final_price' => in_array($statusVal, ['ENDED', 'COMPLETED', 'WINNER_DEFAULTED'], true)
                 ? (float) $this->current_highest_bid
                 : null,
             'bid_count' => (int) $this->bid_count,

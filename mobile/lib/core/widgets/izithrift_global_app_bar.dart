@@ -167,14 +167,17 @@ class IzithriftGlobalAppBar extends ConsumerWidget
         ...?extraActions,
         if (showNotificationsAction)
           RetroHeaderIconButton(
+            key: const Key('global_appbar_notifications_btn'),
             icon: Icons.notifications_none_rounded,
             activeIcon: Icons.notifications_rounded,
             tooltip: 'Thông báo',
             badgeCount: unreadNotifications,
             isActive: isNotificationsActive,
-            onPressed: () {
+            onPressed: () async {
               if (isNotificationsActive) return;
-              context.push(AppRoutes.notifications);
+              await context.push(AppRoutes.notifications);
+              if (!context.mounted) return;
+              ref.read(notificationViewModelProvider).refreshUnreadCount();
             },
           ),
         if (showCartAction)

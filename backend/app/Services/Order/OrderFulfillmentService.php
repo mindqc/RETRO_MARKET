@@ -246,9 +246,9 @@ class OrderFulfillmentService
             Notification::create([
                 'user_id' => $lockedOrder->buyer_id,
                 'type' => 'ORDER_DELIVERED',
-                'title' => 'Đơn hàng đã được giao thành công',
-                'body' => "Đơn hàng #{$lockedOrder->order_code} đã được giao tới bạn. Vui lòng kiểm tra và xác nhận nhận hàng.",
-                'target_type' => 'orders',
+                'title' => 'Đơn hàng đã giao thành công',
+                'body' => "Đơn hàng {$lockedOrder->order_code} đã giao thành công! Hãy đánh giá shop để nhận điểm uy tín nhé.",
+                'target_type' => 'order',
                 'target_id' => $lockedOrder->id,
                 'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
                 'is_read' => false,

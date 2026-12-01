@@ -6,6 +6,8 @@ enum AuctionStatus: string
 {
     case SCHEDULED = 'SCHEDULED';
     case LIVE = 'LIVE';
+    case ENDED = 'ENDED';
+    case UNSOLD = 'UNSOLD';
     case COMPLETED = 'COMPLETED';
     case ENDED_UNSOLD = 'ENDED_UNSOLD';
     case WINNER_DEFAULTED = 'WINNER_DEFAULTED';
@@ -16,6 +18,8 @@ enum AuctionStatus: string
         return match ($this) {
             self::SCHEDULED => 'Sắp diễn ra',
             self::LIVE => 'Đang đấu giá trực tiếp',
+            self::ENDED => 'Đã kết thúc / Đã có người thắng',
+            self::UNSOLD => 'Đã kết thúc / Không có người mua',
             self::COMPLETED => 'Đã kết thúc / Đã có người thắng',
             self::ENDED_UNSOLD => 'Đã kết thúc / Không đạt giá sàn hoặc không có bid',
             self::WINNER_DEFAULTED => 'Người thắng bỏ cọc / Quá hạn thanh toán',

@@ -14,6 +14,7 @@ use App\Services\Order\OrderExpirationService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class AuctionQueryService
 {
@@ -51,6 +52,8 @@ class AuctionQueryService
             'upcoming' => $query->where('status', AuctionStatus::SCHEDULED)
                 ->orderBy('auction_starts_at', 'asc'),
             'completed' => $query->whereIn('status', [
+                AuctionStatus::ENDED,
+                AuctionStatus::UNSOLD,
                 AuctionStatus::COMPLETED,
                 AuctionStatus::ENDED_UNSOLD,
                 AuctionStatus::WINNER_DEFAULTED,
@@ -169,12 +172,20 @@ class AuctionQueryService
         $nowUtc = Carbon::now('UTC');
         $rawEndsAtUtc = $rawAuction->auction_ends_at?->copy()->utc();
 
-        if ($rawStatus === 'LIVE' && $rawEndsAtUtc !== null && $nowUtc->gte($rawEndsAtUtc)) {
+        $terminalStatuses = ['ENDED', 'UNSOLD', 'COMPLETED', 'ENDED_UNSOLD', 'WINNER_DEFAULTED', 'CANCELLED'];
+        if (! in_array($rawStatus, $terminalStatuses, true) && $rawStatus !== 'SCHEDULED' && $rawEndsAtUtc !== null && $nowUtc->gte($rawEndsAtUtc)) {
             $this->lifecycleService->finalizeIfExpired($rawAuction->id, $viewer);
         }
 
         // Lazily cancel & penalize if the winning order is past its payment deadline
-        $this->orderExpirationService->expireOverdueOrderForAuction($rawAuction->id);
+        try {
+            $this->orderExpirationService->expireOverdueOrderForAuction($rawAuction->id);
+        } catch (\Throwable $e) {
+            Log::error('Failed to lazily expire overdue auction order while loading room detail.', [
+                'auction_id' => $rawAuction->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
 
         /** @var Auction $auction */
         $auction = Auction::with([
@@ -194,6 +205,16 @@ class AuctionQueryService
         $isWatching = ($viewer !== null && AuctionWatch::where('auction_id', $auction->id)->where('user_id', $viewer->id)->exists());
         $isLeading = ($viewer !== null && (int) $viewer->id === (int) $auction->leading_bidder_id);
 
+        if ($viewer !== null && $auction->winner_id !== null && (int) $viewer->id === (int) $auction->winner_id) {
+            $userParticipation = 'WINNER';
+        } elseif ($viewer !== null && AuctionBid::where('auction_id', $auction->id)->where('bidder_id', $viewer->id)->exists()) {
+            $userParticipation = 'LOSER';
+        } else {
+            $userParticipation = 'SPECTATOR';
+        }
+
+        $auction->setAttribute('user_participation', $userParticipation);
+
         $reservePriceMet = ($auction->reserve_price === null || (float) $auction->current_highest_bid >= (float) $auction->reserve_price);
         $minimumNextBid = $auction->minimumNextBidAmount();
 
@@ -209,6 +230,7 @@ class AuctionQueryService
         return [
             'auction' => $auction,
             'server_time' => Carbon::now('UTC')->toIso8601String(),
+            'user_participation' => $userParticipation,
             'minimum_next_bid' => (float) $minimumNextBid,
             'has_reserve_price' => $auction->reserve_price !== null,
             'reserve_price_met' => $reservePriceMet,
@@ -268,7 +290,7 @@ class AuctionQueryService
     protected function syncExpiredLiveAuctions(): void
     {
         $nowUtcIso = Carbon::now('UTC')->toIso8601String();
-        $hasExpired = Auction::where('status', AuctionStatus::LIVE)
+        $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, 'ACTIVE'])
             ->where('auction_ends_at', '<=', $nowUtcIso)
             ->exists();
 

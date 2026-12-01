@@ -38,7 +38,14 @@ class AuctionManagementController extends Controller
         if ($tab === 'live') {
             $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::SCHEDULED]);
         } elseif ($tab === 'history') {
-            $query->whereIn('status', [AuctionStatus::COMPLETED, AuctionStatus::ENDED_UNSOLD, AuctionStatus::WINNER_DEFAULTED, AuctionStatus::CANCELLED]);
+            $query->whereIn('status', [
+                AuctionStatus::ENDED,
+                AuctionStatus::UNSOLD,
+                AuctionStatus::COMPLETED,
+                AuctionStatus::ENDED_UNSOLD,
+                AuctionStatus::WINNER_DEFAULTED,
+                AuctionStatus::CANCELLED,
+            ]);
         } elseif ($tab === 'defaulted') {
             $query->where('status', AuctionStatus::WINNER_DEFAULTED);
         }
@@ -52,7 +59,7 @@ class AuctionManagementController extends Controller
             'total' => Auction::count(),
             'live' => Auction::where('status', AuctionStatus::LIVE)->count(),
             'scheduled' => Auction::where('status', AuctionStatus::SCHEDULED)->count(),
-            'completed' => Auction::where('status', AuctionStatus::COMPLETED)->count(),
+            'completed' => Auction::whereIn('status', [AuctionStatus::ENDED, AuctionStatus::COMPLETED])->count(),
             'defaulted' => Auction::where('status', AuctionStatus::WINNER_DEFAULTED)->count(),
             'cancelled' => Auction::where('status', AuctionStatus::CANCELLED)->count(),
         ];

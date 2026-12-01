@@ -256,10 +256,10 @@ class BackgroundJobsAndSchedulerTest extends TestCase
             // Run Job
             app(CloseExpiredAuctionsJob::class)->handle(app(AuctionLifecycleService::class));
 
-            // Verify Auction 1: COMPLETED and Order generated
+            // Verify Auction 1: ENDED and Order generated
             $aucWon->refresh();
             $wonStatus = $aucWon->status instanceof AuctionStatus ? $aucWon->status->value : (string) $aucWon->status;
-            $this->assertEquals('COMPLETED', $wonStatus);
+            $this->assertEquals('ENDED', $wonStatus);
             $this->assertEquals($winner->id, $aucWon->winner_id);
 
             $order = Order::where('auction_id', $aucWon->id)->first();
@@ -269,10 +269,10 @@ class BackgroundJobsAndSchedulerTest extends TestCase
             $this->assertEquals(22000.00, (float) $order->buyer_protection_fee);
             $this->assertEquals(272000.00, (float) $order->total_amount);
 
-            // Verify Auction 2: ENDED_UNSOLD and Product restored to APPROVED
+            // Verify Auction 2: UNSOLD and Product restored to APPROVED
             $aucUnsold->refresh();
             $unsoldStatus = $aucUnsold->status instanceof AuctionStatus ? $aucUnsold->status->value : (string) $aucUnsold->status;
-            $this->assertEquals('ENDED_UNSOLD', $unsoldStatus);
+            $this->assertEquals('UNSOLD', $unsoldStatus);
 
             $prodUnsold->refresh();
             $this->assertEquals('APPROVED', $prodUnsold->status instanceof ProductStatus ? $prodUnsold->status->value : (string) $prodUnsold->status);

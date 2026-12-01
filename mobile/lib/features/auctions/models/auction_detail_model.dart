@@ -59,6 +59,7 @@ class AuctionDetailModel {
 
   // User state
   final String? myBidStatus;
+  final String? userParticipation; // WINNER, LOSER, SPECTATOR
   final bool isOwner;
   final bool isWatching;
   final bool isLeading;
@@ -116,6 +117,7 @@ class AuctionDetailModel {
     this.remainingPaymentSeconds,
     this.fetchedAt,
     this.myBidStatus,
+    this.userParticipation,
     this.isOwner = false,
     this.isWatching = false,
     this.isLeading = false,
@@ -136,6 +138,44 @@ class AuctionDetailModel {
       status == 'CANCELLED';
 
   int? get winnerOrderId => orderId;
+  DateTime? get paymentDeadline => paymentDeadlineAt;
+
+  bool get isWinnerParticipation =>
+      userParticipation?.toUpperCase() == 'WINNER';
+  bool get isLoserParticipation =>
+      userParticipation?.toUpperCase() == 'LOSER';
+  bool get isSpectatorParticipation =>
+      userParticipation?.toUpperCase() == 'SPECTATOR';
+
+  /// Resolves user's ended-auction role: 'WINNER', 'LOSER', or 'SPECTATOR'.
+  /// Prefers explicit backend `user_participation`, with deterministic local fallback.
+  String resolveUserParticipation({int? currentUserId}) {
+    final normalized = userParticipation?.trim().toUpperCase();
+    if (normalized == 'WINNER' ||
+        normalized == 'LOSER' ||
+        normalized == 'SPECTATOR') {
+      return normalized;
+    }
+
+    final isWinner =
+        (currentUserId != null &&
+            winnerId != null &&
+            winnerId == currentUserId) ||
+        myBidStatus?.toUpperCase() == 'WON';
+    if (isWinner) return 'WINNER';
+
+    final normalizedBidStatus = myBidStatus?.toUpperCase();
+    final participatedAsBidder =
+        isOutbid ||
+        normalizedBidStatus == 'OUTBID' ||
+        normalizedBidStatus == 'LOST' ||
+        normalizedBidStatus == 'LOSER' ||
+        (currentUserId != null &&
+            recentBids.any((b) => b.bidderId == currentUserId));
+    if (participatedAsBidder) return 'LOSER';
+
+    return 'SPECTATOR';
+  }
 
   String? get normalizedWinnerOrderStatus => winnerOrderStatus?.toUpperCase();
 
@@ -396,7 +436,10 @@ class AuctionDetailModel {
       payId ??= SafeJsonParser.toNullableInt(oData['payment_id']);
     }
     ordId ??= SafeJsonParser.toNullableInt(
-      json['winner_order_id'] ?? aMap['winner_order_id'] ?? aMap['order_id'],
+      json['winner_order_id'] ??
+          aMap['winner_order_id'] ??
+          json['order_id'] ??
+          aMap['order_id'],
     );
     ordStatus ??= SafeJsonParser.toNullableString(
       json['winner_order_status'] ?? aMap['winner_order_status'],
@@ -413,6 +456,10 @@ class AuctionDetailModel {
     payId ??= SafeJsonParser.toNullableInt(
       json['payment_id'] ?? aMap['payment_id'],
     );
+
+    final rawParticipation = SafeJsonParser.toNullableString(
+      json['user_participation'] ?? aMap['user_participation'],
+    )?.toUpperCase();
 
     // User permissions & status
     final isOwnerVal = json['is_owner'] != null
@@ -499,6 +546,7 @@ class AuctionDetailModel {
       myBidStatus: SafeJsonParser.toNullableString(
         json['my_bid_status'] ?? aMap['my_bid_status'],
       ),
+      userParticipation: rawParticipation,
       isOwner: isOwnerVal,
       isWatching: isWatchVal,
       isLeading: isLeadVal,
@@ -535,6 +583,7 @@ class AuctionDetailModel {
     DateTime? paymentDeadlineAt,
     int? remainingPaymentSeconds,
     DateTime? fetchedAt,
+    String? userParticipation,
   }) {
     return AuctionDetailModel(
       id: id,
@@ -591,6 +640,7 @@ class AuctionDetailModel {
           remainingPaymentSeconds ?? this.remainingPaymentSeconds,
       fetchedAt: fetchedAt ?? this.fetchedAt,
       myBidStatus: myBidStatus,
+      userParticipation: userParticipation ?? this.userParticipation,
       isOwner: isOwner,
       isWatching: isWatching ?? this.isWatching,
       isLeading: isLeading ?? this.isLeading,

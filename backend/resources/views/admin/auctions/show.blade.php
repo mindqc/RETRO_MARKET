@@ -27,8 +27,8 @@
                     $badgeClass = match($st) {
                         \App\Enums\AuctionStatus::LIVE => 'bg-[#2D5A3C] text-white',
                         \App\Enums\AuctionStatus::SCHEDULED => 'bg-[#3B6E8C] text-white',
-                        \App\Enums\AuctionStatus::COMPLETED => 'bg-[#84664C] text-white',
-                        \App\Enums\AuctionStatus::ENDED_UNSOLD => 'bg-[#6E675F] text-white',
+                        \App\Enums\AuctionStatus::ENDED, \App\Enums\AuctionStatus::COMPLETED => 'bg-[#84664C] text-white',
+                        \App\Enums\AuctionStatus::UNSOLD, \App\Enums\AuctionStatus::ENDED_UNSOLD => 'bg-[#6E675F] text-white',
                         \App\Enums\AuctionStatus::WINNER_DEFAULTED => 'bg-[#C85A32] text-white',
                         \App\Enums\AuctionStatus::CANCELLED => 'bg-[#8B3A3A] text-white',
                         default => 'bg-gray-500 text-white',

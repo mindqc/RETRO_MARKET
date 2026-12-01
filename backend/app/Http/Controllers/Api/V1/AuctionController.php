@@ -85,8 +85,8 @@ class AuctionController extends Controller
         $payload = $this->buildRoomPayload($room, $viewer);
 
         $message = match ($payload['status']) {
-            'COMPLETED' => 'Phiên đấu giá đã được chốt thành công và tạo đơn hàng cho người thắng.',
-            'ENDED_UNSOLD' => 'Phiên đấu giá đã kết thúc không có người mua hợp lệ.',
+            'ENDED', 'COMPLETED' => 'Phiên đấu giá đã được chốt thành công và tạo đơn hàng cho người thắng.',
+            'UNSOLD', 'ENDED_UNSOLD' => 'Phiên đấu giá đã kết thúc không có người mua hợp lệ.',
             'WINNER_DEFAULTED' => 'Đơn hàng thắng đấu giá đã quá hạn thanh toán.',
             default => 'Phiên đấu giá chưa đến thời điểm chốt.',
         };
@@ -116,10 +116,12 @@ class AuctionController extends Controller
         $remainingPaymentSeconds = ($order && $winnerOrderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
             ? max(0, $order->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
+        $userParticipation = $room['user_participation'] ?? ($isWinner ? 'WINNER' : 'SPECTATOR');
 
         return [
             'auction' => new AuctionDetailResource($auction),
             'status' => $statusVal,
+            'user_participation' => $userParticipation,
             'winner_id' => $auction->winner_id,
             'winner_order_id' => $order?->id,
             'winner_order_status' => $winnerOrderStatus,

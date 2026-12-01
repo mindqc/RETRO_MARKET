@@ -27,6 +27,7 @@ class EngagementChatAndAuditSeeder extends Seeder
         $sellerB = User::where('email', 'retrolab.sg@izithrift.local')->firstOrFail();
         $buyer1 = User::where('email', 'buyer.linh@izithrift.local')->firstOrFail();
         $buyer2 = User::where('email', 'buyer.kiet@izithrift.local')->firstOrFail();
+        $demoUser = User::where('email', '23520310@gmail.com')->first();
 
         $prd1 = Product::where('product_code', 'PRD-2026-0001')->firstOrFail();
         $prd2 = Product::where('product_code', 'PRD-2026-0002')->firstOrFail();
@@ -59,6 +60,11 @@ class EngagementChatAndAuditSeeder extends Seeder
         SellerFollow::firstOrCreate(['follower_id' => $buyer1->id, 'seller_id' => $sellerA->id]);
         SellerFollow::firstOrCreate(['follower_id' => $buyer1->id, 'seller_id' => $sellerB->id]);
         SellerFollow::firstOrCreate(['follower_id' => $buyer2->id, 'seller_id' => $sellerA->id]);
+
+        if ($demoUser) {
+            SellerFollow::firstOrCreate(['follower_id' => $demoUser->id, 'seller_id' => $sellerA->id]);
+            SellerFollow::firstOrCreate(['follower_id' => $demoUser->id, 'seller_id' => $sellerB->id]);
+        }
 
         // -------------------------------------------------------------------------
         // 3. CONVERSATIONS & 1-ON-1 MESSAGES (With product context)
@@ -176,7 +182,7 @@ class EngagementChatAndAuditSeeder extends Seeder
             ],
             [
                 'body' => 'Phiên đấu giá AUC-2026-0001 vừa có người đặt giá cao hơn. Nhấn để nâng giá thầu ngay!',
-                'target_type' => 'AUCTION',
+                'target_type' => 'auction',
                 'target_id' => $prd7->id,
                 'deep_link_route' => '/auctions/AUC-2026-0001',
                 'is_read' => false,
@@ -184,6 +190,59 @@ class EngagementChatAndAuditSeeder extends Seeder
                 'created_at' => (clone $now)->subMinutes(5),
             ]
         );
+
+        if ($demoUser) {
+            Notification::firstOrCreate(
+                [
+                    'user_id' => $demoUser->id,
+                    'type' => 'SHOP_PROMOTION',
+                    'title' => '🏷️ Tiệm Đồ Si Nhà Gấu giảm 15% đồ mùa đông',
+                ],
+                [
+                    'body' => 'Shop bạn đang theo dõi vừa mở ưu đãi giảm 15% toàn bộ áo khoác dạ Tweed & đồ len cổ điển. Ghé xem ngay trước khi hết mẫu độc bản!',
+                    'target_type' => 'shop',
+                    'target_id' => $sellerA->id,
+                    'deep_link_route' => "/sellers/{$sellerA->id}",
+                    'is_read' => false,
+                    'read_at' => null,
+                    'created_at' => (clone $now)->subMinutes(18),
+                ]
+            );
+
+            Notification::firstOrCreate(
+                [
+                    'user_id' => $demoUser->id,
+                    'type' => 'PLATFORM_CAMPAIGN',
+                    'title' => '✨ Ưu đãi đặc biệt từ izithrift: Bộ Sưu Tập Mùa Đông',
+                ],
+                [
+                    'body' => 'Khám phá Bộ sưu tập mùa đông izithrift với ưu đãi 0đ phí vận chuyển và cơ chế giữ tiền Escrow an toàn tuyệt đối cho mọi đơn hàng.',
+                    'target_type' => 'campaign',
+                    'target_id' => 1,
+                    'deep_link_route' => '/home',
+                    'is_read' => false,
+                    'read_at' => null,
+                    'created_at' => (clone $now)->subHours(2),
+                ]
+            );
+
+            Notification::firstOrCreate(
+                [
+                    'user_id' => $demoUser->id,
+                    'type' => 'SHOP_PROMOTION',
+                    'title' => '🎞️ Sài Gòn Retro Lab vừa lên kệ hàng mới',
+                ],
+                [
+                    'body' => 'Nhiều mẫu máy ảnh film Olympus, đồng hồ Casio Retro và đồ sưu tầm 90s vừa cập bến Sài Gòn Retro Lab. Xem ngay kẻo lỡ!',
+                    'target_type' => 'shop',
+                    'target_id' => $sellerB->id,
+                    'deep_link_route' => "/sellers/{$sellerB->id}",
+                    'is_read' => false,
+                    'read_at' => null,
+                    'created_at' => (clone $now)->subHours(5),
+                ]
+            );
+        }
 
         // -------------------------------------------------------------------------
         // 5. AUDIT LOGS (Immutable logs by Moderator & Admin)

@@ -24,6 +24,7 @@ class ApiEndpoints {
 
   // Catalog Discovery & Home
   static const String home = '/home';
+  static const String banners = '/banners';
   static const String taxonomy = '/catalog/taxonomy';
   static const String products = '/products';
   static String productDetail(int id) => '/products/$id';

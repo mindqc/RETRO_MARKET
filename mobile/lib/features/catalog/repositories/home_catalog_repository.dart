@@ -2,11 +2,94 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/network/dio_client.dart';
+import '../../../core/utils/safe_json_parser.dart';
 import '../../home/models/home_feed_model.dart';
 import '../models/product_detail_model.dart';
 import '../models/product_filter_query.dart';
 import '../models/product_summary_model.dart';
 import '../models/taxonomy_model.dart';
+
+/// Promotional banner item model for Home Hero Carousel (GET /api/v1/banners)
+class HomeBannerModel {
+  final int id;
+  final String title;
+  final String? subtitle;
+  final String badgeText;
+  final String ctaLabel;
+  final String? imageUrl;
+  final String? fallbackAsset;
+  final String? tagLabel;
+  final String? targetType;
+  final int? targetId;
+  final String? deepLinkRoute;
+  final String themeKey;
+  final int sortOrder;
+
+  const HomeBannerModel({
+    required this.id,
+    required this.title,
+    this.subtitle,
+    this.badgeText = 'IZITHRIFT NỔI BẬT',
+    this.ctaLabel = 'Khám phá ngay',
+    this.imageUrl,
+    this.fallbackAsset,
+    this.tagLabel,
+    this.targetType,
+    this.targetId,
+    this.deepLinkRoute,
+    this.themeKey = 'pine',
+    this.sortOrder = 0,
+  });
+
+  factory HomeBannerModel.fromJson(Map<String, dynamic> json) {
+    final targetTypeRaw = SafeJsonParser.toNullableString(
+      json['target_type'] ?? json['link_type'] ?? json['action_type'],
+    )?.toUpperCase();
+    final targetIdRaw = SafeJsonParser.toNullableInt(
+      json['target_id'] ?? json['reference_id'],
+    );
+    final deepLinkRaw = SafeJsonParser.toNullableString(
+      json['deep_link_route'] ?? json['deep_link'] ?? json['link_url'],
+    );
+
+    return HomeBannerModel(
+      id: SafeJsonParser.toInt(json['id']),
+      title: SafeJsonParser.toStringValue(
+        json['title'],
+        defaultValue: 'Khám phá đồ si tuyển chọn!',
+      ),
+      subtitle: SafeJsonParser.toNullableString(
+        json['subtitle'] ?? json['description'],
+      ),
+      badgeText: SafeJsonParser.toStringValue(
+        json['badge_text'] ?? json['badge'] ?? json['eyebrow'],
+        defaultValue: 'CHƯƠNG TRÌNH IZITHRIFT',
+      ),
+      ctaLabel: SafeJsonParser.toStringValue(
+        json['cta_label'] ?? json['cta_text'] ?? json['button_text'],
+        defaultValue: 'Khám phá ngay',
+      ),
+      imageUrl: SafeJsonParser.toNullableString(
+        json['image_url'] ?? json['banner_image_url'] ?? json['image'],
+      ),
+      fallbackAsset: SafeJsonParser.toNullableString(json['fallback_asset']),
+      tagLabel: SafeJsonParser.toNullableString(
+        json['tag_label'] ?? json['tag'],
+      ),
+      targetType: targetTypeRaw,
+      targetId: targetIdRaw,
+      deepLinkRoute: deepLinkRaw,
+      themeKey: SafeJsonParser.toStringValue(
+        json['theme_key'] ?? json['theme'],
+        defaultValue: 'pine',
+      ),
+      sortOrder: SafeJsonParser.toInt(
+        json['sort_order'] ?? json['display_order'] ?? json['position'],
+        defaultValue: 0,
+      ),
+    );
+  }
+}
 
 /// Repository for Home Discovery, Catalog Taxonomy, and Product Search & Detail (P7-05, P7-06)
 class HomeCatalogRepository {
@@ -30,6 +113,40 @@ class HomeCatalogRepository {
     }
 
     return HomeFeedModel.fromJson(data);
+  }
+
+  /// Fetches promotional hero banners for the Home Carousel (Task 2C)
+  /// GET /api/v1/banners
+  Future<List<HomeBannerModel>> fetchBanners() async {
+    final response = await dioClient.get<Map<String, dynamic>>(
+      ApiEndpoints.banners,
+    );
+    final body = response.data ?? {};
+    final dynamic rawData = body['data'];
+
+    final List<dynamic> rawList;
+    if (rawData is List) {
+      rawList = rawData;
+    } else if (rawData is Map) {
+      final map = Map<String, dynamic>.from(rawData);
+      final candidate = map['banners'] ?? map['items'] ?? map['data'];
+      rawList = candidate is List ? candidate : const [];
+    } else if (body['banners'] is List) {
+      rawList = body['banners'] as List;
+    } else {
+      rawList = const [];
+    }
+
+    final banners = <HomeBannerModel>[];
+    for (final item in rawList) {
+      if (item is Map<String, dynamic>) {
+        banners.add(HomeBannerModel.fromJson(item));
+      } else if (item is Map) {
+        banners.add(HomeBannerModel.fromJson(Map<String, dynamic>.from(item)));
+      }
+    }
+    banners.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    return banners;
   }
 
   /// Fetches category taxonomy tree and brands directory (M-DS-01)

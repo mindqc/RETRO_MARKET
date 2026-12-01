@@ -63,10 +63,16 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   bool _hasSyncedPaymentExpiry = false;
   String? _paymentCountdownSignature;
 
+  // Auto-navigate WINNER to payment screen 2 seconds after auction settles
+  Timer? _winnerAutoNavTimer;
+  int? _autoNavTriggeredForAuctionId;
+
   @override
   void dispose() {
     _extensionPopupTimer?.cancel();
     _extensionPopupTimer = null;
+    _winnerAutoNavTimer?.cancel();
+    _winnerAutoNavTimer = null;
     _stopPaymentCountdownTimer();
     _boundAuctionVm?.stopPolling();
     _photoController.dispose();
@@ -221,6 +227,36 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           ),
         );
     }
+  }
+
+  void _syncWinnerAutoNavigation(
+    LiveAuctionViewModel vm,
+    AuctionDetailModel auction, {
+    required bool shouldAutoNavigate,
+  }) {
+    if (!shouldAutoNavigate) {
+      _winnerAutoNavTimer?.cancel();
+      _winnerAutoNavTimer = null;
+      return;
+    }
+
+    if (_autoNavTriggeredForAuctionId == auction.id) {
+      return;
+    }
+
+    _autoNavTriggeredForAuctionId = auction.id;
+    _winnerAutoNavTimer?.cancel();
+    _winnerAutoNavTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      final latestAuction = vm.auction ?? auction;
+      if (_isNavigatingToPayment ||
+          _isPaymentExpiredLocally ||
+          latestAuction.isWinnerOrderCancelled ||
+          latestAuction.isWinnerOrderPaid) {
+        return;
+      }
+      unawaited(_navigateToWinnerPayment(context, vm, latestAuction));
+    });
   }
 
   Future<void> _handleToggleReservation(
@@ -412,6 +448,8 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     LiveAuctionViewModel vm,
     AuctionDetailModel auction,
   ) async {
+    _winnerAutoNavTimer?.cancel();
+    _winnerAutoNavTimer = null;
     if (_isNavigatingToPayment ||
         _isPaymentExpiredLocally ||
         auction.isWinnerOrderCancelled) {
@@ -1056,7 +1094,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                         Text(
                           auction.isScheduled
                               ? 'Giá khởi điểm:'
-                              : 'Giá cao nhất hiện tại:',
+                              : (auction.isCompleted
+                                    ? 'Giá chốt cuối cùng:'
+                                    : 'Giá cao nhất hiện tại:'),
                           style: AppTypography.caption.copyWith(
                             color: AppColors.creamBadgeText,
                             fontWeight: FontWeight.w600,
@@ -1067,7 +1107,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                           VndFormatter.format(
                             auction.isScheduled
                                 ? auction.startingPrice
-                                : auction.currentHighestBid,
+                                : (auction.isCompleted
+                                      ? auction.effectiveFinalPrice
+                                      : auction.currentHighestBid),
                           ),
                           style: AppTypography.priceLarge.copyWith(
                             color: AppColors.priceCrimson,
@@ -1604,11 +1646,13 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         auction.isOwner ||
         (currentUserId != null && auction.sellerId == currentUserId);
 
+    final participation = auction.resolveUserParticipation(
+      currentUserId: currentUserId,
+    );
     final isCurrentUserWinner =
-        (currentUserId != null &&
-            auction.winnerId != null &&
-            auction.winnerId == currentUserId) ||
-        auction.myBidStatus?.toUpperCase() == 'WON';
+        !isCurrentUserSeller && participation == 'WINNER';
+    final isCurrentUserLoser =
+        !isCurrentUserSeller && participation == 'LOSER';
 
     final shouldTrackPaymentCountdown =
         auction.isCompleted &&
@@ -1627,6 +1671,19 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         auction.computeRemainingPaymentSeconds(
           serverNow: ServerTimeService.instance.now(),
         );
+
+    final shouldAutoNavigateWinner =
+        auction.isCompleted &&
+        isCurrentUserWinner &&
+        auction.isWinnerOrderPending &&
+        !isPaymentExpired &&
+        ((auction.winnerOrderId != null && auction.winnerOrderId! > 0) ||
+            (auction.paymentId != null && auction.paymentId! > 0));
+    _syncWinnerAutoNavigation(
+      vm,
+      auction,
+      shouldAutoNavigate: shouldAutoNavigateWinner,
+    );
 
     final isLiveCountdownZero =
         auction.isLive &&
@@ -1681,6 +1738,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                   auction: auction,
                   isPaymentExpired: isPaymentExpired,
                   remainingPaymentSeconds: liveRemainingPaymentSec,
+                  isAutoNavigating: _winnerAutoNavTimer?.isActive ?? false,
                 )
               else if (isCurrentUserSeller)
                 _buildSellerEndedCard(
@@ -1689,6 +1747,8 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                   isPaymentExpired: isPaymentExpired,
                   remainingPaymentSeconds: liveRemainingPaymentSec,
                 )
+              else if (isCurrentUserLoser)
+                _buildLoserEndedCard(context, auction)
               else
                 _buildViewerEndedCard(auction),
             ] else if (isCurrentUserSeller) ...[
@@ -2031,9 +2091,11 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     required AuctionDetailModel auction,
     required bool isPaymentExpired,
     required int? remainingPaymentSeconds,
+    bool isAutoNavigating = false,
   }) {
     if (auction.isWinnerOrderPaid) {
       return Container(
+        key: const Key('winner_ended_card'),
         width: double.infinity,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -2101,6 +2163,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
 
     if (isPaymentExpired) {
       return Container(
+        key: const Key('winner_ended_card'),
         width: double.infinity,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -2155,10 +2218,11 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
       );
     }
 
-    final isUrgent =
-        remainingPaymentSeconds != null && remainingPaymentSeconds <= 60;
+    final effectivePaymentSec = remainingPaymentSeconds ?? 300;
+    final isUrgent = effectivePaymentSec <= 60;
 
     return Container(
+      key: const Key('winner_ended_card'),
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -2191,50 +2255,58 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Giá trúng thầu: ${VndFormatter.format(auction.effectiveFinalPrice)}',
+            'Giá chốt: ${VndFormatter.format(auction.effectiveFinalPrice)}',
             style: AppTypography.bodySmall.copyWith(
               color: AppColors.textCharcoal,
               fontWeight: FontWeight.w700,
             ),
           ),
-          if (remainingPaymentSeconds != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: isUrgent
+                  ? AppColors.priceCrimsonSoft
+                  : AppColors.creamBadgeSoft,
+              borderRadius: DesignTokens.borderRadiusFull,
+              border: Border.all(
                 color: isUrgent
-                    ? AppColors.priceCrimsonSoft
-                    : AppColors.creamBadgeSoft,
-                borderRadius: DesignTokens.borderRadiusFull,
-                border: Border.all(
-                  color: isUrgent
-                      ? AppColors.priceCrimsonBorder
-                      : AppColors.creamBadgeBorder,
-                ),
+                    ? AppColors.priceCrimsonBorder
+                    : AppColors.creamBadgeBorder,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.timer_outlined,
-                    size: 16,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.timer_outlined,
+                  size: 16,
+                  color: isUrgent
+                      ? AppColors.priceCrimson
+                      : AppColors.pineDeep,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Hạn thanh toán: ${_formatMmSs(effectivePaymentSec)}',
+                  key: const Key('winner_payment_countdown'),
+                  style: AppTypography.countdownTimer.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
                     color: isUrgent
                         ? AppColors.priceCrimson
                         : AppColors.pineDeep,
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Hạn thanh toán: ${_formatMmSs(remainingPaymentSeconds)}',
-                    key: const Key('winner_payment_countdown'),
-                    style: AppTypography.countdownTimer.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: isUrgent
-                          ? AppColors.priceCrimson
-                          : AppColors.pineDeep,
-                    ),
-                  ),
-                ],
+                ),
+              ],
+            ),
+          ),
+          if (isAutoNavigating) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Đang tự động chuyển sang màn hình thanh toán...',
+              style: AppTypography.caption.copyWith(
+                color: AppColors.pineDeep,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ],
@@ -2514,51 +2586,109 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
   }
 
-  Widget _buildViewerEndedCard(AuctionDetailModel auction) {
-    return Column(
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceSection,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppColors.borderWarm),
-          ),
-          child: Column(
+  Widget _buildLoserEndedCard(
+    BuildContext context,
+    AuctionDetailModel auction,
+  ) {
+    return Container(
+      key: const Key('loser_ended_card'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.creamBadgeSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.creamBadgeBorder, width: 1.2),
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                'Phiên đấu giá đã kết thúc',
-                style: AppTypography.bodyMedium.copyWith(
-                  color: AppColors.textMuted,
-                  fontWeight: FontWeight.w800,
-                ),
+              const Icon(
+                Icons.sentiment_dissatisfied_rounded,
+                color: AppColors.ctaTerracotta,
+                size: 20,
               ),
-              const SizedBox(height: 4),
-              Text(
-                auction.isEndedNoBid
-                    ? 'Chưa có lượt trả giá • Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}'
-                    : 'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
-                textAlign: TextAlign.center,
-                style: AppTypography.bodySmall.copyWith(
-                  color: AppColors.pineDeep,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (auction.winnerDisplayName != null && !auction.isEndedNoBid) ...[
-                const SizedBox(height: 2),
-                Text(
-                  'Người thắng cuộc: ${auction.winnerDisplayName}',
-                  style: AppTypography.caption.copyWith(
-                    color: AppColors.textMuted,
-                    fontWeight: FontWeight.w600,
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Rất tiếc, bạn chưa thắng phiên đấu giá này',
+                  textAlign: TextAlign.center,
+                  style: AppTypography.bodyMedium.copyWith(
+                    color: AppColors.textCharcoal,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-              ],
+              ),
             ],
           ),
-        ),
-      ],
+          const SizedBox(height: 6),
+          Text(
+            auction.isEndedNoBid
+                ? 'Phiên kết thúc chưa đạt giá chốt • Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}'
+                : 'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
+            textAlign: TextAlign.center,
+            style: AppTypography.bodySmall.copyWith(
+              color: AppColors.pineDeep,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              key: const Key('btn_explore_other_auctions'),
+              onPressed: () => context.go(AppRoutes.auctions),
+              icon: const Icon(Icons.gavel_rounded, size: 18),
+              label: const Text(
+                'Khám phá phiên đấu giá khác',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.pineDeep,
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildViewerEndedCard(AuctionDetailModel auction) {
+    return Container(
+      key: const Key('spectator_ended_card'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSection,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.borderWarm),
+      ),
+      child: Column(
+        children: [
+          Text(
+            'Phiên đấu giá đã kết thúc',
+            style: AppTypography.bodyMedium.copyWith(
+              color: AppColors.textMuted,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            auction.isEndedNoBid
+                ? 'Chưa có lượt trả giá • Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}'
+                : 'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
+            textAlign: TextAlign.center,
+            style: AppTypography.bodySmall.copyWith(
+              color: AppColors.pineDeep,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

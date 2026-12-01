@@ -150,13 +150,15 @@ class MockQrPaymentService
                 : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
             $sellerProfile->save();
 
-            // 5. Notify Seller
+            // 5. Notify Buyer & Seller
+            $this->notifyBuyerPaymentSuccess($order);
+
             Notification::create([
                 'user_id' => $order->seller_id,
                 'type' => 'ORDER_PAID',
                 'title' => 'Đơn hàng mới đã được thanh toán',
                 'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua QR Escrow. Vui lòng chuẩn bị hàng.",
-                'target_type' => 'orders',
+                'target_type' => 'order',
                 'target_id' => $order->id,
                 'deep_link_route' => "/seller/orders/{$order->id}",
                 'is_read' => false,
@@ -265,13 +267,15 @@ class MockQrPaymentService
                 : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
             $sellerProfile->save();
 
-            // 5. Notify Seller
+            // 5. Notify Buyer & Seller
+            $this->notifyBuyerPaymentSuccess($order);
+
             Notification::create([
                 'user_id' => $order->seller_id,
                 'type' => 'ORDER_PAID',
                 'title' => 'Đơn hàng mới đã được thanh toán',
                 'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua {$gatewayLabel}. Vui lòng chuẩn bị hàng.",
-                'target_type' => 'orders',
+                'target_type' => 'order',
                 'target_id' => $order->id,
                 'deep_link_route' => "/seller/orders/{$order->id}",
                 'is_read' => false,
@@ -383,6 +387,24 @@ class MockQrPaymentService
                 'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
             ];
         });
+    }
+
+    protected function notifyBuyerPaymentSuccess(Order $order): void
+    {
+        $isAuctionOrder = strtoupper((string) $order->order_source) === 'AUCTION';
+
+        Notification::create([
+            'user_id' => $order->buyer_id,
+            'type' => $isAuctionOrder ? 'AUCTION_PAYMENT_SUCCESS' : 'ORDER_PAYMENT_SUCCESS',
+            'title' => $isAuctionOrder ? 'Thanh toán đấu giá thành công' : 'Thanh toán đơn hàng thành công',
+            'body' => $isAuctionOrder
+                ? "Thanh toán thành công đơn đấu giá {$order->order_code}. Shop sẽ sớm gửi hàng cho bạn."
+                : "Thanh toán thành công đơn hàng {$order->order_code}. Shop sẽ sớm gửi hàng cho bạn.",
+            'target_type' => 'order',
+            'target_id' => $order->id,
+            'deep_link_route' => "/buyer/orders/{$order->id}",
+            'is_read' => false,
+        ]);
     }
 
     protected function isOrderOverdueForExpiration(Order $order): bool

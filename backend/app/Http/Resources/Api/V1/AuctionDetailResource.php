@@ -25,7 +25,7 @@ class AuctionDetailResource extends JsonResource
         if ($canViewOrder) {
             if ($this->relationLoaded('order')) {
                 $linkedOrder = $this->order;
-            } elseif (in_array($statusVal, ['COMPLETED', 'WINNER_DEFAULTED'], true)) {
+            } elseif (in_array($statusVal, ['ENDED', 'COMPLETED', 'WINNER_DEFAULTED'], true)) {
                 $linkedOrder = $this->order()->first();
             }
         }
@@ -39,6 +39,11 @@ class AuctionDetailResource extends JsonResource
             ? max(0, $linkedOrder->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
             : 0;
 
+        $userParticipation = $this->user_participation ?? null;
+        if ($userParticipation === null) {
+            $userParticipation = $isWinner ? 'WINNER' : 'SPECTATOR';
+        }
+
         return [
             'id' => $this->id,
             'auction_code' => $this->auction_code,
@@ -49,7 +54,7 @@ class AuctionDetailResource extends JsonResource
             'min_bid_increment' => (float) $this->min_bid_increment,
             'minimum_next_bid' => (float) $this->minimumNextBidAmount(),
             'current_highest_bid' => (float) $this->current_highest_bid,
-            'final_price' => in_array($statusVal, ['COMPLETED', 'WINNER_DEFAULTED'], true)
+            'final_price' => in_array($statusVal, ['ENDED', 'COMPLETED', 'WINNER_DEFAULTED'], true)
                 ? (float) $this->current_highest_bid
                 : null,
             'has_reserve_price' => $this->reserve_price !== null,
@@ -58,6 +63,7 @@ class AuctionDetailResource extends JsonResource
             'bid_count' => (int) $this->bid_count,
             'watch_count' => (int) $this->watch_count,
             'status' => $statusVal,
+            'user_participation' => $userParticipation,
             'auction_starts_at' => $this->auction_starts_at?->toIso8601String(),
             'auction_ends_at' => $this->auction_ends_at?->toIso8601String(),
             'extended_count' => (int) $this->extended_count,

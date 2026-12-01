@@ -519,7 +519,7 @@ class AuctionEngineTest extends TestCase
                 ->postJson("/api/v1/auctions/{$auction->id}/close-early");
 
             $successRes->assertStatus(200);
-            $this->assertEquals('COMPLETED', $successRes->json('data.auction.status'));
+            $this->assertEquals('ENDED', $successRes->json('data.auction.status'));
             $this->assertTrue($successRes->json('data.auction.closed_early_by_seller'));
 
             // Step 4: Verify Order creation with Buyer Protection Fee (DEC-04)
@@ -708,7 +708,8 @@ class AuctionEngineTest extends TestCase
                 ->getJson("/api/v1/auctions/{$auction->id}");
 
             $res1->assertStatus(200);
-            $this->assertEquals('COMPLETED', $res1->json('data.auction.status'));
+            $this->assertEquals('ENDED', $res1->json('data.auction.status'));
+            $this->assertEquals('WINNER', $res1->json('data.user_participation'));
             $this->assertEquals($winner->id, $res1->json('data.auction.winner_id'));
             $this->assertEquals(250000.00, (float) $res1->json('data.auction.final_price'));
             $winnerOrderId = $res1->json('data.winner_order_id');
@@ -779,7 +780,8 @@ class AuctionEngineTest extends TestCase
 
             $res = $this->getJson("/api/v1/auctions/{$auction->id}");
             $res->assertStatus(200);
-            $this->assertEquals('ENDED_UNSOLD', $res->json('data.auction.status'));
+            $this->assertEquals('UNSOLD', $res->json('data.auction.status'));
+            $this->assertEquals('SPECTATOR', $res->json('data.user_participation'));
             $this->assertNull($res->json('data.winner_order_id'));
             $this->assertEquals(0, (int) $res->json('data.remaining_payment_seconds'));
 
@@ -1004,8 +1006,9 @@ class AuctionEngineTest extends TestCase
                 ->postJson("/api/v1/auctions/{$auctionWon->id}/settle");
 
             $res->assertStatus(200);
-            $this->assertEquals('COMPLETED', $res->json('data.status'));
-            $this->assertEquals('COMPLETED', $res->json('data.auction.status'));
+            $this->assertEquals('ENDED', $res->json('data.status'));
+            $this->assertEquals('ENDED', $res->json('data.auction.status'));
+            $this->assertEquals('WINNER', $res->json('data.user_participation'));
             $this->assertEquals($winner->id, $res->json('data.winner_id'));
             $this->assertNotNull($res->json('data.winner_order_id'));
             $this->assertEquals('PENDING_PAYMENT', $res->json('data.winner_order_status'));
@@ -1025,7 +1028,7 @@ class AuctionEngineTest extends TestCase
             $this->assertEquals($order->id, $resIdempotent->json('data.winner_order_id'));
             $this->assertEquals(1, Order::where('auction_id', $auctionWon->id)->count());
 
-            // No-bid expired auction transitions immediately to ENDED_UNSOLD
+            // No-bid expired auction transitions immediately to UNSOLD
             $productUnsold = $this->createIsolatedProduct($seller, 150000.00);
             $auctionUnsold = Auction::create([
                 'auction_code' => 'AUC-SETTLE-U-' . time(),
@@ -1045,8 +1048,9 @@ class AuctionEngineTest extends TestCase
 
             $unsoldRes = $this->postJson("/api/v1/auctions/{$auctionUnsold->id}/settle");
             $unsoldRes->assertStatus(200);
-            $this->assertEquals('ENDED_UNSOLD', $unsoldRes->json('data.status'));
-            $this->assertEquals('ENDED_UNSOLD', $unsoldRes->json('data.auction.status'));
+            $this->assertEquals('UNSOLD', $unsoldRes->json('data.status'));
+            $this->assertEquals('UNSOLD', $unsoldRes->json('data.auction.status'));
+            $this->assertEquals('SPECTATOR', $unsoldRes->json('data.user_participation'));
             $this->assertNull($unsoldRes->json('data.winner_id'));
             $this->assertNull($unsoldRes->json('data.winner_order_id'));
             $this->assertEquals(0, (int) $unsoldRes->json('data.remaining_payment_seconds'));
@@ -1057,6 +1061,113 @@ class AuctionEngineTest extends TestCase
                 $auctionUnsold?->id,
                 $productUnsold?->id,
                 array_filter([$seller?->id, $winner?->id])
+            );
+        }
+    }
+
+    /**
+     * 14. Test user_participation (WINNER/LOSER/SPECTATOR), winner & loser auction-end notifications, and banners API.
+     */
+    public function test_auction_settlement_participation_roles_notifications_and_banners_api(): void
+    {
+        $seller = null;
+        $winner = null;
+        $loser = null;
+        $spectator = null;
+        $product = null;
+        $auction = null;
+
+        try {
+            $seller = $this->createIsolatedUser('part_seller');
+            $winner = $this->createIsolatedUser('part_winner');
+            $loser = $this->createIsolatedUser('part_loser');
+            $spectator = $this->createIsolatedUser('part_spectator');
+
+            $product = $this->createIsolatedProduct($seller, 200000.00);
+            $auction = Auction::create([
+                'auction_code' => 'AUC-PART-' . time(),
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $this->getTestSession()->id,
+                'starting_price' => 200000.00,
+                'min_bid_increment' => 10000.00,
+                'current_highest_bid' => 240000.00,
+                'leading_bidder_id' => $winner->id,
+                'bid_count' => 2,
+                'watch_count' => 0,
+                'status' => AuctionStatus::LIVE,
+                'auction_starts_at' => now()->subHours(2),
+                'auction_ends_at' => now()->subSeconds(5),
+            ]);
+
+            \App\Models\AuctionBid::create([
+                'auction_id' => $auction->id,
+                'bidder_id' => $loser->id,
+                'bid_amount' => 220000.00,
+                'is_auto_extend_triggered' => false,
+            ]);
+            \App\Models\AuctionBid::create([
+                'auction_id' => $auction->id,
+                'bidder_id' => $winner->id,
+                'bid_amount' => 240000.00,
+                'is_auto_extend_triggered' => false,
+            ]);
+
+            $winnerToken = $winner->createToken('w_tok')->plainTextToken;
+            $loserToken = $loser->createToken('l_tok')->plainTextToken;
+            $spectatorToken = $spectator->createToken('s_tok')->plainTextToken;
+
+            auth()->forgetGuards();
+            $winnerRes = $this->withHeader('Authorization', "Bearer {$winnerToken}")
+                ->postJson("/api/v1/auctions/{$auction->id}/settle");
+            $winnerRes->assertStatus(200);
+            $this->assertEquals('ENDED', $winnerRes->json('data.status'));
+            $this->assertEquals('WINNER', $winnerRes->json('data.user_participation'));
+
+            auth()->forgetGuards();
+            $loserRes = $this->withHeader('Authorization', "Bearer {$loserToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+            $loserRes->assertStatus(200);
+            $this->assertEquals('LOSER', $loserRes->json('data.user_participation'));
+
+            auth()->forgetGuards();
+            $specRes = $this->withHeader('Authorization', "Bearer {$spectatorToken}")
+                ->getJson("/api/v1/auctions/{$auction->id}");
+            $specRes->assertStatus(200);
+            $this->assertEquals('SPECTATOR', $specRes->json('data.user_participation'));
+
+            // Verify winner & loser notifications exist
+            $this->assertDatabaseHas('notifications', [
+                'user_id' => $winner->id,
+                'title' => '🎉 Chúc mừng bạn đã thắng đấu giá!',
+                'target_type' => 'auction',
+                'target_id' => $auction->id,
+            ]);
+            $this->assertDatabaseHas('notifications', [
+                'user_id' => $loser->id,
+                'title' => '🔔 Phiên đấu giá đã khép lại',
+                'target_type' => 'auction',
+                'target_id' => $auction->id,
+            ]);
+
+            // Verify GET /api/v1/banners returns structured banners
+            $bannersRes = $this->getJson('/api/v1/banners');
+            $bannersRes->assertStatus(200);
+            $bannersData = $bannersRes->json('data');
+            $this->assertIsArray($bannersData);
+            $this->assertGreaterThanOrEqual(4, count($bannersData));
+            $this->assertArrayHasKey('badge_text', $bannersData[0]);
+            $this->assertArrayHasKey('title', $bannersData[0]);
+            $this->assertArrayHasKey('cta_text', $bannersData[0]);
+            $this->assertArrayHasKey('image_url', $bannersData[0]);
+            $this->assertArrayHasKey('background_color', $bannersData[0]);
+            $this->assertArrayHasKey('target_type', $bannersData[0]);
+            $this->assertArrayHasKey('target_id', $bannersData[0]);
+        } finally {
+            $this->cleanUpAuction(
+                $auction?->id,
+                $product?->id,
+                array_filter([$seller?->id, $winner?->id, $loser?->id, $spectator?->id])
             );
         }
     }
