@@ -177,6 +177,8 @@ Route::prefix('v1')->group(function () {
     // 8. Auction Engine Routes (P6-07)
     // Authenticated Auction Routes
     Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
+        Route::post('/auctions', [AuctionController::class, 'store'])
+            ->middleware('throttle:transactional');
         Route::get('/auctions/mine', [AuctionController::class, 'mine']);
         Route::post('/auctions/{id}/bids', [AuctionController::class, 'placeBid'])
             ->middleware('throttle:transactional');

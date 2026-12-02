@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/demo/retro_demo_marketplace_store.dart';
+import '../../../core/error/api_exception.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -14,11 +16,14 @@ import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_auction_card.dart';
 import '../../../core/widgets/retro_product_image.dart';
-import '../../../core/widgets/status_pill_badge.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
+import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../../catalog/models/category_model.dart';
 import '../../catalog/viewmodels/catalog_search_view_model.dart';
-import '../../seller/models/seller_product_item_model.dart';
+import '../../home/viewmodels/home_view_model.dart';
 import '../../seller/viewmodels/seller_product_form_view_model.dart';
+import '../repositories/auction_repository.dart';
+import '../viewmodels/auction_hub_view_model.dart';
 
 /// Dedicated "Tạo phiên đấu giá" screen for sellers.
 /// Enforces:
@@ -44,15 +49,17 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
   late TextEditingController _bidIncrementController;
   late TextEditingController _reservePriceController;
 
-  DateTime _startDateTime = DateTime.now().add(const Duration(minutes: 30));
-  Duration _duration = const Duration(hours: 24);
+  DateTime _startDateTime = DateTime.now();
+  Duration _duration = const Duration(minutes: 5);
+  bool _isSubmittingAuction = false;
 
   static const List<Duration> _durationOptions = [
+    Duration(minutes: 2),
+    Duration(minutes: 5),
     Duration(minutes: 15),
     Duration(hours: 1),
     Duration(hours: 6),
     Duration(hours: 24),
-    Duration(days: 3),
   ];
 
   static const List<double> _incrementPresets = [
@@ -118,11 +125,12 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
   }
 
   String _durationLabel(Duration d) {
-    if (d == const Duration(minutes: 15)) return '15 phút (Demo)';
+    if (d == const Duration(minutes: 2)) return '2 phút (Demo nhanh)';
+    if (d == const Duration(minutes: 5)) return '5 phút (Demo)';
+    if (d == const Duration(minutes: 15)) return '15 phút';
     if (d == const Duration(hours: 1)) return '1 giờ';
     if (d == const Duration(hours: 6)) return '6 giờ';
     if (d == const Duration(hours: 24)) return '24 giờ';
-    if (d == const Duration(days: 3)) return '3 ngày';
     return '${d.inMinutes} phút';
   }
 
@@ -135,45 +143,6 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
       }
     }
     return result;
-  }
-
-  Future<void> _pickStartDate(SellerProductFormViewModel vm) async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _startDateTime.isBefore(now) ? now : _startDateTime,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 60)),
-    );
-    if (picked == null) return;
-    setState(() {
-      _startDateTime = DateTime(
-        picked.year,
-        picked.month,
-        picked.day,
-        _startDateTime.hour,
-        _startDateTime.minute,
-      );
-      _syncScheduleToVm(vm);
-    });
-  }
-
-  Future<void> _pickStartTime(SellerProductFormViewModel vm) async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_startDateTime),
-    );
-    if (picked == null) return;
-    setState(() {
-      _startDateTime = DateTime(
-        _startDateTime.year,
-        _startDateTime.month,
-        _startDateTime.day,
-        picked.hour,
-        picked.minute,
-      );
-      _syncScheduleToVm(vm);
-    });
   }
 
   Future<void> _pickImages(SellerProductFormViewModel vm) async {
@@ -293,7 +262,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  'Quy trình kiểm duyệt phiên đấu giá',
+                  'Mở phiên đấu giá trực tiếp (ACTIVE)',
                   style: AppTypography.labelStrong.copyWith(
                     color: Colors.white,
                     fontSize: 13.5,
@@ -319,7 +288,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Tạo phiên → Đang chờ duyệt → Được duyệt → Sắp mở (giữ chỗ) → Đang đấu giá trực tiếp',
+            'Phiên mở thầu ngay trên sàn với gia hạn 30 giây cuối (Anti-Sniping), tự động chốt phiên & tạo đơn hàng cho người thắng.',
             style: AppTypography.caption.copyWith(
               color: Colors.white.withValues(alpha: 0.85),
               height: 1.4,
@@ -841,136 +810,8 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
             },
           ),
           const SizedBox(height: 16),
-
-          // Start date & start time pickers
           Text(
-            'Thời điểm mở phiên (Sắp diễn ra)',
-            style: AppTypography.labelStrong.copyWith(fontSize: 13.5),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _pickStartDate(vm),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.textCharcoal,
-                    backgroundColor: AppColors.surfaceWarm,
-                    side: const BorderSide(color: AppColors.borderWarm),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: DesignTokens.borderRadiusMd,
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.calendar_today_outlined,
-                    size: 16,
-                    color: AppColors.pineDeep,
-                  ),
-                  label: Text(
-                    '${_startDateTime.day.toString().padLeft(2, '0')}/${_startDateTime.month.toString().padLeft(2, '0')}/${_startDateTime.year}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _pickStartTime(vm),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.textCharcoal,
-                    backgroundColor: AppColors.surfaceWarm,
-                    side: const BorderSide(color: AppColors.borderWarm),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: DesignTokens.borderRadiusMd,
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.access_time_rounded,
-                    size: 16,
-                    color: AppColors.pineDeep,
-                  ),
-                  label: Text(
-                    '${_startDateTime.hour.toString().padLeft(2, '0')}:${_startDateTime.minute.toString().padLeft(2, '0')}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 7,
-            runSpacing: 6,
-            children: [
-              ActionChip(
-                label: const Text('Sau 15 phút'),
-                backgroundColor: AppColors.creamBadgeSoft,
-                side: const BorderSide(color: AppColors.creamBadgeBorder),
-                labelStyle: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.creamBadgeText,
-                ),
-                onPressed: () {
-                  setState(() {
-                    _startDateTime = DateTime.now().add(
-                      const Duration(minutes: 15),
-                    );
-                    _syncScheduleToVm(vm);
-                  });
-                },
-              ),
-              ActionChip(
-                label: const Text('Tối nay 20:00'),
-                backgroundColor: AppColors.creamBadgeSoft,
-                side: const BorderSide(color: AppColors.creamBadgeBorder),
-                labelStyle: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.creamBadgeText,
-                ),
-                onPressed: () {
-                  final now = DateTime.now();
-                  var target = DateTime(now.year, now.month, now.day, 20, 0);
-                  if (target.isBefore(now)) {
-                    target = target.add(const Duration(days: 1));
-                  }
-                  setState(() {
-                    _startDateTime = target;
-                    _syncScheduleToVm(vm);
-                  });
-                },
-              ),
-              ActionChip(
-                label: const Text('Ngày mai 10:00'),
-                backgroundColor: AppColors.creamBadgeSoft,
-                side: const BorderSide(color: AppColors.creamBadgeBorder),
-                labelStyle: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.creamBadgeText,
-                ),
-                onPressed: () {
-                  final tomorrow = DateTime.now().add(const Duration(days: 1));
-                  setState(() {
-                    _startDateTime = DateTime(
-                      tomorrow.year,
-                      tomorrow.month,
-                      tomorrow.day,
-                      10,
-                      0,
-                    );
-                    _syncScheduleToVm(vm);
-                  });
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'Thời lượng phiên đấu giá',
+            'Thời lượng phiên đấu giá (Mở ngay lập tức)',
             style: AppTypography.labelStrong.copyWith(fontSize: 13.5),
           ),
           const SizedBox(height: 8),
@@ -994,6 +835,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                 ),
                 onSelected: (_) {
                   setState(() {
+                    _startDateTime = DateTime.now();
                     _duration = opt;
                     _syncScheduleToVm(vm);
                   });
@@ -1014,7 +856,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Bắt đầu: ${_formatDateTime(_startDateTime)}',
+                  'Bắt đầu: Ngay khi tạo phiên (${_formatDateTime(_startDateTime)})',
                   style: AppTypography.caption.copyWith(
                     color: AppColors.creamBadgeText,
                     fontWeight: FontWeight.w700,
@@ -1022,7 +864,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Kết thúc dự kiến: ${_formatDateTime(_endDateTime)} (+2 phút Anti-Sniping)',
+                  'Kết thúc dự kiến: ${_formatDateTime(_endDateTime)} (+30s Anti-Sniping)',
                   style: AppTypography.caption.copyWith(
                     color: AppColors.textCharcoal,
                     fontWeight: FontWeight.w600,
@@ -1159,7 +1001,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                     endsAt: _endDateTime,
                     primaryImageUrl: previewImg,
                     categoryName: vm.categoryName,
-                    status: 'SCHEDULED',
+                    status: 'ACTIVE',
                   ),
                 ),
               ),
@@ -1173,12 +1015,14 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                     foregroundColor: Colors.white,
                     shape: const StadiumBorder(),
                   ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _handleSubmit(vm);
-                  },
+                  onPressed: _isSubmittingAuction
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          _handleSubmit(vm);
+                        },
                   child: const Text(
-                    'Xác nhận gửi duyệt phiên đấu giá',
+                    'Xác nhận tạo phiên đấu giá',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -1204,14 +1048,14 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
           width: double.infinity,
           height: 50,
           child: ElevatedButton.icon(
-            onPressed: vm.isSubmitting ? null : () => _handleSubmit(vm),
+            onPressed: _isSubmittingAuction ? null : () => _handleSubmit(vm),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.pineDeep,
               foregroundColor: AppColors.creamBadgeBg,
               elevation: 0,
               shape: const StadiumBorder(),
             ),
-            icon: vm.isSubmitting
+            icon: _isSubmittingAuction
                 ? const SizedBox(
                     width: 18,
                     height: 18,
@@ -1221,9 +1065,11 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
                     ),
                   )
                 : const Icon(Icons.gavel_rounded, size: 19),
-            label: const Text(
-              'Gửi duyệt phiên đấu giá',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+            label: Text(
+              _isSubmittingAuction
+                  ? 'Đang tạo phiên đấu giá...'
+                  : 'Tạo phiên đấu giá ngay',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
             ),
           ),
         ),
@@ -1232,121 +1078,103 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
   }
 
   Future<void> _handleSubmit(SellerProductFormViewModel vm) async {
+    if (_isSubmittingAuction) return;
     if (!_formKey.currentState!.validate()) return;
 
-    vm.listingType = 'AUCTION';
-    vm.quantity = 1;
-    vm.title = _titleController.text.trim();
-    vm.description = _descriptionController.text.trim();
-    vm.defectInfo = _defectController.text.trim();
+    final allowed = requireAuthOrPrompt(
+      context,
+      ref,
+      featureTitle: 'Đăng nhập để tạo phiên đấu giá',
+      description:
+          'Đăng nhập tài khoản izithrift để mở phiên đấu giá trực tiếp trên sàn.',
+      intendedTarget: const PendingNavigationTarget(
+        route: AppRoutes.createAuction,
+        returnToCaller: true,
+      ),
+      icon: Icons.gavel_rounded,
+    );
+    if (!allowed) return;
+
+    final title = _titleController.text.trim();
+    final description = _descriptionController.text.trim();
+    final defectInfo = _defectController.text.trim();
     final startPrice = double.tryParse(_startPriceController.text.trim()) ?? 0;
-    vm.startingPrice = startPrice;
-    vm.price = startPrice;
-    vm.minBidIncrement =
+    final bidIncrement =
         double.tryParse(_bidIncrementController.text.trim()) ?? 20000;
-    final reserve = double.tryParse(_reservePriceController.text.trim());
-    vm.reservePrice = (reserve != null && reserve > 0) ? reserve : null;
-    _syncScheduleToVm(vm);
+    final parsedReserve = double.tryParse(_reservePriceController.text.trim());
+    final reservePrice = (parsedReserve != null && parsedReserve >= startPrice)
+        ? parsedReserve
+        : null;
 
-    final res = await vm.submit(submitForReview: true);
-    if (!mounted) return;
+    final now = DateTime.now();
+    final durationMinutes = _duration.inMinutes > 0 ? _duration.inMinutes : 5;
+    final endsAt = now.add(Duration(minutes: durationMinutes));
 
-    if (res != null) {
-      await _showAuctionPendingDialog(res);
-    } else {
+    setState(() => _isSubmittingAuction = true);
+
+    try {
+      final currentUserId = ref.read(authViewModelProvider).currentUser?.id;
+      final createdAuction = await ref
+          .read(auctionRepositoryProvider)
+          .createAuction(
+            title: title,
+            description: description.isNotEmpty ? description : null,
+            categoryId: vm.categoryId > 0 ? vm.categoryId : null,
+            brandId: vm.brandId,
+            condition: vm.condition,
+            defectInfo: defectInfo,
+            startingPrice: startPrice,
+            minBidIncrement: bidIncrement,
+            reservePrice: reservePrice,
+            durationMinutes: durationMinutes,
+            auctionStartsAt: now,
+            auctionEndsAt: endsAt,
+            imageUrls: List<String>.from(vm.imageUrls),
+            imageFiles: List<XFile>.from(vm.imageFiles),
+            currentUserId: currentUserId,
+          );
+
+      if (!mounted) return;
+
+      // Refresh both Auction Hub and Home feed so the newly created real auction appears immediately
+      ref.invalidate(auctionHubViewModelProvider);
+      unawaited(ref.read(homeViewModelProvider).refresh());
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          backgroundColor: AppColors.priceCrimson,
+          backgroundColor: AppColors.pineDeep,
           content: Text(
-            vm.state.maybeWhen(
-              error: (err, _) => err,
-              orElse: () => 'Không thể gửi phiên đấu giá. Vui lòng kiểm tra lại.',
-            ),
+            'Đã tạo phiên đấu giá "${createdAuction.productTitle}" thành công!',
           ),
         ),
       );
-    }
-  }
 
-  Future<void> _showAuctionPendingDialog(SellerProductItemModel item) async {
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceCard,
-        shape: RoundedRectangleBorder(
-          borderRadius: DesignTokens.borderRadiusBanner,
-          side: const BorderSide(color: AppColors.borderWarm),
+      if (createdAuction.id > 0) {
+        context.pushReplacement(AppRoutes.auctionRoomPath(createdAuction.id));
+      } else {
+        context.pop();
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.priceCrimson,
+          content: Text(e.message),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                color: AppColors.pineDeep,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.starGold, width: 1.5),
-              ),
-              child: const Icon(
-                Icons.gavel_rounded,
-                size: 28,
-                color: AppColors.creamBadgeBg,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Đã gửi phiên đấu giá thành công',
-              textAlign: TextAlign.center,
-              style: AppTypography.headingSmall.copyWith(fontSize: 17),
-            ),
-            const SizedBox(height: 8),
-            const StatusPillBadge(status: 'PENDING_REVIEW'),
-            const SizedBox(height: 10),
-            Text(
-              'Đã gửi bài đăng. Bài đăng của bạn đang chờ duyệt.',
-              textAlign: TextAlign.center,
-              style: AppTypography.bodyMedium.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Sau khi được quản trị viên duyệt, phiên "${item.title}" sẽ xuất hiện ở mục Sắp mở để người mua đăng ký giữ chỗ trước khi mở đấu giá lúc ${_formatDateTime(_startDateTime)}.',
-              textAlign: TextAlign.center,
-              style: AppTypography.caption.copyWith(
-                color: AppColors.textMuted,
-                height: 1.4,
-              ),
-            ),
-          ],
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.priceCrimson,
+          content: Text('Không thể tạo phiên đấu giá: $e'),
         ),
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.pineDeep,
-                foregroundColor: Colors.white,
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                context.pushReplacement(
-                  AppRoutes.sellerListingsPath('PENDING_REVIEW'),
-                );
-              },
-              child: const Text(
-                'Xem bài đăng chờ duyệt',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmittingAuction = false);
+      }
+    }
   }
 }
 

@@ -7,25 +7,30 @@ use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\ProductCondition;
 use App\Enums\ProductStatus;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Models\Auction;
 use App\Models\AuctionBid;
 use App\Models\AuctionSession;
+use App\Models\Category;
 use App\Models\Notification;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\ProductImage;
 use App\Models\User;
 use App\Models\UserAddress;
 use App\Services\Communication\NotificationService;
 use App\Services\Governance\AuditLogService;
 use App\Services\Governance\PlatformConfigService;
 use Carbon\Carbon;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class AuctionLifecycleService
@@ -36,6 +41,226 @@ class AuctionLifecycleService
         protected ?NotificationService $notificationService = null
     ) {
         $this->notificationService = $this->notificationService ?? app(NotificationService::class);
+    }
+
+    /**
+     * Create a new live/active auction directly from POST /api/v1/auctions.
+     * Persists status = ACTIVE, current_highest_bid = starting_price, valid UTC end_time
+     * (supporting short demo durations such as 2-5 minutes), and full product + images so
+     * bidding, 30s anti-sniping, auto-settlement, order creation, and notifications work identically.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<int, UploadedFile>  $uploadedImages
+     */
+    public function createAuction(User $seller, array $data, array $uploadedImages = []): Auction
+    {
+        return DB::transaction(function () use ($seller, $data, $uploadedImages) {
+            $nowUtc = Carbon::now('UTC');
+            $startingPrice = max(1000.00, round((float) $data['starting_price'], 2));
+            $minIncrement = ! empty($data['min_bid_increment'])
+                ? max(1000.00, round((float) $data['min_bid_increment'], 2))
+                : 20000.00;
+
+            $reservePrice = null;
+            if (isset($data['reserve_price']) && $data['reserve_price'] !== '' && $data['reserve_price'] !== null) {
+                $parsedReserve = round((float) $data['reserve_price'], 2);
+                if ($parsedReserve >= $startingPrice) {
+                    $reservePrice = $parsedReserve;
+                }
+            }
+
+            // Resolve product: reuse existing seller product if product_id provided, else create an APPROVED AUCTION product
+            if (! empty($data['product_id'])) {
+                /** @var Product $product */
+                $product = Product::where('id', (int) $data['product_id'])->lockForUpdate()->firstOrFail();
+                if ((int) $product->seller_id !== (int) $seller->id) {
+                    throw new RolePermissionDeniedException('Bạn không phải chủ sở hữu của sản phẩm này.');
+                }
+
+                $activeExists = Auction::where('product_id', $product->id)
+                    ->whereIn('status', [AuctionStatus::SCHEDULED->value, AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
+                    ->exists();
+                if ($activeExists) {
+                    throw new InvalidStateTransitionException('Sản phẩm này đang có một phiên đấu giá đang hoạt động.');
+                }
+
+                $product->update([
+                    'listing_type' => 'AUCTION',
+                    'status' => ProductStatus::APPROVED,
+                    'price' => $startingPrice,
+                    'total_quantity' => 1,
+                    'available_quantity' => 1,
+                    'approved_at' => $product->approved_at ?? $nowUtc,
+                ]);
+            } else {
+                $title = trim((string) ($data['title'] ?? ''));
+                if ($title === '') {
+                    $title = 'Phiên đấu giá đồ si vintage #' . strtoupper(Str::random(4));
+                }
+
+                $categoryId = ! empty($data['category_id']) ? (int) $data['category_id'] : null;
+                if ($categoryId === null || ! Category::where('id', $categoryId)->exists()) {
+                    $categoryId = Category::where('is_active', true)->orderBy('sort_order')->value('id')
+                        ?? Category::query()->value('id');
+                }
+
+                $brandId = ! empty($data['brand_id']) ? (int) $data['brand_id'] : null;
+                $conditionRaw = strtoupper(trim((string) ($data['condition'] ?? 'GOOD')));
+                $conditionEnum = ProductCondition::tryFrom($conditionRaw) ?? ProductCondition::GOOD;
+
+                $defectInfo = trim((string) ($data['defect_info'] ?? ''));
+                if (mb_strlen($defectInfo) < 5) {
+                    $defectInfo = 'Đã kiểm tra nguyên bản, hoạt động ổn định.';
+                }
+
+                $description = trim((string) ($data['description'] ?? ''));
+                if ($description === '') {
+                    $description = $title;
+                }
+
+                $productCode = 'PRD-' . date('Y') . '-' . strtoupper(Str::random(6));
+                $slugBase = Str::slug(Str::limit($title, 80, '')) ?: 'san-pham-dau-gia';
+                $slug = $slugBase . '-' . strtolower(Str::random(6));
+
+                $product = Product::create([
+                    'product_code' => $productCode,
+                    'seller_id' => $seller->id,
+                    'category_id' => $categoryId,
+                    'brand_id' => $brandId,
+                    'title' => Str::limit($title, 150, ''),
+                    'slug' => Str::limit($slug, 180, ''),
+                    'description' => $description,
+                    'condition' => $conditionEnum,
+                    'defect_info' => $defectInfo,
+                    'listing_type' => 'AUCTION',
+                    'price' => $startingPrice,
+                    'total_quantity' => 1,
+                    'available_quantity' => 1,
+                    'verification_level' => 'UNVERIFIED',
+                    'status' => ProductStatus::APPROVED,
+                    'favorite_count' => 0,
+                    'approved_at' => $nowUtc,
+                ]);
+
+                // Store uploaded images + valid URLs (with fallback vintage image so room always renders cleanly)
+                $imageUrls = [];
+                foreach ($uploadedImages as $file) {
+                    if ($file instanceof UploadedFile && $file->isValid()) {
+                        $path = Storage::disk('public')->putFile('products', $file);
+                        if ($path) {
+                            $imageUrls[] = '/storage/' . ltrim($path, '/');
+                        }
+                    }
+                }
+
+                if (! empty($data['image_urls']) && is_array($data['image_urls'])) {
+                    foreach ($data['image_urls'] as $url) {
+                        $clean = trim((string) $url);
+                        if (
+                            $clean !== ''
+                            && (str_starts_with($clean, 'http://')
+                                || str_starts_with($clean, 'https://')
+                                || str_starts_with($clean, '/'))
+                        ) {
+                            $imageUrls[] = $clean;
+                        }
+                    }
+                }
+
+                if (empty($imageUrls)) {
+                    $imageUrls[] = 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800';
+                }
+
+                foreach (array_slice(array_values(array_unique($imageUrls)), 0, 10) as $idx => $url) {
+                    ProductImage::create([
+                        'product_id' => $product->id,
+                        'image_url' => Str::limit($url, 500, ''),
+                        'image_type' => 'GALLERY',
+                        'is_primary' => $idx === 0,
+                        'sort_order' => $idx + 1,
+                        'file_size_bytes' => 512000,
+                    ]);
+                }
+            }
+
+            // Always open immediately as ACTIVE so bidding, anti-sniping & auto-settlement run uniformly
+            $startsAtUtc = $nowUtc->copy();
+            $endsAtUtc = null;
+
+            if (! empty($data['duration_minutes']) && (int) $data['duration_minutes'] > 0) {
+                $durationMinutes = max(1, min(10080, (int) $data['duration_minutes']));
+                $endsAtUtc = $startsAtUtc->copy()->addMinutes($durationMinutes);
+            } else {
+                $rawEnd = $data['end_time'] ?? $data['auction_ends_at'] ?? null;
+                if (! empty($rawEnd)) {
+                    $parsedEnd = Carbon::parse($rawEnd)->utc();
+                    if ($parsedEnd->gt($startsAtUtc)) {
+                        $endsAtUtc = $parsedEnd;
+                    }
+                }
+            }
+
+            if ($endsAtUtc === null || $endsAtUtc->lte($startsAtUtc)) {
+                $endsAtUtc = $startsAtUtc->copy()->addMinutes(5);
+            }
+
+            $session = ! empty($data['session_id'])
+                ? AuctionSession::find((int) $data['session_id'])
+                : (AuctionSession::where('status', 'ACTIVE')->latest('id')->first()
+                    ?? AuctionSession::latest('id')->first());
+
+            $auctionCode = 'AUC-' . date('Y') . '-' . strtoupper(Str::random(6));
+            while (Auction::where('auction_code', $auctionCode)->exists()) {
+                $auctionCode = 'AUC-' . date('Y') . '-' . strtoupper(Str::random(6));
+            }
+
+            $auction = Auction::create([
+                'auction_code' => $auctionCode,
+                'product_id' => $product->id,
+                'seller_id' => $seller->id,
+                'session_id' => $session?->id,
+                'starting_price' => $startingPrice,
+                'min_bid_increment' => $minIncrement,
+                'reserve_price' => $reservePrice,
+                'current_highest_bid' => $startingPrice,
+                'leading_bidder_id' => null,
+                'winner_id' => null,
+                'bid_count' => 0,
+                'watch_count' => 0,
+                'auction_starts_at' => $startsAtUtc,
+                'auction_ends_at' => $endsAtUtc,
+                'extended_count' => 0,
+                'closed_early_by_seller' => false,
+                'status' => AuctionStatus::ACTIVE,
+            ]);
+
+            $this->auditLogService->record(
+                $seller,
+                'AUCTION_CREATED',
+                'auctions',
+                $auction->id,
+                'Người dùng tạo phiên đấu giá trực tiếp qua POST /api/v1/auctions.',
+                null,
+                [
+                    'auction_id' => $auction->id,
+                    'auction_code' => $auction->auction_code,
+                    'product_id' => $product->id,
+                    'starting_price' => $startingPrice,
+                    'status' => AuctionStatus::ACTIVE->value,
+                    'auction_ends_at' => $endsAtUtc->toIso8601String(),
+                ]
+            );
+
+            return $auction->fresh([
+                'product.images',
+                'product.primaryImage',
+                'product.category',
+                'product.brand',
+                'seller.profile',
+                'seller.sellerProfile',
+                'session',
+            ]);
+        });
     }
 
     /**

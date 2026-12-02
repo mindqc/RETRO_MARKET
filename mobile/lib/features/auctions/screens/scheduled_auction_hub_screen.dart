@@ -282,7 +282,7 @@ class _ScheduledAuctionHubScreenState
     }
 
     final spotlight = vm.items.firstWhere(
-      (a) => a.id == 9001 || a.isLive,
+      (a) => a.isLive,
       orElse: () => vm.items.first,
     );
 

@@ -75,18 +75,25 @@ class AuctionCardModel {
   bool get isOutbid => myBidStatus == 'OUTBID';
 
   /// True if auction has ended
-  bool get isCompleted =>
-      status == 'COMPLETED' ||
-      status == 'ENDED_SOLD' ||
-      status == 'ENDED_UNSOLD' ||
-      status == 'WINNER_DEFAULTED' ||
-      status == 'CANCELLED';
+  bool get isCompleted {
+    final normalized = status.toUpperCase();
+    return normalized == 'ENDED' ||
+        normalized == 'UNSOLD' ||
+        normalized == 'COMPLETED' ||
+        normalized == 'ENDED_SOLD' ||
+        normalized == 'ENDED_UNSOLD' ||
+        normalized == 'WINNER_DEFAULTED' ||
+        normalized == 'CANCELLED';
+  }
 
-  /// True if auction is currently live
-  bool get isLive => status == 'LIVE';
+  /// True if auction is currently live / active
+  bool get isLive {
+    final normalized = status.toUpperCase();
+    return normalized == 'LIVE' || normalized == 'ACTIVE';
+  }
 
   /// True if auction is scheduled / upcoming
-  bool get isScheduled => status == 'SCHEDULED';
+  bool get isScheduled => status.toUpperCase() == 'SCHEDULED';
 
   factory AuctionCardModel.fromJson(Map<String, dynamic> json, {int? currentUserId}) {
     // Product details

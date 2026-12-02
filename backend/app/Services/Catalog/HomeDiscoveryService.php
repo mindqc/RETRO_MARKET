@@ -27,10 +27,10 @@ class HomeDiscoveryService
             ->limit(8)
             ->get();
 
-        // 2. Ongoing Live Auctions
+        // 2. Ongoing Live / Active Auctions
         $liveAuctions = Auction::query()
-            ->where('status', AuctionStatus::LIVE)
-            ->where('auction_ends_at', '>', now())
+            ->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
+            ->where('auction_ends_at', '>', \Carbon\Carbon::now('UTC'))
             ->with(['product.primaryImage', 'seller.sellerProfile'])
             ->orderBy('auction_ends_at', 'asc')
             ->limit(6)

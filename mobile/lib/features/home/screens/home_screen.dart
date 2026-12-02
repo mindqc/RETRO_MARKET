@@ -271,21 +271,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// Builds the carousel auction list prioritizing real backend auctions first.
+  /// Builds the carousel auction list strictly from real backend auctions (no demo fallback).
   List<AuctionSummaryModel> _resolveCarouselAuctions(
     HomeFeedModel feed,
     RetroDemoMarketplaceStore demoStore,
   ) {
-    final result = <AuctionSummaryModel>[...feed.liveAuctions];
-    if (result.length < 4) {
-      final existingIds = result.map((a) => a.id).toSet();
-      for (final demo in demoStore.demoHomeAuctionSummaries) {
-        if (!existingIds.contains(demo.id)) {
-          result.add(demo);
-        }
-      }
-    }
-    return result;
+    return List<AuctionSummaryModel>.from(feed.liveAuctions);
   }
 
   /// Builds New Arrivals horizontal carousel items (backend first, enriched if sparse).

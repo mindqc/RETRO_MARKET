@@ -172,7 +172,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'qty' => 5,
             ],
 
-            // Auction Products (0007..0011)
+            // Auction Products (0007..0011 + 0017..0018 -> 6 real ACTIVE auctions)
             [
                 'code' => 'PRD-2026-0007',
                 'seller_id' => $sellerB->id,
@@ -187,21 +187,23 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 800000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=800',
             ],
             [
                 'code' => 'PRD-2026-0008',
                 'seller_id' => $sellerB->id,
                 'category_slug' => 'dong-ho-trang-suc-co',
                 'brand_slug' => 'seiko-automatic',
-                'title' => 'Đồng Hồ Cơ Seiko 5 Automatic Mặt Vuông Xanh Thập Niên 80s',
-                'slug' => 'dong-ho-seiko-5-automatic-mat-vuong-xanh-80s',
-                'desc' => 'Cỗ máy 7009 bền bỉ lịch ngày thứ tự động, mặt số màu xanh navy chuyển sắc tuyệt đẹp.',
+                'title' => 'Đồng Hồ Cơ Tự Động 17 Jewels Mặt Kem Dây Da 70s',
+                'slug' => 'dong-ho-co-tu-dong-17-jewels-mat-kem-day-da-70s',
+                'desc' => 'Đồng hồ cơ tự động 17 chân kính thập niên 70s, mặt số màu kem ngà ấm cổ điển, vỏ thép mạ vàng mảnh kết hợp dây da bò thủ công.',
                 'condition' => ProductCondition::GOOD,
-                'defect' => 'Mặt kính khoáng xước dăm mảnh nhìn nghiêng mới thấy, đã lau dầu hoạt động chính xác.',
+                'defect' => 'Mặt kính mica có vết xước lông mèo nhẹ nhìn nghiêng mới thấy, máy cơ đã lau dầu chạy giữ giờ ổn định.',
                 'type' => 'AUCTION',
                 'price' => 600000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?w=800',
             ],
             [
                 'code' => 'PRD-2026-0009',
@@ -217,6 +219,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 900000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=800',
             ],
             [
                 'code' => 'PRD-2026-0010',
@@ -232,6 +235,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 1000000.00,
                 'status' => ProductStatus::SOLD,
                 'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1608256246200-53e635b5b65f?w=800',
             ],
             [
                 'code' => 'PRD-2026-0011',
@@ -247,6 +251,39 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 450000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1434389677669-e08b4cac3105?w=800',
+            ],
+            [
+                'code' => 'PRD-2026-0017',
+                'seller_id' => $sellerA->id,
+                'category_slug' => 'ao-khoac-vintage',
+                'brand_slug' => 'levis-vintage',
+                'title' => 'Áo Khoác Da Biker Vintage 80s Da Bò Nguyên Miếng Patina',
+                'slug' => 'ao-khoac-da-biker-vintage-80s-da-bo-patina',
+                'desc' => 'Áo khoác da biker dáng cổ điển thập niên 80s, khóa kéo đồng YKK nguyên bản, lớp lót chần bông giữ ấm.',
+                'condition' => ProductCondition::GOOD,
+                'defect' => 'Mép cổ tay và vai áo lên nước da patina tự nhiên đẹp mắt, không rách lót.',
+                'type' => 'AUCTION',
+                'price' => 1200000.00,
+                'status' => ProductStatus::APPROVED,
+                'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1551028719-00167b16eac5?w=800',
+            ],
+            [
+                'code' => 'PRD-2026-0018',
+                'seller_id' => $sellerB->id,
+                'category_slug' => 'may-anh-film-dien-tu-retro',
+                'brand_slug' => 'olympus-film',
+                'title' => 'Máy Nghe Nhạc Sony Walkman Cassette WM-EX Cổ Điển 90s',
+                'slug' => 'may-nghe-nhac-sony-walkman-cassette-wm-ex-90s',
+                'desc' => 'Walkman vỏ kim loại bạc siêu mỏng thập niên 90s, đã thay dây curoa mới, chất âm analog mộc mạc.',
+                'condition' => ProductCondition::LIKE_NEW,
+                'defect' => 'Mặt lưng có vết xước mảnh nhẹ, bộ cơ tua băng và phát nhạc hoạt động mượt mà.',
+                'type' => 'AUCTION',
+                'price' => 750000.00,
+                'status' => ProductStatus::APPROVED,
+                'qty' => 1,
+                'image' => 'https://images.unsplash.com/photo-1594623930572-300a3011d9ae?w=800',
             ],
 
             // Other Lifecycle States (0012..0016)
@@ -358,14 +395,15 @@ class CatalogAndProductsSeeder extends Seeder
             );
 
             // Seed Product Images
+            $primaryUrl = $pd['image'] ?? 'https://images.unsplash.com/photo-1544441893-675973e31985?w=600';
             $images = [
-                ['url' => 'https://images.unsplash.com/photo-1544441893-675973e31985?w=600', 'type' => 'GALLERY', 'primary' => true, 'sort' => 1],
+                ['url' => $primaryUrl, 'type' => 'GALLERY', 'primary' => true, 'sort' => 1],
                 ['url' => 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?w=600', 'type' => 'DEFECT_CLOSEUP', 'primary' => false, 'sort' => 2],
                 ['url' => 'https://images.unsplash.com/photo-1512436991641-6745cdb1723f?w=600', 'type' => 'AUTHENTICITY_EVIDENCE', 'primary' => false, 'sort' => 3],
             ];
 
             foreach ($images as $img) {
-                ProductImage::firstOrCreate(
+                ProductImage::updateOrCreate(
                     [
                         'product_id' => $product->id,
                         'sort_order' => $img['sort'],

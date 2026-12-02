@@ -39,7 +39,10 @@ class AuctionSummaryModel {
   });
 
   bool get isScheduled => status.toUpperCase() == 'SCHEDULED';
-  bool get isLive => status.toUpperCase() == 'LIVE';
+  bool get isLive {
+    final normalized = status.toUpperCase();
+    return normalized == 'LIVE' || normalized == 'ACTIVE';
+  }
   bool get isEndingSoon {
     if (!isLive) return false;
     final diff = endsAt.difference(DateTime.now());

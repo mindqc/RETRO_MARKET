@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
@@ -11,7 +10,6 @@ import '../repositories/auction_repository.dart';
 class MyAuctionsViewModel extends BaseViewModel<List<AuctionCardModel>> {
   final AuctionRepository repository;
   final int? currentUserId;
-  final RetroDemoMarketplaceStore? demoStore;
 
   String _currentTab = 'participating';
   PaginationMeta? _paginationMeta;
@@ -21,7 +19,6 @@ class MyAuctionsViewModel extends BaseViewModel<List<AuctionCardModel>> {
   MyAuctionsViewModel({
     required this.repository,
     this.currentUserId,
-    this.demoStore,
   });
 
   String get currentTab => _currentTab;
@@ -52,25 +49,9 @@ class MyAuctionsViewModel extends BaseViewModel<List<AuctionCardModel>> {
       _items.clear();
       _items.addAll(res.items);
 
-      if (demoStore != null) {
-        final existingIds = _items.map((e) => e.id).toSet();
-        final demoExtras = demoStore!
-            .demoAuctionCardsForTab(_currentTab)
-            .where((item) => !existingIds.contains(item.id));
-        _items.insertAll(0, demoExtras);
-      }
-
       _paginationMeta = res.meta;
       setSuccess(List.unmodifiable(_items));
     } catch (e) {
-      if (demoStore != null) {
-        _items
-          ..clear()
-          ..addAll(demoStore!.demoAuctionCardsForTab(_currentTab));
-        _paginationMeta = null;
-        setSuccess(List.unmodifiable(_items));
-        return;
-      }
       setError(e.toString());
     }
   }
@@ -108,17 +89,6 @@ class MyAuctionsViewModel extends BaseViewModel<List<AuctionCardModel>> {
     final oldItem = _items[idx];
     final newIsWatching = !oldItem.isWatching;
 
-    if (demoStore?.getDemoAuctionDetail(auctionId) != null) {
-      final nowWatching = demoStore!.toggleLocalAuctionRegistration(auctionId);
-      if (_currentTab == 'watchlist' && !nowWatching) {
-        _items.removeAt(idx);
-      } else {
-        _items[idx] = oldItem.copyWith(isWatching: nowWatching);
-      }
-      setSuccess(List.unmodifiable(_items));
-      return;
-    }
-
     _items[idx] = oldItem.copyWith(isWatching: newIsWatching);
     notifyListeners();
 
@@ -131,18 +101,6 @@ class MyAuctionsViewModel extends BaseViewModel<List<AuctionCardModel>> {
       }
       setSuccess(List.unmodifiable(_items));
     } catch (_) {
-      if (demoStore != null) {
-        final localStatus = demoStore!.toggleLocalAuctionRegistration(
-          auctionId,
-        );
-        if (_currentTab == 'watchlist' && !localStatus) {
-          _items.removeAt(idx);
-        } else {
-          _items[idx] = oldItem.copyWith(isWatching: localStatus);
-        }
-        setSuccess(List.unmodifiable(_items));
-        return;
-      }
       _items[idx] = oldItem;
       notifyListeners();
     }
@@ -154,11 +112,9 @@ final myAuctionsViewModelProvider =
     ChangeNotifierProvider.autoDispose<MyAuctionsViewModel>((ref) {
       final repo = ref.watch(auctionRepositoryProvider);
       final authVm = ref.watch(authViewModelProvider);
-      final demoStore = ref.read(retroDemoStoreProvider);
       final vm = MyAuctionsViewModel(
         repository: repo,
         currentUserId: authVm.currentUser?.id,
-        demoStore: demoStore,
       );
       vm.fetchInitial();
       return vm;

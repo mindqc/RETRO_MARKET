@@ -1,4 +1,6 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/error/api_exception.dart';
@@ -286,6 +288,137 @@ class AuctionRepository {
       data,
       currentUserId: currentUserId,
     );
+  }
+
+  /// Creates a new live/active auction directly via POST /api/v1/auctions.
+  /// Never writes to local demo storage; returns the real backend AuctionDetailModel with real id.
+  Future<AuctionDetailModel> createAuction({
+    required String title,
+    String? description,
+    int? categoryId,
+    int? brandId,
+    required String condition,
+    required String defectInfo,
+    required double startingPrice,
+    required double minBidIncrement,
+    double? reservePrice,
+    required int durationMinutes,
+    DateTime? auctionStartsAt,
+    DateTime? auctionEndsAt,
+    List<String> imageUrls = const [],
+    List<XFile> imageFiles = const [],
+    int? currentUserId,
+  }) async {
+    final validUrls = imageUrls
+        .map((u) => u.trim())
+        .where(
+          (u) =>
+              u.isNotEmpty &&
+              !u.startsWith('assets/') &&
+              (u.startsWith('http://') ||
+                  u.startsWith('https://') ||
+                  u.startsWith('/')),
+        )
+        .toList();
+
+    final Response<Map<String, dynamic>> response;
+    if (imageFiles.isNotEmpty) {
+      final formData = FormData();
+      formData.fields.add(MapEntry('title', title));
+      if (description != null && description.trim().isNotEmpty) {
+        formData.fields.add(MapEntry('description', description.trim()));
+      }
+      if (categoryId != null && categoryId > 0) {
+        formData.fields.add(MapEntry('category_id', categoryId.toString()));
+      }
+      if (brandId != null && brandId > 0) {
+        formData.fields.add(MapEntry('brand_id', brandId.toString()));
+      }
+      formData.fields.add(MapEntry('condition', condition));
+      formData.fields.add(MapEntry('defect_info', defectInfo));
+      formData.fields.add(
+        MapEntry('starting_price', startingPrice.toStringAsFixed(2)),
+      );
+      formData.fields.add(
+        MapEntry('min_bid_increment', minBidIncrement.toStringAsFixed(2)),
+      );
+      if (reservePrice != null && reservePrice >= startingPrice) {
+        formData.fields.add(
+          MapEntry('reserve_price', reservePrice.toStringAsFixed(2)),
+        );
+      }
+      formData.fields.add(
+        MapEntry('duration_minutes', durationMinutes.toString()),
+      );
+      if (auctionStartsAt != null) {
+        formData.fields.add(
+          MapEntry(
+            'auction_starts_at',
+            auctionStartsAt.toUtc().toIso8601String(),
+          ),
+        );
+      }
+      if (auctionEndsAt != null) {
+        final endIso = auctionEndsAt.toUtc().toIso8601String();
+        formData.fields.add(MapEntry('auction_ends_at', endIso));
+        formData.fields.add(MapEntry('end_time', endIso));
+      }
+      for (final url in validUrls) {
+        formData.fields.add(MapEntry('image_urls[]', url));
+      }
+      for (final file in imageFiles) {
+        final bytes = await file.readAsBytes();
+        final fileName = file.name.isNotEmpty ? file.name : 'auction_photo.jpg';
+        formData.files.add(
+          MapEntry(
+            'images[]',
+            MultipartFile.fromBytes(bytes, filename: fileName),
+          ),
+        );
+      }
+
+      response = await dioClient.postMultipart<Map<String, dynamic>>(
+        ApiEndpoints.auctions,
+        formData: formData,
+      );
+    } else {
+      final payload = <String, dynamic>{
+        'title': title,
+        if (description != null && description.trim().isNotEmpty)
+          'description': description.trim(),
+        if (categoryId != null && categoryId > 0) 'category_id': categoryId,
+        if (brandId != null && brandId > 0) 'brand_id': brandId,
+        'condition': condition,
+        'defect_info': defectInfo,
+        'starting_price': startingPrice,
+        'min_bid_increment': minBidIncrement,
+        if (reservePrice != null && reservePrice >= startingPrice)
+          'reserve_price': reservePrice,
+        'duration_minutes': durationMinutes,
+        if (auctionStartsAt != null)
+          'auction_starts_at': auctionStartsAt.toUtc().toIso8601String(),
+        if (auctionEndsAt != null)
+          'auction_ends_at': auctionEndsAt.toUtc().toIso8601String(),
+        if (auctionEndsAt != null)
+          'end_time': auctionEndsAt.toUtc().toIso8601String(),
+        if (validUrls.isNotEmpty) 'image_urls': validUrls,
+      };
+
+      response = await dioClient.post<Map<String, dynamic>>(
+        ApiEndpoints.auctions,
+        data: payload,
+      );
+    }
+
+    final data = _extractDataMap(response.data);
+    final serverTime = SafeJsonParser.toNullableDateTime(
+      data['server_time'] ?? response.data?['server_time'],
+    );
+    if (serverTime != null) {
+      ServerTimeService.instance.syncWithServer(serverTime);
+    }
+
+    return AuctionDetailModel.fromJson(data, currentUserId: currentUserId);
   }
 
   /// Seller relists an unsold or defaulted auction product (M-AC-06 / DEC-02 / AF-09)

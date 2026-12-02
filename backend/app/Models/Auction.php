@@ -82,7 +82,7 @@ class Auction extends Model
      */
     public function minimumNextBidAmount(): float
     {
-        if ((float) $this->current_highest_bid > 0) {
+        if ((int) $this->bid_count > 0 && (float) $this->current_highest_bid > 0) {
             return (float) ($this->current_highest_bid + $this->min_bid_increment);
         }
 

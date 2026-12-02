@@ -44,6 +44,55 @@ class AuctionController extends Controller
     }
 
     /**
+     * Create a new live/active auction directly (POST /api/v1/auctions).
+     * Persists status = ACTIVE, current_highest_bid = starting_price, valid end_time,
+     * and returns the complete auction room payload with the real database id.
+     */
+    public function store(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'product_id' => ['nullable', 'integer', 'exists:products,id'],
+            'title' => ['required_without:product_id', 'nullable', 'string', 'min:5', 'max:150'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'category_id' => ['nullable', 'integer'],
+            'brand_id' => ['nullable', 'integer'],
+            'condition' => ['nullable', 'string', 'in:NEW_WITH_TAGS,LIKE_NEW,GOOD,FAIR,VINTAGE_WORN'],
+            'defect_info' => ['nullable', 'string', 'max:2000'],
+            'starting_price' => ['required', 'numeric', 'min:1000'],
+            'min_bid_increment' => ['nullable', 'numeric', 'min:1000'],
+            'reserve_price' => ['nullable', 'numeric', 'gte:starting_price'],
+            'duration_minutes' => ['nullable', 'integer', 'min:1', 'max:10080'],
+            'end_time' => ['nullable', 'date'],
+            'auction_ends_at' => ['nullable', 'date'],
+            'auction_starts_at' => ['nullable', 'date'],
+            'session_id' => ['nullable', 'integer'],
+            'image_urls' => ['nullable', 'array'],
+            'image_urls.*' => ['nullable', 'string', 'max:500'],
+            'images' => ['nullable', 'array', 'max:10'],
+            'images.*' => ['file', 'image', 'max:5120'],
+        ]);
+
+        $uploadedFiles = $request->file('images', []);
+        if (! is_array($uploadedFiles)) {
+            $uploadedFiles = $uploadedFiles ? [$uploadedFiles] : [];
+        }
+
+        $auction = $this->lifecycleService->createAuction(
+            $request->user(),
+            $validated,
+            $uploadedFiles
+        );
+
+        $room = $this->queryService->getAuctionRoomDetail($auction->id, $request->user());
+        $payload = array_merge(['id' => $auction->id], $this->buildRoomPayload($room, $request->user()));
+
+        return ApiResponse::created(
+            $payload,
+            'Tạo phiên đấu giá thành công.'
+        );
+    }
+
+    /**
      * List user's personal auction tabs: participating, watchlist, won (M-AC-02).
      */
     public function mine(Request $request): JsonResponse
