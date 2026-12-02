@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\AuctionStatus;
+use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -55,6 +57,16 @@ class Auction extends Model
             'last_extended_at' => 'datetime',
             'closed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Always serialize dates as ISO-8601 with explicit timezone offset (e.g., +07:00).
+     */
+    protected function serializeDate(DateTimeInterface $date): string
+    {
+        return Carbon::instance($date)
+            ->setTimezone(config('app.timezone', 'Asia/Ho_Chi_Minh'))
+            ->toIso8601String();
     }
 
     /**

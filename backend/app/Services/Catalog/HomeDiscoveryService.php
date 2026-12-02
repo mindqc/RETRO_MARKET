@@ -10,6 +10,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
+use Carbon\Carbon;
 
 class HomeDiscoveryService
 {
@@ -27,10 +28,10 @@ class HomeDiscoveryService
             ->limit(8)
             ->get();
 
-        // 2. Ongoing Live / Active Auctions
+        // 2. Ongoing Live / Active Auctions (uses app-timezone Carbon::now())
         $liveAuctions = Auction::query()
             ->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
-            ->where('auction_ends_at', '>', \Carbon\Carbon::now('UTC'))
+            ->where('auction_ends_at', '>', Carbon::now())
             ->with(['product.primaryImage', 'seller.sellerProfile'])
             ->orderBy('auction_ends_at', 'asc')
             ->limit(6)

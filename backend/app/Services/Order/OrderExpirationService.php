@@ -46,14 +46,14 @@ class OrderExpirationService
                 ? $order->payment_status->value
                 : (string) $order->payment_status;
 
-            $nowUtc = Carbon::now('UTC');
+            $now = Carbon::now();
 
             if (
                 $orderStatus === 'CANCELLED'
                 || $orderStatus !== 'PENDING_PAYMENT'
                 || $paymentStatus !== 'UNPAID'
                 || ! $order->payment_expires_at
-                || $order->payment_expires_at->copy()->utc()->gt($nowUtc)
+                || $order->payment_expires_at->gt($now)
             ) {
                 return $order;
             }
@@ -70,7 +70,7 @@ class OrderExpirationService
                 'payment_status' => PaymentStatus::EXPIRED,
                 'cancelled_by_role' => 'SYSTEM',
                 'cancel_reason' => $timeoutReason,
-                'cancelled_at' => $nowUtc,
+                'cancelled_at' => $now,
             ]);
 
             Payment::where('order_id', $order->id)
@@ -108,7 +108,7 @@ class OrderExpirationService
         if (
             $orderStatus !== 'PENDING_PAYMENT'
             || $paymentStatus !== 'UNPAID'
-            || $pendingOrder->payment_expires_at->copy()->utc()->gt(Carbon::now('UTC'))
+            || $pendingOrder->payment_expires_at->gt(Carbon::now())
         ) {
             return null;
         }
@@ -120,10 +120,10 @@ class OrderExpirationService
      */
     public function expireOverdueUnpaidOrders(?User $triggeredBy = null): array
     {
-        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
+        $now = Carbon::now();
         $dueOrderIds = Order::where('order_status', OrderStatus::PENDING_PAYMENT)
             ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', $nowUtcIso)
+            ->where('payment_expires_at', '<=', $now)
             ->pluck('id')
             ->toArray();
 
@@ -150,14 +150,14 @@ class OrderExpirationService
                     ? $order->payment_status->value
                     : (string) $order->payment_status;
 
-                $nowUtc = Carbon::now('UTC');
+                $now = Carbon::now();
 
                 if (
                     $orderStatus === 'CANCELLED'
                     || $orderStatus !== 'PENDING_PAYMENT'
                     || $paymentStatus !== 'UNPAID'
                     || ! $order->payment_expires_at
-                    || $order->payment_expires_at->copy()->utc()->gt($nowUtc)
+                    || $order->payment_expires_at->gt($now)
                 ) {
                     return;
                 }
@@ -175,7 +175,7 @@ class OrderExpirationService
                         'payment_status' => PaymentStatus::EXPIRED,
                         'cancelled_by_role' => 'SYSTEM',
                         'cancel_reason' => $timeoutReason,
-                        'cancelled_at' => $nowUtc,
+                        'cancelled_at' => $now,
                     ]);
 
                     // 2. Expire pending Payment records with row lock
@@ -287,7 +287,7 @@ class OrderExpirationService
             'payment_status' => PaymentStatus::EXPIRED,
             'cancelled_by_role' => $cancelledByRole,
             'cancel_reason' => $reason ?? $defaultReason,
-            'cancelled_at' => Carbon::now('UTC'),
+            'cancelled_at' => Carbon::now(),
         ]);
 
         // 7. Send Notifications

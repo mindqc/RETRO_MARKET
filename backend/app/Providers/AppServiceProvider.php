@@ -16,6 +16,7 @@ use App\Policies\ProductPolicy;
 use App\Policies\ReviewPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -35,6 +36,19 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // 0. Synchronize PostgreSQL session timezone with Laravel APP_TIMEZONE
+        $appTimezone = (string) config('app.timezone', 'Asia/Ho_Chi_Minh');
+        if (
+            config('database.default') === 'pgsql'
+            && in_array($appTimezone, timezone_identifiers_list(), true)
+        ) {
+            try {
+                DB::connection('pgsql')->statement("SET TIME ZONE '{$appTimezone}'");
+            } catch (\Throwable) {
+                // Skip when database is unreachable during build/config artisan commands
+            }
+        }
+
         // 1. Rate Limiters
         RateLimiter::for('auth', function (Request $request) {
             return Limit::perMinute(5)->by($request->ip());

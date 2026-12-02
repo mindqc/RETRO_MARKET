@@ -46,8 +46,10 @@ class AuctionQueryService
             ]);
 
         // Tab filters
+        $now = Carbon::now();
         match ($tab) {
             'ending_soon' => $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])
+                ->where('auction_ends_at', '>', $now)
                 ->orderBy('auction_ends_at', 'asc'),
             'upcoming' => $query->where('status', AuctionStatus::SCHEDULED)
                 ->orderBy('auction_starts_at', 'asc'),
@@ -59,6 +61,7 @@ class AuctionQueryService
                 AuctionStatus::WINNER_DEFAULTED,
             ])->orderByDesc('closed_at')->orderByDesc('id'),
             default => $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])
+                ->where('auction_ends_at', '>', $now)
                 ->orderBy('auction_ends_at', 'asc'),
         };
 
@@ -169,13 +172,13 @@ class AuctionQueryService
             ? $rawAuction->status->value
             : (string) $rawAuction->status;
 
-        $nowUtc = Carbon::now('UTC');
-        $rawEndsAtUtc = $rawAuction->auction_ends_at?->copy()->utc();
+        $now = Carbon::now();
+        $rawEndsAt = $rawAuction->auction_ends_at;
 
         $isActiveAndExpired = (
             in_array($rawStatus, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true)
-            && $rawEndsAtUtc !== null
-            && $nowUtc->gte($rawEndsAtUtc)
+            && $rawEndsAt !== null
+            && $now->gte($rawEndsAt)
         );
         $needsOrderRecovery = (
             $rawStatus === AuctionStatus::ENDED->value
@@ -239,7 +242,7 @@ class AuctionQueryService
 
         return [
             'auction' => $auction,
-            'server_time' => Carbon::now('UTC')->toIso8601String(),
+            'server_time' => Carbon::now()->toIso8601String(),
             'user_participation' => $userParticipation,
             'minimum_next_bid' => (float) $minimumNextBid,
             'has_reserve_price' => $auction->reserve_price !== null,
@@ -299,9 +302,9 @@ class AuctionQueryService
      */
     protected function syncExpiredLiveAuctions(): void
     {
-        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
+        $now = Carbon::now();
         $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
-            ->where('auction_ends_at', '<=', $nowUtcIso)
+            ->where('auction_ends_at', '<=', $now)
             ->exists();
 
         if ($hasExpired) {
@@ -314,11 +317,11 @@ class AuctionQueryService
      */
     protected function syncOverdueAuctionOrders(): void
     {
-        $nowUtcIso = Carbon::now('UTC')->toIso8601String();
+        $now = Carbon::now();
         $hasOverdue = Order::where('order_source', 'AUCTION')
             ->where('order_status', OrderStatus::PENDING_PAYMENT)
             ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', $nowUtcIso)
+            ->where('payment_expires_at', '<=', $now)
             ->exists();
 
         if ($hasOverdue) {

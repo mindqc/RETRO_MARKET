@@ -28,7 +28,7 @@ class ScheduledAuctionsSeeder extends Seeder
         $buyer3 = User::where('email', 'buyer.ha@izithrift.local')->firstOrFail();
         $demoUser = User::where('email', '23520310@gmail.com')->firstOrFail();
 
-        $now = Carbon::now('UTC');
+        $now = Carbon::now();
 
         // -------------------------------------------------------------------------
         // 1. AUCTION SESSIONS (3 Sessions)
@@ -38,7 +38,7 @@ class ScheduledAuctionsSeeder extends Seeder
             [
                 'title' => 'Phiên Đấu Giá Retro Cuối Tuần - Sáng Thứ Bảy',
                 'starts_at' => (clone $now)->subHours(2),
-                'ends_at' => (clone $now)->addHours(6),
+                'ends_at' => (clone $now)->addHours(48),
                 'default_min_increment' => 50000.00,
                 'status' => 'ACTIVE',
                 'created_by' => $admin->id,
@@ -50,7 +50,7 @@ class ScheduledAuctionsSeeder extends Seeder
             [
                 'title' => 'Phiên Đêm Đồng Hồ & Máy Ảnh Cổ Điển',
                 'starts_at' => (clone $now)->subHour(),
-                'ends_at' => (clone $now)->addHours(8),
+                'ends_at' => (clone $now)->addHours(48),
                 'default_min_increment' => 50000.00,
                 'status' => 'ACTIVE',
                 'created_by' => $admin->id,
@@ -79,7 +79,7 @@ class ScheduledAuctionsSeeder extends Seeder
         $prd18 = Product::where('product_code', 'PRD-2026-0018')->firstOrFail();  // Máy Nghe Nhạc Sony Walkman Cassette 90s
 
         // -------------------------------------------------------------------------
-        // 2. 6 REAL ACTIVE AUCTIONS FOR LIVE DEMO
+        // 2. 6 REAL ACTIVE AUCTIONS FOR LIVE DEMO (app timezone: Asia/Ho_Chi_Minh)
         // -------------------------------------------------------------------------
 
         // 2.1. AUC-2026-0002 (FAST 2-MINUTE DEMO): Đồng Hồ Cơ Tự Động 17 Jewels Mặt Kem Dây Da 70s
@@ -98,7 +98,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'winner_id' => null,
                 'bid_count' => 1,
                 'watch_count' => 2,
-                'auction_starts_at' => (clone $now)->subMinutes(10),
+                'auction_starts_at' => (clone $now)->subMinutes(5),
                 'auction_ends_at' => (clone $now)->addMinutes(2),
                 'extended_count' => 0,
                 'closed_at' => null,
@@ -113,7 +113,7 @@ class ScheduledAuctionsSeeder extends Seeder
         AuctionWatch::firstOrCreate(['auction_id' => $aucWatchDemo->id, 'user_id' => $demoUser->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucWatchDemo->id, 'user_id' => $buyer2->id]);
 
-        // 2.2. AUC-2026-0001: Máy Ảnh Film Cơ Olympus OM-10 (+45 minutes)
+        // 2.2. AUC-2026-0001: Máy Ảnh Film Cơ Olympus OM-10 (+12 hours)
         $aucOlympus = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0001'],
             [
@@ -128,8 +128,8 @@ class ScheduledAuctionsSeeder extends Seeder
                 'winner_id' => null,
                 'bid_count' => 3,
                 'watch_count' => 2,
-                'auction_starts_at' => (clone $now)->subMinutes(30),
-                'auction_ends_at' => (clone $now)->addMinutes(45),
+                'auction_starts_at' => (clone $now)->subMinutes(5),
+                'auction_ends_at' => (clone $now)->addHours(12),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -138,20 +138,20 @@ class ScheduledAuctionsSeeder extends Seeder
 
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucOlympus->id, 'bidder_id' => $buyer2->id, 'bid_amount' => 800000.00],
-            ['previous_highest_bid' => 0.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(25)]
+            ['previous_highest_bid' => 0.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(4)]
         );
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucOlympus->id, 'bidder_id' => $buyer3->id, 'bid_amount' => 850000.00],
-            ['previous_highest_bid' => 800000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(15)]
+            ['previous_highest_bid' => 800000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(3)]
         );
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucOlympus->id, 'bidder_id' => $buyer1->id, 'bid_amount' => 950000.00],
-            ['previous_highest_bid' => 850000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(5)]
+            ['previous_highest_bid' => 850000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(1)]
         );
         AuctionWatch::firstOrCreate(['auction_id' => $aucOlympus->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucOlympus->id, 'user_id' => $buyer2->id]);
 
-        // 2.3. AUC-2026-0003: Túi Da Bò Coach Vintage Dinky Crossbody (+1h30)
+        // 2.3. AUC-2026-0003: Túi Da Bò Coach Vintage Dinky Crossbody (+18 hours)
         $aucCoach = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0003'],
             [
@@ -166,8 +166,8 @@ class ScheduledAuctionsSeeder extends Seeder
                 'winner_id' => null,
                 'bid_count' => 1,
                 'watch_count' => 2,
-                'auction_starts_at' => (clone $now)->subMinutes(40),
-                'auction_ends_at' => (clone $now)->addHours(1)->addMinutes(30),
+                'auction_starts_at' => (clone $now)->subMinutes(5),
+                'auction_ends_at' => (clone $now)->addHours(18),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -176,12 +176,12 @@ class ScheduledAuctionsSeeder extends Seeder
 
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucCoach->id, 'bidder_id' => $buyer1->id, 'bid_amount' => 950000.00],
-            ['previous_highest_bid' => 900000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(18)]
+            ['previous_highest_bid' => 900000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(3)]
         );
         AuctionWatch::firstOrCreate(['auction_id' => $aucCoach->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucCoach->id, 'user_id' => $buyer3->id]);
 
-        // 2.4. AUC-2026-0007: Áo Khoác Da Biker Vintage 80s Da Bò Nguyên Miếng Patina (+2h45)
+        // 2.4. AUC-2026-0007: Áo Khoác Da Biker Vintage 80s Da Bò Nguyên Miếng Patina (+24 hours)
         $aucBiker = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0007'],
             [
@@ -196,8 +196,8 @@ class ScheduledAuctionsSeeder extends Seeder
                 'winner_id' => null,
                 'bid_count' => 2,
                 'watch_count' => 3,
-                'auction_starts_at' => (clone $now)->subHour(),
-                'auction_ends_at' => (clone $now)->addHours(2)->addMinutes(45),
+                'auction_starts_at' => (clone $now)->subMinutes(5),
+                'auction_ends_at' => (clone $now)->addHours(24),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -206,17 +206,17 @@ class ScheduledAuctionsSeeder extends Seeder
 
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucBiker->id, 'bidder_id' => $buyer3->id, 'bid_amount' => 1250000.00],
-            ['previous_highest_bid' => 1200000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(35)]
+            ['previous_highest_bid' => 1200000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(4)]
         );
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucBiker->id, 'bidder_id' => $buyer2->id, 'bid_amount' => 1350000.00],
-            ['previous_highest_bid' => 1250000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(12)]
+            ['previous_highest_bid' => 1250000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(2)]
         );
         AuctionWatch::firstOrCreate(['auction_id' => $aucBiker->id, 'user_id' => $buyer2->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucBiker->id, 'user_id' => $buyer3->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucBiker->id, 'user_id' => $demoUser->id]);
 
-        // 2.5. AUC-2026-0008: Máy Nghe Nhạc Sony Walkman Cassette WM-EX Cổ Điển 90s (+4h)
+        // 2.5. AUC-2026-0008: Máy Nghe Nhạc Sony Walkman Cassette WM-EX Cổ Điển 90s (+36 hours)
         $aucWalkman = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0008'],
             [
@@ -231,8 +231,8 @@ class ScheduledAuctionsSeeder extends Seeder
                 'winner_id' => null,
                 'bid_count' => 2,
                 'watch_count' => 2,
-                'auction_starts_at' => (clone $now)->subMinutes(50),
-                'auction_ends_at' => (clone $now)->addHours(4),
+                'auction_starts_at' => (clone $now)->subMinutes(5),
+                'auction_ends_at' => (clone $now)->addHours(36),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -241,16 +241,16 @@ class ScheduledAuctionsSeeder extends Seeder
 
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucWalkman->id, 'bidder_id' => $buyer1->id, 'bid_amount' => 800000.00],
-            ['previous_highest_bid' => 750000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(28)]
+            ['previous_highest_bid' => 750000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(3)]
         );
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucWalkman->id, 'bidder_id' => $buyer3->id, 'bid_amount' => 850000.00],
-            ['previous_highest_bid' => 800000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(10)]
+            ['previous_highest_bid' => 800000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(2)]
         );
         AuctionWatch::firstOrCreate(['auction_id' => $aucWalkman->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucWalkman->id, 'user_id' => $buyer3->id]);
 
-        // 2.6. AUC-2026-0009: Áo Len Cardigan Dệt Sợi Cổ Điển Họa Tiết Mùa Đông (+6h)
+        // 2.6. AUC-2026-0009: Áo Len Cardigan Dệt Sợi Cổ Điển Họa Tiết Mùa Đông (+48 hours)
         $aucCardigan = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0009'],
             [
@@ -265,8 +265,8 @@ class ScheduledAuctionsSeeder extends Seeder
                 'winner_id' => null,
                 'bid_count' => 2,
                 'watch_count' => 2,
-                'auction_starts_at' => (clone $now)->subMinutes(20),
-                'auction_ends_at' => (clone $now)->addHours(6),
+                'auction_starts_at' => (clone $now)->subMinutes(5),
+                'auction_ends_at' => (clone $now)->addHours(48),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -275,11 +275,11 @@ class ScheduledAuctionsSeeder extends Seeder
 
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucCardigan->id, 'bidder_id' => $buyer2->id, 'bid_amount' => 480000.00],
-            ['previous_highest_bid' => 450000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(14)]
+            ['previous_highest_bid' => 450000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(3)]
         );
         AuctionBid::firstOrCreate(
             ['auction_id' => $aucCardigan->id, 'bidder_id' => $buyer1->id, 'bid_amount' => 510000.00],
-            ['previous_highest_bid' => 480000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(4)]
+            ['previous_highest_bid' => 480000.00, 'triggered_anti_sniping' => false, 'created_at' => (clone $now)->subMinutes(1)]
         );
         AuctionWatch::firstOrCreate(['auction_id' => $aucCardigan->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucCardigan->id, 'user_id' => $buyer2->id]);

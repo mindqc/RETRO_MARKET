@@ -158,7 +158,7 @@ class AuctionController extends Controller
         $isStaff = ($viewer !== null && $viewer->isInternalStaff());
         $canViewOrder = $room['is_owner'] || $isWinner || $isStaff;
 
-        $nowUtc = Carbon::now('UTC');
+        $now = Carbon::now();
         $order = null;
         if ($canViewOrder) {
             $order = $auction->relationLoaded('order') ? $auction->order : $auction->order()->first();
@@ -166,9 +166,9 @@ class AuctionController extends Controller
         $winnerOrderStatus = $order
             ? ($order->order_status?->value ?? (string) $order->order_status)
             : null;
-        $paymentDeadline = $order?->payment_expires_at?->copy()->utc()->toIso8601String();
+        $paymentDeadline = $order?->payment_expires_at?->toIso8601String();
         $remainingPaymentSeconds = ($order && $winnerOrderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
-            ? max(0, $order->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
+            ? max(0, $order->payment_expires_at->getTimestamp() - $now->getTimestamp())
             : 0;
         $userParticipation = $room['user_participation'] ?? ($isWinner ? 'WINNER' : 'SPECTATOR');
 
@@ -181,7 +181,7 @@ class AuctionController extends Controller
             'winner_order_status' => $winnerOrderStatus,
             'payment_deadline' => $paymentDeadline,
             'remaining_payment_seconds' => $remainingPaymentSeconds,
-            'server_time' => $room['server_time'] ?? $nowUtc->toIso8601String(),
+            'server_time' => $room['server_time'] ?? $now->toIso8601String(),
             'minimum_next_bid' => $room['minimum_next_bid'],
             'has_reserve_price' => $room['has_reserve_price'],
             'reserve_price_met' => $room['reserve_price_met'],
@@ -255,13 +255,13 @@ class AuctionController extends Controller
         $result = $this->lifecycleService->closeEarlyBySeller($request->user(), $id);
         $auction = $result['auction'];
         $order = $result['order'];
-        $nowUtc = Carbon::now('UTC');
+        $now = Carbon::now();
         $statusVal = $auction->status instanceof AuctionStatus ? $auction->status->value : (string) $auction->status;
         $orderStatus = $order
             ? ($order->order_status?->value ?? (string) $order->order_status)
             : null;
         $remainingPaymentSeconds = ($order && $orderStatus === 'PENDING_PAYMENT' && $order->payment_expires_at !== null)
-            ? max(0, $order->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
+            ? max(0, $order->payment_expires_at->getTimestamp() - $now->getTimestamp())
             : 0;
 
         return ApiResponse::success(
@@ -272,9 +272,9 @@ class AuctionController extends Controller
                 'winner_id' => $auction->winner_id,
                 'winner_order_id' => $order?->id,
                 'winner_order_status' => $orderStatus,
-                'payment_deadline' => $order?->payment_expires_at?->copy()->utc()->toIso8601String(),
+                'payment_deadline' => $order?->payment_expires_at?->toIso8601String(),
                 'remaining_payment_seconds' => $remainingPaymentSeconds,
-                'server_time' => $nowUtc->toIso8601String(),
+                'server_time' => $now->toIso8601String(),
             ],
             'Chốt phiên sớm thành công. Đơn hàng cho người thắng cuộc đã được tạo.'
         );
