@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_routes.dart';
+import '../../../core/services/server_time_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
@@ -323,7 +324,7 @@ class _ScheduledAuctionHubScreenState
     AuctionHubViewModel vm,
     AuctionCardModel spotlight,
   ) {
-    final now = DateTime.now();
+    final now = ServerTimeService.instance.now();
     final endingSoon = <AuctionCardModel>[];
     final ongoing = <AuctionCardModel>[];
     final upcoming = <AuctionCardModel>[];
@@ -545,7 +546,10 @@ class _ScheduledAuctionHubScreenState
                       ),
                     ),
                   ),
-                  RetroSegmentedCountdown(endsAt: countdownTarget),
+                  RetroSegmentedCountdown(
+                    endsAt: countdownTarget,
+                    customClock: () => ServerTimeService.instance.now(),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),

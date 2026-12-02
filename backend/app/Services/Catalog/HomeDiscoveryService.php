@@ -28,11 +28,11 @@ class HomeDiscoveryService
             ->limit(8)
             ->get();
 
-        // 2. Ongoing Live / Active Auctions (uses app-timezone Carbon::now())
+        // 2. Ongoing Live / Active Auctions (uses explicit ISO-8601 app timezone for TIMESTAMPTZ safety)
         $liveAuctions = Auction::query()
             ->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
-            ->where('auction_ends_at', '>', Carbon::now())
-            ->with(['product.primaryImage', 'seller.sellerProfile'])
+            ->where('auction_ends_at', '>', Carbon::now()->toIso8601String())
+            ->with(['product.primaryImage', 'product.category', 'seller.sellerProfile', 'leadingBidder.profile'])
             ->orderBy('auction_ends_at', 'asc')
             ->limit(6)
             ->get();

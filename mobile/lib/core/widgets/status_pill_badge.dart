@@ -111,11 +111,19 @@ class StatusPillBadge extends StatelessWidget {
           AppColors.creamBadgeBorder,
         );
       case 'LIVE':
+      case 'ACTIVE':
         return const _StatusConfig(
           'Đang đấu giá',
           AppColors.priceCrimsonSoft,
           AppColors.priceCrimson,
           AppColors.priceCrimsonBorder,
+        );
+      case 'ENDED':
+        return const _StatusConfig(
+          'Đã kết thúc',
+          AppColors.surfaceWarm,
+          AppColors.textCharcoal,
+          AppColors.borderWarm,
         );
       case 'ENDED_PENDING_PAYMENT':
         return const _StatusConfig(
@@ -124,6 +132,7 @@ class StatusPillBadge extends StatelessWidget {
           AppColors.creamBadgeText,
           AppColors.creamBadgeBorder,
         );
+      case 'UNSOLD':
       case 'ENDED_UNSOLD':
         return const _StatusConfig(
           'Không có người mua',

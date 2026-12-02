@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
+import '../../../core/services/server_time_service.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/product_image_resolver.dart';
@@ -312,6 +313,15 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     );
   }
 
+  List<AuctionSummaryModel> _filterActiveLiveAuctions(
+    List<AuctionSummaryModel> auctions,
+  ) {
+    final now = ServerTimeService.instance.now();
+    return auctions
+        .where((auction) => auction.isLive && auction.endsAt.isAfter(now))
+        .toList();
+  }
+
   /// Fetches aggregated home feed from GET /api/v1/home and banners from GET /api/v1/banners
   Future<void> loadHomeFeed() async {
     setLoading();
@@ -319,9 +329,10 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     try {
       final feed = await repository.fetchHomeFeed();
       await bannersFuture;
-      final realAuctions = feed.liveAuctions.isNotEmpty
-          ? feed.liveAuctions
-          : await _fetchRealLiveAuctions();
+      final feedLiveAuctions = _filterActiveLiveAuctions(feed.liveAuctions);
+      final realAuctions = feedLiveAuctions.isNotEmpty
+          ? feedLiveAuctions
+          : _filterActiveLiveAuctions(await _fetchRealLiveAuctions());
       final isFeedEmpty = feed.categories.isEmpty &&
           realAuctions.isEmpty &&
           feed.featuredSellers.isEmpty &&
@@ -333,7 +344,9 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
       }
     } catch (_) {
       await bannersFuture;
-      final realAuctions = await _fetchRealLiveAuctions();
+      final realAuctions = _filterActiveLiveAuctions(
+        await _fetchRealLiveAuctions(),
+      );
       setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
     }
   }
@@ -346,9 +359,10 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     try {
       final feed = await repository.fetchHomeFeed();
       await bannersFuture;
-      final realAuctions = feed.liveAuctions.isNotEmpty
-          ? feed.liveAuctions
-          : await _fetchRealLiveAuctions();
+      final feedLiveAuctions = _filterActiveLiveAuctions(feed.liveAuctions);
+      final realAuctions = feedLiveAuctions.isNotEmpty
+          ? feedLiveAuctions
+          : _filterActiveLiveAuctions(await _fetchRealLiveAuctions());
       final isFeedEmpty = feed.categories.isEmpty &&
           realAuctions.isEmpty &&
           feed.featuredSellers.isEmpty &&
@@ -363,7 +377,9 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
       if (state.data != null) {
         setSuccess(state.data!);
       } else {
-        final realAuctions = await _fetchRealLiveAuctions();
+        final realAuctions = _filterActiveLiveAuctions(
+          await _fetchRealLiveAuctions(),
+        );
         setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
       }
     }

@@ -21,7 +21,8 @@ class AuctionCardResource extends JsonResource
         $winnerOrderStatus = $orderLoaded
             ? ($orderLoaded->order_status?->value ?? (string) $orderLoaded->order_status)
             : null;
-        $paymentDeadline = $orderLoaded?->payment_expires_at?->toIso8601String();
+        $appTz = (string) config('app.timezone', 'Asia/Ho_Chi_Minh');
+        $paymentDeadline = $orderLoaded?->payment_expires_at?->copy()->setTimezone($appTz)->toIso8601String();
         $remainingPaymentSeconds = ($orderLoaded && $winnerOrderStatus === 'PENDING_PAYMENT' && $orderLoaded->payment_expires_at !== null)
             ? max(0, $orderLoaded->payment_expires_at->getTimestamp() - now()->getTimestamp())
             : 0;
@@ -41,8 +42,8 @@ class AuctionCardResource extends JsonResource
             'bid_count' => (int) $this->bid_count,
             'watch_count' => (int) $this->watch_count,
             'status' => $statusVal,
-            'auction_starts_at' => $this->auction_starts_at?->toIso8601String(),
-            'auction_ends_at' => $this->auction_ends_at?->toIso8601String(),
+            'auction_starts_at' => $this->auction_starts_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'auction_ends_at' => $this->auction_ends_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'extended_count' => (int) $this->extended_count,
             'product' => [
                 'id' => $this->product?->id,

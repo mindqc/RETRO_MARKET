@@ -1,3 +1,4 @@
+import '../../../core/services/server_time_service.dart';
 import '../../../core/utils/safe_json_parser.dart';
 
 /// Summary model for live/scheduled auctions on the Home feed (M-HM-01)
@@ -45,7 +46,7 @@ class AuctionSummaryModel {
   }
   bool get isEndingSoon {
     if (!isLive) return false;
-    final diff = endsAt.difference(DateTime.now());
+    final diff = endsAt.difference(ServerTimeService.instance.now());
     return diff.inSeconds > 0 && diff.inMinutes <= 10;
   }
 
@@ -90,7 +91,9 @@ class AuctionSummaryModel {
       json['auction_starts_at'],
     );
     final DateTime ends =
-        SafeJsonParser.toNullableDateTime(json['auction_ends_at']) ??
+        SafeJsonParser.toNullableDateTime(
+          json['auction_ends_at'] ?? json['end_time'],
+        ) ??
         DateTime.now().add(const Duration(hours: 24));
 
     return AuctionSummaryModel(

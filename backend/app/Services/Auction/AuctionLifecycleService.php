@@ -933,9 +933,9 @@ class AuctionLifecycleService
      */
     public function openDueScheduledAuctions(?User $triggeredBy = null): array
     {
-        $now = Carbon::now();
-        $dueAuctionIds = Auction::where('status', AuctionStatus::SCHEDULED)
-            ->where('auction_starts_at', '<=', $now)
+        $nowIso = Carbon::now()->toIso8601String();
+        $dueAuctionIds = Auction::where('status', AuctionStatus::SCHEDULED->value)
+            ->where('auction_starts_at', '<=', $nowIso)
             ->pluck('id')
             ->toArray();
 
@@ -1005,9 +1005,9 @@ class AuctionLifecycleService
      */
     public function closeExpiredLiveAuctions(?User $triggeredBy = null): array
     {
-        $now = Carbon::now();
+        $nowIso = Carbon::now()->toIso8601String();
         $expiredAuctionIds = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
-            ->where('auction_ends_at', '<=', $now)
+            ->where('auction_ends_at', '<=', $nowIso)
             ->pluck('id')
             ->toArray();
 

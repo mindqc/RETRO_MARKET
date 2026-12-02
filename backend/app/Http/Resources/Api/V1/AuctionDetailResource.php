@@ -31,11 +31,12 @@ class AuctionDetailResource extends JsonResource
             }
         }
 
-        $now = Carbon::now();
+        $appTz = (string) config('app.timezone', 'Asia/Ho_Chi_Minh');
+        $now = Carbon::now($appTz);
         $winnerOrderStatus = $linkedOrder
             ? ($linkedOrder->order_status?->value ?? (string) $linkedOrder->order_status)
             : null;
-        $paymentDeadline = $linkedOrder?->payment_expires_at?->toIso8601String();
+        $paymentDeadline = $linkedOrder?->payment_expires_at?->copy()->setTimezone($appTz)->toIso8601String();
         $remainingPaymentSeconds = ($linkedOrder && $winnerOrderStatus === 'PENDING_PAYMENT' && $linkedOrder->payment_expires_at !== null)
             ? max(0, $linkedOrder->payment_expires_at->getTimestamp() - $now->getTimestamp())
             : 0;
@@ -78,21 +79,21 @@ class AuctionDetailResource extends JsonResource
             'watch_count' => (int) $this->watch_count,
             'status' => $statusVal,
             'user_participation' => $userParticipation,
-            'auction_starts_at' => $this->auction_starts_at?->toIso8601String(),
-            'auction_ends_at' => $this->auction_ends_at?->toIso8601String(),
+            'auction_starts_at' => $this->auction_starts_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'auction_ends_at' => $this->auction_ends_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'extended_count' => (int) $this->extended_count,
-            'last_extended_at' => $this->last_extended_at?->toIso8601String(),
+            'last_extended_at' => $this->last_extended_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'closed_early_by_seller' => (bool) $this->closed_early_by_seller,
-            'closed_at' => $this->closed_at?->toIso8601String(),
+            'closed_at' => $this->closed_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'server_time' => $now->toIso8601String(),
             'product' => new ProductDetailResource($this->whenLoaded('product')),
-            'session' => $this->whenLoaded('session', function () {
+            'session' => $this->whenLoaded('session', function () use ($appTz) {
                 return [
                     'id' => $this->session->id,
                     'session_code' => $this->session->session_code,
                     'title' => $this->session->title,
-                    'starts_at' => $this->session->starts_at?->toIso8601String(),
-                    'ends_at' => $this->session->ends_at?->toIso8601String(),
+                    'starts_at' => $this->session->starts_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'ends_at' => $this->session->ends_at?->copy()->setTimezone($appTz)->toIso8601String(),
                 ];
             }),
             'seller' => [

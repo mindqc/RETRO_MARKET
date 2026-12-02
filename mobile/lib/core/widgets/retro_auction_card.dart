@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/server_time_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import '../theme/design_tokens.dart';
@@ -57,8 +58,8 @@ class RetroAuctionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final normalizedStatus = status.toUpperCase();
     final isScheduled = normalizedStatus == 'SCHEDULED';
-    final isLive = normalizedStatus == 'LIVE';
-    final remaining = endsAt.difference(DateTime.now());
+    final isLive = normalizedStatus == 'LIVE' || normalizedStatus == 'ACTIVE';
+    final remaining = endsAt.difference(ServerTimeService.instance.now());
     final isEndingSoon =
         isLive && remaining.inSeconds > 0 && remaining.inMinutes <= 15;
     final countdownTarget =
@@ -296,6 +297,7 @@ class RetroAuctionCard extends StatelessWidget {
                             endsAt: countdownTarget,
                             extendedCount: extendedCount,
                             isCompact: true,
+                            customClock: () => ServerTimeService.instance.now(),
                           ),
                         ),
                         if (isOwner)
@@ -574,6 +576,7 @@ class RetroAuctionCard extends StatelessWidget {
                         endsAt: countdownTarget,
                         extendedCount: extendedCount,
                         isCompact: true,
+                        customClock: () => ServerTimeService.instance.now(),
                       ),
                     ),
                   ],

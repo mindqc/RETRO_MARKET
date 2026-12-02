@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\Api\V1\AuctionCardResource;
 use App\Http\Resources\Api\V1\BrandResource;
 use App\Http\Resources\Api\V1\CategoryResource;
 use App\Http\Resources\Api\V1\ProductSummaryResource;
@@ -23,7 +24,7 @@ class CatalogController extends Controller
 
         return ApiResponse::success([
             'categories' => CategoryResource::collection($feed['categories']),
-            'live_auctions' => $feed['live_auctions'],
+            'live_auctions' => AuctionCardResource::collection($feed['live_auctions']),
             'featured_sellers' => $feed['featured_sellers'],
             'latest_products' => ProductSummaryResource::collection($feed['latest_products']),
         ], 'Lấy dữ liệu trang chủ thành công.');

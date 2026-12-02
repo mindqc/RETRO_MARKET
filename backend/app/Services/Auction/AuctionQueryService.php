@@ -45,23 +45,23 @@ class AuctionQueryService
                 'leadingBidder.profile',
             ]);
 
-        // Tab filters
-        $now = Carbon::now();
+        // Tab filters (use explicit ISO-8601 app timezone for PostgreSQL TIMESTAMPTZ safety)
+        $nowIso = Carbon::now()->toIso8601String();
         match ($tab) {
-            'ending_soon' => $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])
-                ->where('auction_ends_at', '>', $now)
+            'ending_soon' => $query->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
+                ->where('auction_ends_at', '>', $nowIso)
                 ->orderBy('auction_ends_at', 'asc'),
-            'upcoming' => $query->where('status', AuctionStatus::SCHEDULED)
+            'upcoming' => $query->where('status', AuctionStatus::SCHEDULED->value)
                 ->orderBy('auction_starts_at', 'asc'),
             'completed' => $query->whereIn('status', [
-                AuctionStatus::ENDED,
-                AuctionStatus::UNSOLD,
-                AuctionStatus::COMPLETED,
-                AuctionStatus::ENDED_UNSOLD,
-                AuctionStatus::WINNER_DEFAULTED,
+                AuctionStatus::ENDED->value,
+                AuctionStatus::UNSOLD->value,
+                AuctionStatus::COMPLETED->value,
+                AuctionStatus::ENDED_UNSOLD->value,
+                AuctionStatus::WINNER_DEFAULTED->value,
             ])->orderByDesc('closed_at')->orderByDesc('id'),
-            default => $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE])
-                ->where('auction_ends_at', '>', $now)
+            default => $query->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
+                ->where('auction_ends_at', '>', $nowIso)
                 ->orderBy('auction_ends_at', 'asc'),
         };
 
@@ -302,9 +302,9 @@ class AuctionQueryService
      */
     protected function syncExpiredLiveAuctions(): void
     {
-        $now = Carbon::now();
+        $nowIso = Carbon::now()->toIso8601String();
         $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
-            ->where('auction_ends_at', '<=', $now)
+            ->where('auction_ends_at', '<=', $nowIso)
             ->exists();
 
         if ($hasExpired) {
@@ -317,11 +317,11 @@ class AuctionQueryService
      */
     protected function syncOverdueAuctionOrders(): void
     {
-        $now = Carbon::now();
+        $nowIso = Carbon::now()->toIso8601String();
         $hasOverdue = Order::where('order_source', 'AUCTION')
-            ->where('order_status', OrderStatus::PENDING_PAYMENT)
-            ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', $now)
+            ->where('order_status', OrderStatus::PENDING_PAYMENT->value)
+            ->where('payment_status', PaymentStatus::UNPAID->value)
+            ->where('payment_expires_at', '<=', $nowIso)
             ->exists();
 
         if ($hasOverdue) {
