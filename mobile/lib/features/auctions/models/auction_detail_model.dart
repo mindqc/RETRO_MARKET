@@ -206,7 +206,30 @@ class AuctionDetailModel {
       status == 'ENDED_UNSOLD' ||
       status == 'UNSOLD' ||
       status == 'ENDED_NO_BID' ||
-      (isCompleted && winnerId == null);
+      status == 'CANCELLED' ||
+      (isCompleted &&
+          winnerId == null &&
+          recentBids.isEmpty &&
+          bidCount == 0);
+
+  bool get hasWinner =>
+      isCompleted &&
+      !isEndedNoBid &&
+      (winnerId != null || recentBids.isNotEmpty || bidCount > 0);
+
+  /// Resolves the best display name for the auction winner from winner object,
+  /// leading bidder, or highest bid in recentBids.
+  String? get winnerName {
+    final direct = winnerDisplayName?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final lead = leadingBidderName?.trim();
+    if (lead != null && lead.isNotEmpty) return lead;
+    if (recentBids.isNotEmpty) {
+      final topName = recentBids.first.bidderName.trim();
+      if (topName.isNotEmpty) return topName;
+    }
+    return null;
+  }
 
   double get effectiveFinalPrice =>
       finalPrice ?? (currentHighestBid > 0 ? currentHighestBid : startingPrice);
@@ -385,7 +408,9 @@ class AuctionDetailModel {
     if (aMap['leading_bidder'] is Map) {
       final lData = aMap['leading_bidder'] as Map;
       leadId = SafeJsonParser.toNullableInt(lData['id']);
-      leadName = SafeJsonParser.toNullableString(lData['display_name']);
+      leadName = SafeJsonParser.toNullableString(
+        lData['display_name'] ?? lData['full_name'] ?? lData['name'],
+      );
       leadAvatar = SafeJsonParser.toNullableString(lData['avatar_url']);
     }
 
@@ -396,11 +421,19 @@ class AuctionDetailModel {
     if (aMap['winner'] is Map) {
       final wData = aMap['winner'] as Map;
       winId = SafeJsonParser.toNullableInt(wData['id']);
-      winName = SafeJsonParser.toNullableString(wData['display_name']);
+      winName = SafeJsonParser.toNullableString(
+        wData['display_name'] ?? wData['full_name'] ?? wData['name'],
+      );
       winAvatar = SafeJsonParser.toNullableString(wData['avatar_url']);
     }
     winId ??= SafeJsonParser.toNullableInt(
       aMap['winner_id'] ?? json['winner_id'],
+    );
+    winName ??= SafeJsonParser.toNullableString(
+      json['winner_name'] ??
+          aMap['winner_name'] ??
+          json['winner_display_name'] ??
+          aMap['winner_display_name'],
     );
 
     // Order & Payment

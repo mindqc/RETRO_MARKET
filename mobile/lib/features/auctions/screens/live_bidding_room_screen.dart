@@ -650,6 +650,10 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _buildCountdownStage(vm, auction),
+                        if (auction.isCompleted) ...[
+                          const SizedBox(height: 14),
+                          _buildEndedAuctionResultBanner(vm, auction),
+                        ],
                         const SizedBox(height: 14),
                         _buildProductSection(auction),
                         const SizedBox(height: 14),
@@ -891,6 +895,238 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
   }
 
+  Widget _buildEndedAuctionResultBanner(
+    LiveAuctionViewModel vm,
+    AuctionDetailModel auction,
+  ) {
+    final currentUserId =
+        vm.currentUserId ?? ref.watch(authViewModelProvider).currentUser?.id;
+    final participation = auction.resolveUserParticipation(
+      currentUserId: currentUserId,
+    );
+    final isWinner = participation == 'WINNER';
+
+    if (!auction.hasWinner) {
+      return Container(
+        key: const Key('auction_result_summary_card'),
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceCard,
+          borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+          border: Border.all(color: AppColors.creamBadgeBorder, width: 1.5),
+          boxShadow: DesignTokens.cardElevation,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.creamBadgeSoft,
+                    borderRadius: DesignTokens.borderRadiusFull,
+                    border: Border.all(color: AppColors.creamBadgeBorder),
+                  ),
+                  child: Text(
+                    '🏆 Kết quả phiên đấu giá',
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.pineDeep,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(
+                  Icons.info_outline_rounded,
+                  color: AppColors.ctaTerracotta,
+                  size: 22,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Phiên đấu giá kết thúc — Chưa có người thắng',
+                    style: AppTypography.bodyMedium.copyWith(
+                      color: AppColors.textCharcoal,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Không có lượt trả giá hợp lệ hoặc mức giá cao nhất chưa đạt giá sàn bảo lưu.',
+              style: AppTypography.caption.copyWith(
+                color: AppColors.textMuted,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final rawWinnerName = auction.winnerName ?? 'Người thắng cuộc';
+    final displayWinnerName = isWinner
+        ? '$rawWinnerName (Bạn)'
+        : rawWinnerName;
+
+    return Container(
+      key: const Key('auction_result_summary_card'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [AppColors.pineDeep, AppColors.pineBanner],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+        border: Border.all(color: AppColors.starGold, width: 1.6),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.pineDeep.withValues(alpha: 0.22),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '🏆 Kết quả phiên đấu giá',
+                  style: AppTypography.headingSmall.copyWith(
+                    color: AppColors.starGold,
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: DesignTokens.borderRadiusFull,
+                  border: Border.all(
+                    color: AppColors.starGold.withValues(alpha: 0.7),
+                  ),
+                ),
+                child: const Text(
+                  'ĐÃ CHỐT',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.18),
+              ),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 18,
+                      backgroundColor: AppColors.starGold,
+                      child: Text(
+                        rawWinnerName.isNotEmpty
+                            ? rawWinnerName.substring(0, 1).toUpperCase()
+                            : 'W',
+                        style: const TextStyle(
+                          color: AppColors.pineDeep,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Người thắng cuộc',
+                            style: AppTypography.caption.copyWith(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            displayWinnerName,
+                            style: AppTypography.bodyMedium.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Divider(
+                  height: 20,
+                  color: Colors.white.withValues(alpha: 0.18),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      'Giá chốt cuối cùng',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      VndFormatter.format(auction.effectiveFinalPrice),
+                      style: AppTypography.priceLarge.copyWith(
+                        color: AppColors.starGold,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildProductSection(AuctionDetailModel auction) {
     final galleryImages = auction.productImages.isNotEmpty
         ? auction.productImages
@@ -1097,7 +1333,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                           auction.isScheduled
                               ? 'Giá khởi điểm:'
                               : (auction.isCompleted
-                                    ? 'Giá chốt cuối cùng:'
+                                    ? (auction.hasWinner
+                                          ? 'Giá chốt cuối cùng:'
+                                          : 'Giá khởi điểm:')
                                     : 'Giá cao nhất hiện tại:'),
                           style: AppTypography.caption.copyWith(
                             color: AppColors.creamBadgeText,
@@ -1110,7 +1348,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                             auction.isScheduled
                                 ? auction.startingPrice
                                 : (auction.isCompleted
-                                      ? auction.effectiveFinalPrice
+                                      ? (auction.hasWinner
+                                            ? auction.effectiveFinalPrice
+                                            : auction.startingPrice)
                                       : auction.currentHighestBid),
                           ),
                           style: AppTypography.priceLarge.copyWith(
@@ -1171,15 +1411,18 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                         value: '+${VndFormatter.format(auction.minBidIncrement)}',
                       ),
                     ),
-                    Expanded(
-                      child: _buildPriceStatTile(
-                        label: auction.isScheduled ? 'Trạng thái' : 'Giá kế tiếp',
-                        value: auction.isScheduled
-                            ? (auction.isWatching ? 'Đã giữ chỗ' : 'Mở đăng ký')
-                            : VndFormatter.format(auction.minimumNextBid),
-                        highlight: !auction.isScheduled,
+                    if (!auction.isCompleted)
+                      Expanded(
+                        child: _buildPriceStatTile(
+                          label: auction.isScheduled
+                              ? 'Trạng thái'
+                              : 'Giá kế tiếp',
+                          value: auction.isScheduled
+                              ? (auction.isWatching ? 'Đã giữ chỗ' : 'Mở đăng ký')
+                              : VndFormatter.format(auction.minimumNextBid),
+                          highlight: !auction.isScheduled,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ],
@@ -1564,15 +1807,31 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                                     vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: AppColors.pineDeep,
+                                    color: auction.hasWinner
+                                        ? AppColors.pineDeep
+                                        : (auction.isCompleted
+                                              ? AppColors.textMuted
+                                              : AppColors.pineDeep),
                                     borderRadius: DesignTokens.borderRadiusFull,
+                                    border: auction.hasWinner
+                                        ? Border.all(
+                                            color: AppColors.starGold,
+                                            width: 0.9,
+                                          )
+                                        : null,
                                   ),
-                                  child: const Text(
-                                    '👑 Dẫn đầu',
+                                  child: Text(
+                                    auction.hasWinner
+                                        ? '🏆 Người thắng'
+                                        : (auction.isCompleted
+                                              ? 'Giá cao nhất'
+                                              : '👑 Dẫn đầu'),
                                     style: TextStyle(
-                                      color: Colors.white,
+                                      color: auction.hasWinner
+                                          ? AppColors.starGold
+                                          : Colors.white,
                                       fontSize: 10,
-                                      fontWeight: FontWeight.w700,
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                 ),
@@ -1768,7 +2027,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
               else if (isCurrentUserLoser)
                 _buildLoserEndedCard(context, auction)
               else
-                _buildViewerEndedCard(auction),
+                _buildViewerEndedCard(context, auction),
             ] else if (isCurrentUserSeller) ...[
               if (needsSettlementRetry)
                 SizedBox(
@@ -2608,6 +2867,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     BuildContext context,
     AuctionDetailModel auction,
   ) {
+    final winnerLabel = auction.winnerName;
     return Container(
       key: const Key('loser_ended_card'),
       width: double.infinity,
@@ -2630,7 +2890,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  'Rất tiếc, bạn chưa thắng phiên đấu giá này',
+                  auction.hasWinner
+                      ? 'Rất tiếc, bạn chưa thắng phiên đấu giá này'
+                      : 'Phiên đấu giá kết thúc — Chưa có người thắng',
                   textAlign: TextAlign.center,
                   style: AppTypography.bodyMedium.copyWith(
                     color: AppColors.textCharcoal,
@@ -2641,16 +2903,34 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            auction.isEndedNoBid
-                ? 'Phiên kết thúc chưa đạt giá chốt • Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}'
-                : 'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
-            textAlign: TextAlign.center,
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.pineDeep,
-              fontWeight: FontWeight.w700,
+          if (auction.hasWinner) ...[
+            if (winnerLabel != null && winnerLabel.isNotEmpty)
+              Text(
+                'Người thắng: $winnerLabel',
+                textAlign: TextAlign.center,
+                style: AppTypography.bodySmall.copyWith(
+                  color: AppColors.textCharcoal,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            const SizedBox(height: 2),
+            Text(
+              'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
+              textAlign: TextAlign.center,
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.priceCrimson,
+                fontWeight: FontWeight.w800,
+              ),
             ),
-          ),
+          ] else
+            Text(
+              'Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}',
+              textAlign: TextAlign.center,
+              style: AppTypography.bodySmall.copyWith(
+                color: AppColors.textMuted,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -2660,7 +2940,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
               onPressed: () => context.go(AppRoutes.auctions),
               icon: const Icon(Icons.gavel_rounded, size: 18),
               label: const Text(
-                'Khám phá phiên đấu giá khác',
+                'Khám phá phiên khác',
                 style: TextStyle(fontWeight: FontWeight.w800),
               ),
               style: ElevatedButton.styleFrom(
@@ -2675,34 +2955,85 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
   }
 
-  Widget _buildViewerEndedCard(AuctionDetailModel auction) {
+  Widget _buildViewerEndedCard(
+    BuildContext context,
+    AuctionDetailModel auction,
+  ) {
+    final winnerLabel = auction.winnerName;
     return Container(
       key: const Key('spectator_ended_card'),
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppColors.surfaceSection,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.borderWarm),
+        border: Border.all(
+          color: auction.hasWinner
+              ? AppColors.pineDeep.withValues(alpha: 0.35)
+              : AppColors.borderWarm,
+          width: 1.2,
+        ),
       ),
       child: Column(
         children: [
           Text(
-            'Phiên đấu giá đã kết thúc',
+            auction.hasWinner
+                ? '🏆 Kết quả phiên đấu giá'
+                : 'Phiên đấu giá kết thúc — Chưa có người thắng',
+            textAlign: TextAlign.center,
             style: AppTypography.bodyMedium.copyWith(
-              color: AppColors.textMuted,
+              color: auction.hasWinner
+                  ? AppColors.pineDeep
+                  : AppColors.textCharcoal,
               fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            auction.isEndedNoBid
-                ? 'Chưa có lượt trả giá • Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}'
-                : 'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
-            textAlign: TextAlign.center,
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.pineDeep,
-              fontWeight: FontWeight.w700,
+          const SizedBox(height: 6),
+          if (auction.hasWinner) ...[
+            if (winnerLabel != null && winnerLabel.isNotEmpty)
+              Text(
+                'Người thắng cuộc: $winnerLabel',
+                textAlign: TextAlign.center,
+                style: AppTypography.bodySmall.copyWith(
+                  color: AppColors.textCharcoal,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            const SizedBox(height: 2),
+            Text(
+              'Giá chốt cuối cùng: ${VndFormatter.format(auction.effectiveFinalPrice)}',
+              textAlign: TextAlign.center,
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.priceCrimson,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ] else
+            Text(
+              'Chưa có lượt trả giá hợp lệ • Giá khởi điểm: ${VndFormatter.format(auction.startingPrice)}',
+              textAlign: TextAlign.center,
+              style: AppTypography.bodySmall.copyWith(
+                color: AppColors.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              key: const Key('btn_spectator_explore_other_auctions'),
+              onPressed: () => context.go(AppRoutes.auctions),
+              icon: const Icon(Icons.gavel_rounded, size: 18),
+              label: const Text(
+                'Khám phá phiên khác',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.pineDeep,
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+              ),
             ),
           ),
         ],
