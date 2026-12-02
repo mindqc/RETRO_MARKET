@@ -137,6 +137,119 @@ class EngagementChatAndAuditSeeder extends Seeder
             ]
         );
 
+        // Seed 2 real conversations for demo account 23520310@gmail.com (Nguyễn Minh Đức)
+        if ($demoUser) {
+            // Conversation 1: Nguyễn Minh Đức <-> Tiệm Đồ Si Nhà Gấu
+            [$demoU1A, $demoU2A] = Conversation::normalizeParticipants($demoUser->id, $sellerA->id);
+
+            $demoConvGau = Conversation::updateOrCreate(
+                ['user_one_id' => $demoU1A, 'user_two_id' => $demoU2A],
+                [
+                    'context_product_id' => $prd1->id,
+                    'context_order_id' => null,
+                    'last_message_preview' => 'Tiệm đã giặt hấp thơm sạch và kiểm tra kỹ khuy cổ tay rồi ạ, bạn cần xem thêm số đo vai thì nhắn tiệm gửi ngay nha!',
+                    'last_message_at' => (clone $now)->subMinutes(12),
+                ]
+            );
+
+            Message::firstOrCreate(
+                [
+                    'conversation_id' => $demoConvGau->id,
+                    'sender_id' => $demoUser->id,
+                    'message_text' => 'Chào Tiệm Đồ Si Nhà Gấu, mẫu áo măng tô dạ Tweed Burberrys 90s này còn sẵn không ạ? Mình cao 1m72 nặng 65kg mặc vừa form không shop?',
+                ],
+                [
+                    'attached_product_id' => $prd1->id,
+                    'is_read' => true,
+                    'read_at' => (clone $now)->subMinutes(40),
+                    'created_at' => (clone $now)->subMinutes(45),
+                ]
+            );
+
+            Message::firstOrCreate(
+                [
+                    'conversation_id' => $demoConvGau->id,
+                    'sender_id' => $sellerA->id,
+                    'message_text' => 'Chào Minh Đức nhé! Áo vẫn còn sẵn 1 chiếc duy nhất tại tiệm ạ. Dáng 1m72 65kg mặc lên rất chuẩn form retro hơi rộng nhẹ cực kỳ lịch sự luôn.',
+                ],
+                [
+                    'attached_product_id' => null,
+                    'is_read' => true,
+                    'read_at' => (clone $now)->subMinutes(30),
+                    'created_at' => (clone $now)->subMinutes(38),
+                ]
+            );
+
+            Message::firstOrCreate(
+                [
+                    'conversation_id' => $demoConvGau->id,
+                    'sender_id' => $sellerA->id,
+                    'message_text' => 'Tiệm đã giặt hấp thơm sạch và kiểm tra kỹ khuy cổ tay rồi ạ, bạn cần xem thêm số đo vai thì nhắn tiệm gửi ngay nha!',
+                ],
+                [
+                    'attached_product_id' => null,
+                    'is_read' => false,
+                    'read_at' => null,
+                    'created_at' => (clone $now)->subMinutes(12),
+                ]
+            );
+
+            // Conversation 2: Nguyễn Minh Đức <-> Sài Gòn Retro Lab
+            [$demoU1B, $demoU2B] = Conversation::normalizeParticipants($demoUser->id, $sellerB->id);
+
+            $demoConvRetroLab = Conversation::updateOrCreate(
+                ['user_one_id' => $demoU1B, 'user_two_id' => $demoU2B],
+                [
+                    'context_product_id' => $prd3->id,
+                    'context_order_id' => null,
+                    'last_message_preview' => 'Tuyệt vời quá, cảm ơn shop đã tư vấn kỹ! Tối nay mình ghé đặt đơn qua Escrow nhé.',
+                    'last_message_at' => (clone $now)->subHours(3)->subMinutes(20),
+                ]
+            );
+
+            Message::firstOrCreate(
+                [
+                    'conversation_id' => $demoConvRetroLab->id,
+                    'sender_id' => $demoUser->id,
+                    'message_text' => 'Chào Sài Gòn Retro Lab, chiếc đồng hồ Casio A168W vỏ vàng kim còn giữ đèn nền Illuminator sáng rõ không shop?',
+                ],
+                [
+                    'attached_product_id' => $prd3->id,
+                    'is_read' => true,
+                    'read_at' => (clone $now)->subHours(3)->subMinutes(50),
+                    'created_at' => (clone $now)->subHours(4),
+                ]
+            );
+
+            Message::firstOrCreate(
+                [
+                    'conversation_id' => $demoConvRetroLab->id,
+                    'sender_id' => $sellerB->id,
+                    'message_text' => 'Chào bạn, đèn nền xanh ngọc sáng nét và tất cả các nút bấm đều nảy êm ạ. Tiệm vừa thay pin mới chạy chuẩn giờ.',
+                ],
+                [
+                    'attached_product_id' => null,
+                    'is_read' => true,
+                    'read_at' => (clone $now)->subHours(3)->subMinutes(30),
+                    'created_at' => (clone $now)->subHours(3)->subMinutes(40),
+                ]
+            );
+
+            Message::firstOrCreate(
+                [
+                    'conversation_id' => $demoConvRetroLab->id,
+                    'sender_id' => $demoUser->id,
+                    'message_text' => 'Tuyệt vời quá, cảm ơn shop đã tư vấn kỹ! Tối nay mình ghé đặt đơn qua Escrow nhé.',
+                ],
+                [
+                    'attached_product_id' => null,
+                    'is_read' => true,
+                    'read_at' => (clone $now)->subHours(3)->subMinutes(10),
+                    'created_at' => (clone $now)->subHours(3)->subMinutes(20),
+                ]
+            );
+        }
+
         // -------------------------------------------------------------------------
         // 4. NOTIFICATIONS
         // -------------------------------------------------------------------------

@@ -146,7 +146,7 @@ class AuctionController extends Controller
     }
 
     /**
-     * Build a consistent auction room payload with UTC timestamps and role-scoped order visibility.
+     * Build a consistent auction room payload with ISO-8601 app-timezone timestamps and role-scoped order visibility.
      */
     protected function buildRoomPayload(array $room, ?User $viewer): array
     {
@@ -158,7 +158,7 @@ class AuctionController extends Controller
         $isStaff = ($viewer !== null && $viewer->isInternalStaff());
         $canViewOrder = $room['is_owner'] || $isWinner || $isStaff;
 
-        $now = Carbon::now();
+        $now = now();
         $order = null;
         if ($canViewOrder) {
             $order = $auction->relationLoaded('order') ? $auction->order : $auction->order()->first();
@@ -255,7 +255,7 @@ class AuctionController extends Controller
         $result = $this->lifecycleService->closeEarlyBySeller($request->user(), $id);
         $auction = $result['auction'];
         $order = $result['order'];
-        $now = Carbon::now();
+        $now = now();
         $statusVal = $auction->status instanceof AuctionStatus ? $auction->status->value : (string) $auction->status;
         $orderStatus = $order
             ? ($order->order_status?->value ?? (string) $order->order_status)

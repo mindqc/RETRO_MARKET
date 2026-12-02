@@ -155,6 +155,8 @@ class _RegressionEngagementRepository extends CommunicationEngagementRepository 
   bool failCalls = false;
   List<NotificationItemModel> stubNotifications = [];
 
+  List<ConversationModel> stubConversations = [];
+
   @override
   Future<PaginatedResponse<ConversationModel>> fetchConversations({
     int page = 1,
@@ -162,12 +164,12 @@ class _RegressionEngagementRepository extends CommunicationEngagementRepository 
     int? currentUserId,
   }) async {
     if (failCalls) throw Exception('Offline');
-    return const PaginatedResponse<ConversationModel>(
-      items: [],
+    return PaginatedResponse<ConversationModel>(
+      items: stubConversations,
       meta: PaginationMeta(
         currentPage: 1,
         perPage: 15,
-        total: 0,
+        total: stubConversations.length,
         lastPage: 1,
         hasMorePages: false,
       ),
@@ -354,23 +356,41 @@ void main() {
       expect(vm.filteredNotifications.first.id, equals(2));
     });
 
-    test('ChatViewModel demo report succeeds without block and syncs inbox when blocked', () async {
-      final repo = _RegressionEngagementRepository()..failCalls = true;
+    test('ChatViewModel uses API conversations only (no fake fallback) and syncs block state', () async {
+      final offlineRepo = _RegressionEngagementRepository()..failCalls = true;
+      final offlineVm = ChatViewModel(
+        repository: offlineRepo,
+        currentUserId: 1,
+        enablePolling: false,
+      );
+      addTearDown(offlineVm.dispose);
+
+      await offlineVm.loadInbox();
+      expect(offlineVm.conversations, isEmpty);
+      expect(offlineVm.isError, isTrue);
+
+      final repo = _RegressionEngagementRepository()
+        ..stubConversations = const [
+          ConversationModel(
+            id: 12,
+            partnerId: 501,
+            partnerName: 'Tiệm Đồ Si Nhà Gấu',
+          ),
+        ];
       final vm = ChatViewModel(
         repository: repo,
         currentUserId: 1,
         enablePolling: false,
-        enableDemoFallback: true,
       );
       addTearDown(vm.dispose);
 
       await vm.loadInbox();
-      expect(vm.conversations, isNotEmpty);
+      expect(vm.conversations.length, equals(1));
       final targetConvId = vm.conversations.first.id;
 
       await vm.enterChatRoom(targetConvId);
 
-      // Report without blocking must succeed in demo mode
+      // Report without blocking must succeed without locking room
       final reportOnly = await vm.reportViolation(
         conversationId: targetConvId,
         reasonCategory: 'SPAM',

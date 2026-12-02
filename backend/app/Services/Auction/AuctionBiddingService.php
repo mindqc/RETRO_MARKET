@@ -45,7 +45,7 @@ class AuctionBiddingService
             }
 
             // 2. Real-time server state & clock verification (BR-AU-01)
-            $now = Carbon::now();
+            $now = now();
             $startsAt = $auction->auction_starts_at;
             $endsAt = $auction->auction_ends_at;
             $status = $auction->status instanceof AuctionStatus

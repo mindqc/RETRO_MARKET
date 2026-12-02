@@ -10,11 +10,12 @@ class OrderResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $nowUtc = Carbon::now('UTC');
+        $appTz = (string) (config('app.timezone') ?: 'Asia/Ho_Chi_Minh');
+        $now = now();
         $orderStatus = $this->order_status?->value ?? (string) $this->order_status;
-        $paymentDeadline = $this->payment_expires_at?->copy()->utc()->toIso8601String();
+        $paymentDeadline = $this->payment_expires_at?->copy()->setTimezone($appTz)->toIso8601String();
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $this->payment_expires_at !== null)
-            ? max(0, $this->payment_expires_at->copy()->utc()->getTimestamp() - $nowUtc->getTimestamp())
+            ? max(0, $this->payment_expires_at->getTimestamp() - $now->getTimestamp())
             : 0;
         $isAuctionOrder = $this->order_source === 'AUCTION';
 

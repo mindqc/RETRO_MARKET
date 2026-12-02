@@ -1159,14 +1159,21 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
       final conv = await repo.startOrGetConversation(
         recipientId: seller.id,
         contextProductId: product.id,
+        currentUserId: authVM.currentUser?.id,
       );
       if (context.mounted) {
         context.push(AppRoutes.chatRoomPath(conv.id), extra: productContext);
       }
     } catch (_) {
-      // Demo-compatible fallback when backend is offline
       if (context.mounted) {
-        context.push(AppRoutes.chatRoomPath(101), extra: productContext);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Không thể mở cuộc trò chuyện lúc này. Vui lòng thử lại.',
+            ),
+            backgroundColor: AppColors.statusDanger,
+          ),
+        );
       }
     }
   }

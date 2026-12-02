@@ -46,7 +46,7 @@ class AuctionQueryService
             ]);
 
         // Tab filters (use explicit ISO-8601 app timezone for PostgreSQL TIMESTAMPTZ safety)
-        $nowIso = Carbon::now()->toIso8601String();
+        $nowIso = now()->toIso8601String();
         match ($tab) {
             'ending_soon' => $query->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
                 ->where('auction_ends_at', '>', $nowIso)
@@ -172,7 +172,7 @@ class AuctionQueryService
             ? $rawAuction->status->value
             : (string) $rawAuction->status;
 
-        $now = Carbon::now();
+        $now = now();
         $rawEndsAt = $rawAuction->auction_ends_at;
 
         $isActiveAndExpired = (
@@ -242,7 +242,7 @@ class AuctionQueryService
 
         return [
             'auction' => $auction,
-            'server_time' => Carbon::now()->toIso8601String(),
+            'server_time' => now()->toIso8601String(),
             'user_participation' => $userParticipation,
             'minimum_next_bid' => (float) $minimumNextBid,
             'has_reserve_price' => $auction->reserve_price !== null,
@@ -302,7 +302,7 @@ class AuctionQueryService
      */
     protected function syncExpiredLiveAuctions(): void
     {
-        $nowIso = Carbon::now()->toIso8601String();
+        $nowIso = now()->toIso8601String();
         $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
             ->where('auction_ends_at', '<=', $nowIso)
             ->exists();
@@ -317,7 +317,7 @@ class AuctionQueryService
      */
     protected function syncOverdueAuctionOrders(): void
     {
-        $nowIso = Carbon::now()->toIso8601String();
+        $nowIso = now()->toIso8601String();
         $hasOverdue = Order::where('order_source', 'AUCTION')
             ->where('order_status', OrderStatus::PENDING_PAYMENT->value)
             ->where('payment_status', PaymentStatus::UNPAID->value)

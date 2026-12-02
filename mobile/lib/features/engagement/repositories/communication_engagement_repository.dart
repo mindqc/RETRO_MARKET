@@ -62,8 +62,18 @@ class CommunicationEngagementRepository {
       },
     );
 
-    final data = response.data?['data'] as Map<String, dynamic>? ?? {};
-    return ConversationModel.fromJson(data, currentUserId: currentUserId);
+    final rawData = response.data?['data'];
+    final data = rawData is Map<String, dynamic>
+        ? rawData
+        : (rawData is Map ? Map<String, dynamic>.from(rawData) : <String, dynamic>{});
+    final conversation = ConversationModel.fromJson(
+      data,
+      currentUserId: currentUserId,
+    );
+    if (conversation.id <= 0) {
+      throw Exception('Không nhận được mã cuộc trò chuyện hợp lệ từ máy chủ.');
+    }
+    return conversation;
   }
 
   /// Incremental short-polling of conversation messages (ADR-08 / M-CM-02)

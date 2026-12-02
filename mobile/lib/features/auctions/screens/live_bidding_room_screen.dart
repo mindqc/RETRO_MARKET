@@ -429,18 +429,26 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
 
     try {
+      final authVM = ref.read(authViewModelProvider);
       final repo = ref.read(communicationEngagementRepositoryProvider);
       final conv = await repo.startOrGetConversation(
         recipientId: auction.sellerId,
         contextProductId: auction.productId,
+        currentUserId: authVM.currentUser?.id,
       );
       if (context.mounted) {
         context.push(AppRoutes.chatRoomPath(conv.id), extra: productContext);
       }
     } catch (_) {
-      // Demo-compatible fallback when backend is offline
       if (context.mounted) {
-        context.push(AppRoutes.chatRoomPath(101), extra: productContext);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Không thể mở cuộc trò chuyện lúc này. Vui lòng thử lại.',
+            ),
+            backgroundColor: AppColors.statusDanger,
+          ),
+        );
       }
     }
   }

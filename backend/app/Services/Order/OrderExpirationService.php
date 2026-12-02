@@ -120,10 +120,10 @@ class OrderExpirationService
      */
     public function expireOverdueUnpaidOrders(?User $triggeredBy = null): array
     {
-        $now = Carbon::now();
+        $nowIso = now()->toIso8601String();
         $dueOrderIds = Order::where('order_status', OrderStatus::PENDING_PAYMENT)
             ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', $now)
+            ->where('payment_expires_at', '<=', $nowIso)
             ->pluck('id')
             ->toArray();
 

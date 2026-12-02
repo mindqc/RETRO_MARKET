@@ -183,7 +183,7 @@ class PlatformConfigService
     public function getPublicBootstrapConfig(): array
     {
         return [
-            'server_time' => Carbon::now('UTC')->toIso8601String(),
+            'server_time' => now()->toIso8601String(),
             'demo_mode' => $this->isDemoMode(),
             'protection_fee_rate' => $this->protectionFeeRate(),
             'protection_fixed_fee' => $this->protectionFixedFee(),

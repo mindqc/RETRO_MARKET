@@ -61,15 +61,19 @@ class Auction extends Model
 
     /**
      * Always persist timestamps with an explicit timezone offset so PostgreSQL TIMESTAMPTZ
-     * stores the exact instant regardless of the database session timezone.
+     * stores the exact instant matching app timezone (e.g., +07:00).
      */
     public function fromDateTime($value)
     {
-        return empty($value)
-            ? $value
-            : Carbon::instance($this->asDateTime($value))
-                ->setTimezone(config('app.timezone', 'Asia/Ho_Chi_Minh'))
-                ->toIso8601String();
+        if (empty($value)) {
+            return $value;
+        }
+
+        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+
+        return Carbon::instance($this->asDateTime($value))
+            ->setTimezone($tz)
+            ->toIso8601String();
     }
 
     /**
@@ -77,8 +81,10 @@ class Auction extends Model
      */
     protected function serializeDate(DateTimeInterface $date): string
     {
+        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+
         return Carbon::instance($date)
-            ->setTimezone(config('app.timezone', 'Asia/Ho_Chi_Minh'))
+            ->setTimezone($tz)
             ->toIso8601String();
     }
 

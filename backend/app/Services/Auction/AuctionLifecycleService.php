@@ -45,7 +45,7 @@ class AuctionLifecycleService
 
     /**
      * Create a new live/active auction directly from POST /api/v1/auctions.
-     * Persists status = ACTIVE, current_highest_bid = starting_price, valid UTC end_time
+     * Persists status = ACTIVE, current_highest_bid = starting_price, valid app-timezone end_time
      * (supporting short demo durations such as 2-5 minutes), and full product + images so
      * bidding, 30s anti-sniping, auto-settlement, order creation, and notifications work identically.
      *
@@ -55,7 +55,7 @@ class AuctionLifecycleService
     public function createAuction(User $seller, array $data, array $uploadedImages = []): Auction
     {
         return DB::transaction(function () use ($seller, $data, $uploadedImages) {
-            $nowUtc = Carbon::now();
+            $now = now();
             $startingPrice = max(1000.00, round((float) $data['starting_price'], 2));
             $minIncrement = ! empty($data['min_bid_increment'])
                 ? max(1000.00, round((float) $data['min_bid_increment'], 2))
@@ -90,7 +90,7 @@ class AuctionLifecycleService
                     'price' => $startingPrice,
                     'total_quantity' => 1,
                     'available_quantity' => 1,
-                    'approved_at' => $product->approved_at ?? $nowUtc,
+                    'approved_at' => $product->approved_at ?? $now,
                 ]);
             } else {
                 $title = trim((string) ($data['title'] ?? ''));
@@ -139,7 +139,7 @@ class AuctionLifecycleService
                     'verification_level' => 'UNVERIFIED',
                     'status' => ProductStatus::APPROVED,
                     'favorite_count' => 0,
-                    'approved_at' => $nowUtc,
+                    'approved_at' => $now,
                 ]);
 
                 // Store uploaded images + valid URLs (with fallback vintage image so room always renders cleanly)
@@ -184,24 +184,25 @@ class AuctionLifecycleService
             }
 
             // Always open immediately as ACTIVE so bidding, anti-sniping & auto-settlement run uniformly
-            $startsAtUtc = $nowUtc->copy();
-            $endsAtUtc = null;
+            $appTz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+            $startsAt = $now->copy();
+            $endsAt = null;
 
             if (! empty($data['duration_minutes']) && (int) $data['duration_minutes'] > 0) {
                 $durationMinutes = max(1, min(10080, (int) $data['duration_minutes']));
-                $endsAtUtc = $startsAtUtc->copy()->addMinutes($durationMinutes);
+                $endsAt = $startsAt->copy()->addMinutes($durationMinutes);
             } else {
                 $rawEnd = $data['end_time'] ?? $data['auction_ends_at'] ?? null;
                 if (! empty($rawEnd)) {
-                    $parsedEnd = Carbon::parse($rawEnd)->setTimezone(config('app.timezone', 'Asia/Ho_Chi_Minh'));
-                    if ($parsedEnd->gt($startsAtUtc)) {
-                        $endsAtUtc = $parsedEnd;
+                    $parsedEnd = Carbon::parse($rawEnd, $appTz)->setTimezone($appTz);
+                    if ($parsedEnd->gt($startsAt)) {
+                        $endsAt = $parsedEnd;
                     }
                 }
             }
 
-            if ($endsAtUtc === null || $endsAtUtc->lte($startsAtUtc)) {
-                $endsAtUtc = $startsAtUtc->copy()->addMinutes(5);
+            if ($endsAt === null || $endsAt->lte($startsAt)) {
+                $endsAt = $startsAt->copy()->addMinutes(5);
             }
 
             $session = ! empty($data['session_id'])
@@ -227,8 +228,8 @@ class AuctionLifecycleService
                 'winner_id' => null,
                 'bid_count' => 0,
                 'watch_count' => 0,
-                'auction_starts_at' => $startsAtUtc,
-                'auction_ends_at' => $endsAtUtc,
+                'auction_starts_at' => $startsAt,
+                'auction_ends_at' => $endsAt,
                 'extended_count' => 0,
                 'closed_early_by_seller' => false,
                 'status' => AuctionStatus::ACTIVE,
@@ -247,7 +248,7 @@ class AuctionLifecycleService
                     'product_id' => $product->id,
                     'starting_price' => $startingPrice,
                     'status' => AuctionStatus::ACTIVE->value,
-                    'auction_ends_at' => $endsAtUtc->toIso8601String(),
+                    'auction_ends_at' => $endsAt->toIso8601String(),
                 ]
             );
 
@@ -287,9 +288,9 @@ class AuctionLifecycleService
                 : (string) $auction->status;
 
             // Rule BR-AU-05: Must be LIVE/ACTIVE, not expired, have bids, and highest bid >= reserve_price (or starting_price)
-            $nowUtc = Carbon::now();
-            $endsAtUtc = $auction->auction_ends_at;
-            $isLive = (in_array($status, ['LIVE', 'ACTIVE'], true) && $endsAtUtc !== null && $nowUtc->lt($endsAtUtc));
+            $now = now();
+            $endsAt = $auction->auction_ends_at;
+            $isLive = (in_array($status, ['LIVE', 'ACTIVE'], true) && $endsAt !== null && $now->lt($endsAt));
             $hasBids = ((int) $auction->bid_count > 0 && $auction->leading_bidder_id !== null);
             $targetFloor = (float) ($auction->reserve_price ?? $auction->starting_price);
             $reserveMet = ((float) $auction->current_highest_bid >= $targetFloor);
@@ -336,7 +337,7 @@ class AuctionLifecycleService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $nowUtc = Carbon::now();
+            $now = now();
 
             // Idempotency: Return existing order if already generated
             $existingOrder = Order::with(['items', 'payments'])->where('auction_id', $lockedAuction->id)->first();
@@ -348,7 +349,7 @@ class AuctionLifecycleService
                 if (in_array($currentStatus, ['LIVE', 'ACTIVE'], true)) {
                     $lockedAuction->status = AuctionStatus::ENDED;
                     $lockedAuction->winner_id = $lockedAuction->winner_id ?? $existingOrder->buyer_id;
-                    $lockedAuction->closed_at = $lockedAuction->closed_at ?? $nowUtc;
+                    $lockedAuction->closed_at = $lockedAuction->closed_at ?? $now;
                     $lockedAuction->save();
                 }
 
@@ -380,7 +381,7 @@ class AuctionLifecycleService
             // 1. Mark Auction as ENDED and persist immediately
             $lockedAuction->status = AuctionStatus::ENDED;
             $lockedAuction->winner_id = (int) $winnerId;
-            $lockedAuction->closed_at = $lockedAuction->closed_at ?? $nowUtc;
+            $lockedAuction->closed_at = $lockedAuction->closed_at ?? $now;
             $lockedAuction->save();
 
             // 2. Lock & mark Product as SOLD inside a nested savepoint so settlement never rolls back
@@ -415,7 +416,7 @@ class AuctionLifecycleService
                 $lockedProduct,
                 (int) $winnerId,
                 $winningPrice,
-                $nowUtc
+                $now
             );
 
             // 4. Send notifications via NotificationService (isolated in savepoint so settlement never rolls back)
@@ -442,12 +443,12 @@ class AuctionLifecycleService
         ?Product $lockedProduct,
         int $winnerId,
         float $winningPrice,
-        Carbon $nowUtc
+        Carbon $now
     ): ?Order {
         $feeCalc = $this->resolveOrderFeesWithFallback($winningPrice);
         $addressSnapshot = $this->resolveWinnerAddressSnapshot($winnerId);
         $windowSeconds = $this->resolvePaymentWindowSecondsWithFallback();
-        $paymentExpiresAt = $nowUtc->copy()->addSeconds($windowSeconds);
+        $paymentExpiresAt = $now->copy()->addSeconds($windowSeconds);
 
         try {
             return DB::transaction(function () use (
@@ -698,7 +699,7 @@ class AuctionLifecycleService
     }
 
     /**
-     * Idempotently finalize a single expired LIVE/ACTIVE auction on demand with pessimistic row-locking and UTC checks.
+     * Idempotently finalize a single expired LIVE/ACTIVE auction on demand with pessimistic row-locking.
      */
     public function finalizeIfExpired(int $auctionId, ?User $triggeredBy = null): ?Auction
     {
@@ -710,13 +711,13 @@ class AuctionLifecycleService
         $preStatus = $precheck->status instanceof AuctionStatus
             ? $precheck->status->value
             : (string) $precheck->status;
-        $preEndsAtUtc = $precheck->auction_ends_at;
-        $preNowUtc = Carbon::now();
+        $preEndsAt = $precheck->auction_ends_at;
+        $preNow = now();
 
         $needsSettlement = (
             in_array($preStatus, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true)
-            && $preEndsAtUtc !== null
-            && $preNowUtc->gte($preEndsAtUtc)
+            && $preEndsAt !== null
+            && $preNow->gte($preEndsAt)
         );
         $needsOrderRecovery = (
             $preStatus === AuctionStatus::ENDED->value
@@ -739,8 +740,8 @@ class AuctionLifecycleService
                 return null;
             }
 
-            $nowUtc = Carbon::now();
-            $endsAtUtc = $auction->auction_ends_at;
+            $now = now();
+            $endsAt = $auction->auction_ends_at;
             $status = $auction->status instanceof AuctionStatus
                 ? $auction->status->value
                 : (string) $auction->status;
@@ -757,7 +758,7 @@ class AuctionLifecycleService
             }
 
             $isActiveStatus = in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true);
-            if (! $isActiveStatus || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
+            if (! $isActiveStatus || ! $endsAt || $now->lt($endsAt)) {
                 return $auction;
             }
 
@@ -776,7 +777,7 @@ class AuctionLifecycleService
             }
 
             $auction->status = AuctionStatus::UNSOLD;
-            $auction->closed_at = $nowUtc;
+            $auction->closed_at = $now;
             $auction->save();
 
             try {
@@ -872,17 +873,17 @@ class AuctionLifecycleService
             ]);
 
             // Determine schedule in app timezone
-            $appTz = config('app.timezone', 'Asia/Ho_Chi_Minh');
-            $nowUtc = Carbon::now();
+            $appTz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+            $now = now();
             $startsAt = !empty($data['auction_starts_at'])
-                ? Carbon::parse($data['auction_starts_at'])->setTimezone($appTz)
-                : ($session?->starts_at?->copy()->setTimezone($appTz) ?? $nowUtc);
+                ? Carbon::parse($data['auction_starts_at'], $appTz)->setTimezone($appTz)
+                : ($session?->starts_at?->copy()->setTimezone($appTz) ?? $now);
 
             $endsAt = !empty($data['auction_ends_at'])
-                ? Carbon::parse($data['auction_ends_at'])->setTimezone($appTz)
-                : ($session?->ends_at?->copy()->setTimezone($appTz) ?? $nowUtc->copy()->addHours(24));
+                ? Carbon::parse($data['auction_ends_at'], $appTz)->setTimezone($appTz)
+                : ($session?->ends_at?->copy()->setTimezone($appTz) ?? $now->copy()->addHours(24));
 
-            $newStatus = ($nowUtc->gte($startsAt) && $nowUtc->lt($endsAt))
+            $newStatus = ($now->gte($startsAt) && $now->lt($endsAt))
                 ? AuctionStatus::ACTIVE
                 : AuctionStatus::SCHEDULED;
 
@@ -933,7 +934,7 @@ class AuctionLifecycleService
      */
     public function openDueScheduledAuctions(?User $triggeredBy = null): array
     {
-        $nowIso = Carbon::now()->toIso8601String();
+        $nowIso = now()->toIso8601String();
         $dueAuctionIds = Auction::where('status', AuctionStatus::SCHEDULED->value)
             ->where('auction_starts_at', '<=', $nowIso)
             ->pluck('id')
@@ -953,13 +954,13 @@ class AuctionLifecycleService
                     return;
                 }
 
-                $nowUtc = Carbon::now();
-                $startsAtUtc = $auction->auction_starts_at;
+                $now = now();
+                $startsAt = $auction->auction_starts_at;
                 $status = $auction->status instanceof AuctionStatus
                     ? $auction->status->value
                     : (string) $auction->status;
 
-                if ($status !== 'SCHEDULED' || ! $startsAtUtc || $nowUtc->lt($startsAtUtc)) {
+                if ($status !== 'SCHEDULED' || ! $startsAt || $now->lt($startsAt)) {
                     return;
                 }
 
@@ -1001,11 +1002,11 @@ class AuctionLifecycleService
     }
 
     /**
-     * Batch close live/active auctions that have reached auction_ends_at (UTC + FOR UPDATE SKIP LOCKED).
+     * Batch close live/active auctions that have reached auction_ends_at (FOR UPDATE SKIP LOCKED).
      */
     public function closeExpiredLiveAuctions(?User $triggeredBy = null): array
     {
-        $nowIso = Carbon::now()->toIso8601String();
+        $nowIso = now()->toIso8601String();
         $expiredAuctionIds = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
             ->where('auction_ends_at', '<=', $nowIso)
             ->pluck('id')
@@ -1026,14 +1027,14 @@ class AuctionLifecycleService
                     return;
                 }
 
-                $nowUtc = Carbon::now();
-                $endsAtUtc = $auction->auction_ends_at;
+                $now = now();
+                $endsAt = $auction->auction_ends_at;
                 $status = $auction->status instanceof AuctionStatus
                     ? $auction->status->value
                     : (string) $auction->status;
 
                 $isActiveStatus = in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true);
-                if (! $isActiveStatus || ! $endsAtUtc || $nowUtc->lt($endsAtUtc)) {
+                if (! $isActiveStatus || ! $endsAt || $now->lt($endsAt)) {
                     return;
                 }
 
@@ -1050,7 +1051,7 @@ class AuctionLifecycleService
                     $completedIds[] = $auction->id;
                 } else {
                     $auction->status = AuctionStatus::UNSOLD;
-                    $auction->closed_at = $nowUtc;
+                    $auction->closed_at = $now;
                     $auction->save();
 
                     try {
@@ -1179,11 +1180,11 @@ class AuctionLifecycleService
 
             $oldStatus = $auction->status->value;
 
-            $nowUtc = Carbon::now();
+            $now = now();
             $auction->update([
                 'status' => AuctionStatus::CANCELLED,
                 'cancel_reason' => $reason,
-                'closed_at' => $nowUtc,
+                'closed_at' => $now,
             ]);
 
             // Restore product to APPROVED so it's not permanently stuck
@@ -1202,7 +1203,7 @@ class AuctionLifecycleService
                 targetId: $auction->id,
                 reason: $reason,
                 oldValues: ['status' => $oldStatus],
-                newValues: ['status' => 'CANCELLED', 'closed_at' => $nowUtc->toIso8601String()],
+                newValues: ['status' => 'CANCELLED', 'closed_at' => $now->toIso8601String()],
                 ipAddress: request()?->ip() ?? '127.0.0.1'
             );
 

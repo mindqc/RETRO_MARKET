@@ -328,7 +328,6 @@ void main() {
         repository: repo,
         currentUserId: 999,
         enablePolling: false,
-        enableDemoFallback: true,
       );
       addTearDown(vm.dispose);
 
@@ -469,7 +468,6 @@ void main() {
                 repository: repo,
                 currentUserId: 999,
                 enablePolling: false,
-                enableDemoFallback: true,
               ),
             ),
           ],

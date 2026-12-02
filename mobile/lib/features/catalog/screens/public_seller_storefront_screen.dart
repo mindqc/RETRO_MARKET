@@ -13,6 +13,8 @@ import '../../../core/widgets/retro_product_card.dart';
 import '../../../core/widgets/retro_shop_avatar.dart';
 import '../../../core/widgets/seasonal_decor_overlay.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
+import '../../engagement/repositories/communication_engagement_repository.dart';
 import '../models/product_summary_model.dart';
 import '../models/review_item_model.dart';
 import '../models/seller_public_profile_model.dart';
@@ -37,6 +39,7 @@ class _PublicSellerStorefrontScreenState
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   bool _showSoldOutSection = false;
+  bool _isOpeningChat = false;
 
   @override
   void initState() {
@@ -66,6 +69,57 @@ class _PublicSellerStorefrontScreenState
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openChatWithSeller(
+    BuildContext context,
+    SellerPublicProfileModel seller,
+    SellerStorefrontViewModel viewModel,
+  ) async {
+    if (_isOpeningChat) return;
+
+    if (seller.isOwner) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đây là gian hàng của bạn, không thể tự nhắn tin.'),
+          backgroundColor: AppColors.statusDanger,
+        ),
+      );
+      return;
+    }
+
+    final authVM = ref.read(authViewModelProvider);
+    if (!authVM.isAuthenticated) {
+      viewModel.showGuestLoginPrompt(context);
+      return;
+    }
+
+    setState(() => _isOpeningChat = true);
+    try {
+      final repo = ref.read(communicationEngagementRepositoryProvider);
+      final conv = await repo.startOrGetConversation(
+        recipientId: seller.userId,
+        currentUserId: authVM.currentUser?.id,
+      );
+      if (context.mounted) {
+        context.push(AppRoutes.chatRoomPath(conv.id));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Không thể mở cuộc trò chuyện lúc này. Vui lòng thử lại.',
+            ),
+            backgroundColor: AppColors.statusDanger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningChat = false);
+      }
+    }
   }
 
   @override
@@ -276,7 +330,50 @@ class _PublicSellerStorefrontScreenState
                                 ),
                               ),
                             ),
-                            if (!seller.isOwner)
+                            if (!seller.isOwner) ...[
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(
+                                    color: Colors.white70,
+                                    width: 1.2,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: const StadiumBorder(),
+                                ),
+                                onPressed: _isOpeningChat
+                                    ? null
+                                    : () => _openChatWithSeller(
+                                        context,
+                                        seller,
+                                        viewModel,
+                                      ),
+                                icon: _isOpeningChat
+                                    ? const SizedBox(
+                                        width: 13,
+                                        height: 13,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.chat_bubble_outline_rounded,
+                                        size: 14,
+                                      ),
+                                label: const Text(
+                                  'Nhắn tin',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
                               ElevatedButton(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: seller.isFollowing
@@ -287,7 +384,7 @@ class _PublicSellerStorefrontScreenState
                                       : Colors.white,
                                   visualDensity: VisualDensity.compact,
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
+                                    horizontal: 14,
                                     vertical: 8,
                                   ),
                                   shape: const StadiumBorder(),
@@ -302,7 +399,8 @@ class _PublicSellerStorefrontScreenState
                                     fontSize: 12,
                                   ),
                                 ),
-                              )
+                              ),
+                            ]
                             else
                               Container(
                                 padding: const EdgeInsets.symmetric(

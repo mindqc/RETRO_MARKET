@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -443,12 +442,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         if (seenIds.add(order.id)) merged.add(order);
       }
     } catch (_) {
-      // Offline or demo mode falls back smoothly to demoBuyerOrders below
-    }
-
-    final demoOrders = ref.read(retroDemoStoreProvider).demoBuyerOrders;
-    for (final order in demoOrders) {
-      if (seenIds.add(order.id)) merged.add(order);
+      // Return empty list if orders cannot be fetched from backend
     }
 
     // Prioritize orders from the current chat conversation's shop/seller
