@@ -54,6 +54,13 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   bool _showExtensionPopup = false;
   Timer? _extensionPopupTimer;
 
+  // Dismissible leading banner state (resets if user loses lead and regains it)
+  bool _isLeadingBannerDismissed = false;
+  bool _wasLeading = false;
+
+  // Collapsible live bid history (shows top 3 by default when > 3 bids)
+  bool _isBidHistoryExpanded = false;
+
   // 2-step quick-bid selection: 1 (+1x), 2 (+2x), 3 (+3x), or null
   int? _selectedQuickBidStep;
 
@@ -602,6 +609,15 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
 
     final auction = vm.auction!;
 
+    final isCurrentlyLeading = auction.isLive && auction.isLeading;
+    if (!isCurrentlyLeading && _wasLeading) {
+      _wasLeading = false;
+      _isLeadingBannerDismissed = false;
+    } else if (isCurrentlyLeading && !_wasLeading) {
+      _wasLeading = true;
+      _isLeadingBannerDismissed = false;
+    }
+
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
       appBar: AppBar(
@@ -661,6 +677,8 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (isCurrentlyLeading && !_isLeadingBannerDismissed)
+                          _buildLeadingBanner(),
                         _buildCountdownStage(vm, auction),
                         if (auction.isCompleted) ...[
                           const SizedBox(height: 14),
@@ -759,6 +777,56 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildLeadingBanner() {
+    return Container(
+      key: const Key('leading_bidder_banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+      decoration: BoxDecoration(
+        color: AppColors.verifiedLeafBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.verifiedLeaf),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.workspace_premium_rounded,
+            size: 17,
+            color: AppColors.verifiedLeaf,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Bạn đang là người dẫn đầu phiên đấu giá này!',
+              style: AppTypography.bodySmall.copyWith(
+                color: AppColors.verifiedLeaf,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          IconButton(
+            key: const Key('btn_dismiss_leading_banner'),
+            icon: const Icon(
+              Icons.close,
+              size: 18,
+              color: AppColors.verifiedLeaf,
+            ),
+            tooltip: 'Đóng thông báo',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              setState(() {
+                _isLeadingBannerDismissed = true;
+              });
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1281,43 +1349,29 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             ),
           ],
           const SizedBox(height: 14),
-          if (auction.isLive && (auction.isLeading || auction.isOutbid)) ...[
+          if (auction.isLive && auction.isOutbid) ...[
             Container(
               width: double.infinity,
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: auction.isLeading
-                    ? AppColors.verifiedLeafBg
-                    : AppColors.priceCrimsonSoft,
+                color: AppColors.priceCrimsonSoft,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: auction.isLeading
-                      ? AppColors.verifiedLeaf
-                      : AppColors.priceCrimsonBorder,
-                ),
+                border: Border.all(color: AppColors.priceCrimsonBorder),
               ),
               child: Row(
                 children: [
-                  Icon(
-                    auction.isLeading
-                        ? Icons.workspace_premium_rounded
-                        : Icons.trending_up_rounded,
+                  const Icon(
+                    Icons.trending_up_rounded,
                     size: 18,
-                    color: auction.isLeading
-                        ? AppColors.verifiedLeaf
-                        : AppColors.priceCrimson,
+                    color: AppColors.priceCrimson,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      auction.isLeading
-                          ? 'Bạn đang là người dẫn đầu phiên đấu giá này!'
-                          : 'Bạn đã bị vượt giá! Đặt mức cao hơn để giành lại vị trí dẫn đầu.',
+                      'Bạn đã bị vượt giá! Đặt mức cao hơn để giành lại vị trí dẫn đầu.',
                       style: AppTypography.bodySmall.copyWith(
-                        color: auction.isLeading
-                            ? AppColors.verifiedLeaf
-                            : AppColors.priceCrimson,
+                        color: AppColors.priceCrimson,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1705,6 +1759,12 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   }
 
   Widget _buildBidHistorySection(AuctionDetailModel auction) {
+    final bids = auction.recentBids;
+    final hasMoreBids = bids.length > 3;
+    final visibleBids = hasMoreBids && !_isBidHistoryExpanded
+        ? bids.take(3).toList()
+        : bids;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1730,7 +1790,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        if (auction.recentBids.isEmpty)
+        if (bids.isEmpty)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(20),
@@ -1751,14 +1811,14 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
               ),
             ),
           )
-        else
+        else ...[
           ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: auction.recentBids.length,
+            itemCount: visibleBids.length,
             separatorBuilder: (context, index) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
-              final bid = auction.recentBids[index];
+              final bid = visibleBids[index];
               final isTop = index == 0;
               return Container(
                 padding: const EdgeInsets.symmetric(
@@ -1903,6 +1963,51 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
               );
             },
           ),
+          if (hasMoreBids) ...[
+            const SizedBox(height: 6),
+            Center(
+              child: TextButton(
+                key: const Key('btn_toggle_bid_history'),
+                onPressed: () {
+                  setState(() {
+                    _isBidHistoryExpanded = !_isBidHistoryExpanded;
+                  });
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.pineDeep,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(0, 34),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _isBidHistoryExpanded
+                          ? 'Thu gọn'
+                          : 'Xem thêm (${bids.length - 3} lượt)',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: AppColors.pineDeep,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _isBidHistoryExpanded
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 18,
+                      color: AppColors.pineDeep,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
       ],
     );
   }

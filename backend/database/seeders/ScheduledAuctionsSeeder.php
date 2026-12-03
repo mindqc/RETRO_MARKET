@@ -113,7 +113,7 @@ class ScheduledAuctionsSeeder extends Seeder
         AuctionWatch::firstOrCreate(['auction_id' => $aucWatchDemo->id, 'user_id' => $demoUser->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucWatchDemo->id, 'user_id' => $buyer2->id]);
 
-        // 2.2. AUC-2026-0001 (id = 2): Máy Ảnh Film Cơ Olympus OM-10 (+2 hours)
+        // 2.2. AUC-2026-0001 (id = 2): Máy Ảnh Film Cơ Olympus OM-10 (+15 minutes)
         $aucOlympus = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0001'],
             [
@@ -129,7 +129,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'bid_count' => 3,
                 'watch_count' => 2,
                 'auction_starts_at' => $now->copy()->subMinutes(5),
-                'auction_ends_at' => $now->copy()->addHours(2),
+                'auction_ends_at' => (clone $now)->addMinutes(15),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -151,7 +151,7 @@ class ScheduledAuctionsSeeder extends Seeder
         AuctionWatch::firstOrCreate(['auction_id' => $aucOlympus->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucOlympus->id, 'user_id' => $buyer2->id]);
 
-        // 2.3. AUC-2026-0003 (id = 3): Túi Da Bò Coach Vintage Dinky Crossbody (+6 hours)
+        // 2.3. AUC-2026-0003 (id = 3): Túi Da Bò Coach Vintage Dinky Crossbody (+30 minutes)
         $aucCoach = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0003'],
             [
@@ -167,7 +167,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'bid_count' => 1,
                 'watch_count' => 2,
                 'auction_starts_at' => $now->copy()->subMinutes(5),
-                'auction_ends_at' => $now->copy()->addHours(6),
+                'auction_ends_at' => (clone $now)->addMinutes(30),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -181,7 +181,7 @@ class ScheduledAuctionsSeeder extends Seeder
         AuctionWatch::firstOrCreate(['auction_id' => $aucCoach->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucCoach->id, 'user_id' => $buyer3->id]);
 
-        // 2.4. AUC-2026-0007 (id = 4): Áo Khoác Da Biker Vintage 80s Da Bò Nguyên Miếng Patina (+12 hours)
+        // 2.4. AUC-2026-0007 (id = 4): Áo Khoác Da Biker Vintage 80s Da Bò Nguyên Miếng Patina (+45 minutes)
         $aucBiker = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0007'],
             [
@@ -197,7 +197,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'bid_count' => 2,
                 'watch_count' => 3,
                 'auction_starts_at' => $now->copy()->subMinutes(5),
-                'auction_ends_at' => $now->copy()->addHours(12),
+                'auction_ends_at' => (clone $now)->addMinutes(45),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -216,7 +216,7 @@ class ScheduledAuctionsSeeder extends Seeder
         AuctionWatch::firstOrCreate(['auction_id' => $aucBiker->id, 'user_id' => $buyer3->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucBiker->id, 'user_id' => $demoUser->id]);
 
-        // 2.5. AUC-2026-0008 (id = 5): Máy Nghe Nhạc Sony Walkman Cassette WM-EX Cổ Điển 90s (+18 hours)
+        // 2.5. AUC-2026-0008 (id = 5): Máy Nghe Nhạc Sony Walkman Cassette WM-EX Cổ Điển 90s (+1 hour)
         $aucWalkman = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0008'],
             [
@@ -232,7 +232,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'bid_count' => 2,
                 'watch_count' => 2,
                 'auction_starts_at' => $now->copy()->subMinutes(5),
-                'auction_ends_at' => $now->copy()->addHours(18),
+                'auction_ends_at' => (clone $now)->addHours(1),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
@@ -250,7 +250,7 @@ class ScheduledAuctionsSeeder extends Seeder
         AuctionWatch::firstOrCreate(['auction_id' => $aucWalkman->id, 'user_id' => $buyer1->id]);
         AuctionWatch::firstOrCreate(['auction_id' => $aucWalkman->id, 'user_id' => $buyer3->id]);
 
-        // 2.6. AUC-2026-0009 (id = 6): Áo Len Cardigan Dệt Sợi Cổ Điển Họa Tiết Mùa Đông (+24 hours)
+        // 2.6. AUC-2026-0009 (id = 6): Áo Len Cardigan Dệt Sợi Cổ Điển Họa Tiết Mùa Đông (+2 hours)
         $aucCardigan = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0009'],
             [
@@ -266,7 +266,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'bid_count' => 2,
                 'watch_count' => 2,
                 'auction_starts_at' => $now->copy()->subMinutes(5),
-                'auction_ends_at' => $now->copy()->addHours(24),
+                'auction_ends_at' => (clone $now)->addHours(2),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,
