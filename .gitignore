@@ -57,3 +57,5 @@ backend/toArray())
 /mobile/android/.gradle/
 /mobile/ios/Flutter/ephemeral/
 /mobile/ios/Pods/
+
+ngrok.exe

@@ -1088,7 +1088,7 @@ class _CreateAuctionScreenState extends ConsumerState<CreateAuctionScreen> {
       description:
           'Đăng nhập tài khoản izithrift để mở phiên đấu giá trực tiếp trên sàn.',
       intendedTarget: const PendingNavigationTarget(
-        route: AppRoutes.createAuction,
+        route: '/auctions/create',
         returnToCaller: true,
       ),
       icon: Icons.gavel_rounded,

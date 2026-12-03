@@ -154,7 +154,7 @@ class AuctionDetailModel {
     if (normalized == 'WINNER' ||
         normalized == 'LOSER' ||
         normalized == 'SPECTATOR') {
-      return normalized;
+      return normalized ?? '';
     }
 
     final isWinner =
