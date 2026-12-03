@@ -118,8 +118,12 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
 
   String _formatMmSs(int totalSeconds) {
     final safe = totalSeconds < 0 ? 0 : totalSeconds;
-    final minutes = (safe ~/ 60).toString().padLeft(2, '0');
+    final hours = safe ~/ 3600;
+    final minutes = ((safe % 3600) ~/ 60).toString().padLeft(2, '0');
     final seconds = (safe % 60).toString().padLeft(2, '0');
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:$minutes:$seconds';
+    }
     return '$minutes:$seconds';
   }
 
@@ -222,7 +226,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         ..showSnackBar(
           const SnackBar(
             content: Text(
-              'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.',
+              'Đã quá hạn thanh toán 2 giờ. Đơn hàng đã tự động huỷ.',
             ),
             backgroundColor: AppColors.priceCrimson,
             duration: Duration(seconds: 4),
@@ -1649,9 +1653,9 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           const SizedBox(height: 6),
           _buildRuleRow(
             Icons.timer_outlined,
-            title: 'Giữ quyền mua trong 5 phút',
+            title: 'Giữ quyền mua trong 2 giờ',
             body:
-                'Người trả giá cao nhất cần hoàn tất thanh toán trong 5 phút sau khi kết thúc phiên.',
+                'Người trả giá cao nhất cần hoàn tất thanh toán trong 2 giờ sau khi kết thúc phiên.',
           ),
           const SizedBox(height: 6),
           _buildRuleRow(
@@ -2469,7 +2473,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
-                    'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.',
+                    'Đã quá hạn thanh toán 2 giờ. Đơn hàng đã tự động huỷ.',
                     textAlign: TextAlign.center,
                     style: AppTypography.bodySmall.copyWith(
                       fontWeight: FontWeight.w800,
@@ -2503,7 +2507,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
       );
     }
 
-    final effectivePaymentSec = remainingPaymentSeconds ?? 300;
+    final effectivePaymentSec = remainingPaymentSeconds ?? 7200;
     final isUrgent = effectivePaymentSec <= 60;
 
     return Container(
@@ -2745,7 +2749,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             child: Column(
               children: [
                 Text(
-                  'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.',
+                  'Đã quá hạn thanh toán 2 giờ. Đơn hàng đã tự động huỷ.',
                   textAlign: TextAlign.center,
                   style: AppTypography.bodySmall.copyWith(
                     color: AppColors.priceCrimson,

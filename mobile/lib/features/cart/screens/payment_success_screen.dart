@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_routes.dart';
@@ -8,10 +9,11 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/status_pill_badge.dart';
+import '../../orders/utils/inventory_refresh_helper.dart';
 import '../models/payment_session_model.dart';
 
 /// M-PM-02: Payment Success Screen
-class PaymentSuccessScreen extends StatelessWidget {
+class PaymentSuccessScreen extends ConsumerStatefulWidget {
   final int paymentId;
   final PaymentSessionModel? session;
 
@@ -22,11 +24,27 @@ class PaymentSuccessScreen extends StatelessWidget {
   });
 
   @override
+  ConsumerState<PaymentSuccessScreen> createState() =>
+      _PaymentSuccessScreenState();
+}
+
+class _PaymentSuccessScreenState extends ConsumerState<PaymentSuccessScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      InventoryRefreshHelper.refreshAll(ref, context);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final orderCode = session?.orderCode ?? 'ORD-$paymentId';
+    final session = widget.session;
+    final orderCode = session?.orderCode ?? 'ORD-${widget.paymentId}';
     final amount = session?.amount ?? 0.0;
     final int? resolvedOrderId =
-        (session != null && session!.orderId > 0) ? session!.orderId : null;
+        (session != null && session.orderId > 0) ? session.orderId : null;
     final escrowStatus = session?.escrowStatus ?? 'HELD';
 
     final escrowHeld = escrowStatus == 'HELD' || escrowStatus == 'ESCROW_HELD';
@@ -333,7 +351,10 @@ class PaymentSuccessScreen extends StatelessWidget {
               side: const BorderSide(color: AppColors.pineDeep),
               shape: const StadiumBorder(),
             ),
-            onPressed: () => context.go(AppRoutes.home),
+            onPressed: () {
+              InventoryRefreshHelper.refreshAll(ref, context);
+              context.go(AppRoutes.home);
+            },
           ),
         ),
       ],

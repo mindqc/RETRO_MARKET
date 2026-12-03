@@ -28,7 +28,7 @@ class ScheduledAuctionsSeeder extends Seeder
         $buyer3 = User::where('email', 'buyer.ha@izithrift.local')->firstOrFail();
         $demoUser = User::where('email', '23520310@gmail.com')->firstOrFail();
 
-        $now = now();
+        $now = Carbon::now('Asia/Ho_Chi_Minh');
 
         // -------------------------------------------------------------------------
         // 1. AUCTION SESSIONS (3 Sessions)
@@ -82,8 +82,8 @@ class ScheduledAuctionsSeeder extends Seeder
         // 2. 6 REAL ACTIVE AUCTIONS FOR LIVE DEMO (app timezone: Asia/Ho_Chi_Minh)
         // -------------------------------------------------------------------------
 
-        // 2.1. AUC-2026-0002 (id = 1, FAST 2-MINUTE DEMO): Đồng Hồ Cơ Tự Động 17 Jewels Mặt Kem Dây Da 70s
-        // Leading bid placed by 23520310@gmail.com (Nguyễn Minh Đức) so auto-settle -> payment triggers in 2 minutes.
+        // 2.1. AUC-2026-0002 (id = 1, FAST 5-MINUTE DEMO): Đồng Hồ Cơ Tự Động 17 Jewels Mặt Kem Dây Da 70s
+        // Leading bid placed by 23520310@gmail.com (Nguyễn Minh Đức) so auto-settle -> payment triggers in 5 minutes.
         $aucWatchDemo = Auction::updateOrCreate(
             ['auction_code' => 'AUC-2026-0002'],
             [
@@ -99,7 +99,7 @@ class ScheduledAuctionsSeeder extends Seeder
                 'bid_count' => 1,
                 'watch_count' => 2,
                 'auction_starts_at' => $now->copy()->subMinutes(5),
-                'auction_ends_at' => $now->copy()->addMinutes(2),
+                'auction_ends_at' => (clone $now)->addMinutes(5),
                 'extended_count' => 0,
                 'closed_at' => null,
                 'status' => AuctionStatus::ACTIVE,

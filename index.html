@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>izithrift — Retro Market Workspace</title>
+    <meta
+      name="description"
+      content="izithrift (Retro Market) — Mobile Secondhand & Vintage C2C Marketplace workspace (Flutter + Laravel 13 + PostgreSQL 18)."
+    />
+    <meta property="og:title" content="izithrift — Retro Market Workspace" />
+    <meta
+      property="og:description"
+      content="izithrift (Retro Market) — Mobile Secondhand & Vintage C2C Marketplace workspace (Flutter + Laravel 13 + PostgreSQL 18)."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --cream: #f4ebdd;
+        --beige: #e9ddcb;
+        --forest: #294638;
+        --burgundy: #873a43;
+        --brown: #84664c;
+        --gold: #c5a66b;
+        --charcoal: #302d2a;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--cream);
+        color: var(--charcoal);
+        font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+        line-height: 1.6;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 20px;
+      }
+
+      .shell {
+        width: 100%;
+        max-width: 880px;
+        background: #fbf7f0;
+        border: 1px solid #dccbb3;
+        border-radius: 18px;
+        overflow: hidden;
+        box-shadow: 0 18px 42px rgba(48, 45, 42, 0.08);
+      }
+
+      .hero {
+        background: var(--forest);
+        color: var(--cream);
+        padding: 36px 40px 32px;
+        border-bottom: 3px solid var(--gold);
+      }
+
+      .eyebrow {
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--gold);
+        margin: 0 0 8px;
+      }
+
+      h1 {
+        margin: 0;
+        font-family: "Fraunces", Georgia, serif;
+        font-size: clamp(28px, 4vw, 40px);
+        line-height: 1.15;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        margin: 12px 0 0;
+        max-width: 62ch;
+        color: #e6dfd1;
+        font-size: 15px;
+      }
+
+      .body {
+        padding: 32px 40px 36px;
+        display: grid;
+        gap: 24px;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: 16px;
+      }
+
+      .card {
+        background: var(--cream);
+        border: 1px solid #dfd0ba;
+        border-radius: 12px;
+        padding: 18px 20px;
+      }
+
+      .card-label {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--burgundy);
+        margin: 0 0 6px;
+      }
+
+      .card h2 {
+        margin: 0 0 8px;
+        font-family: "Fraunces", Georgia, serif;
+        font-size: 19px;
+        color: var(--forest);
+      }
+
+      .card p {
+        margin: 0;
+        font-size: 13.5px;
+        color: #544b42;
+      }
+
+      .commands {
+        background: var(--beige);
+        border: 1px solid #d9c7ad;
+        border-radius: 12px;
+        padding: 18px 20px;
+      }
+
+      .commands h3 {
+        margin: 0 0 10px;
+        font-family: "Fraunces", Georgia, serif;
+        font-size: 17px;
+        color: var(--charcoal);
+      }
+
+      pre {
+        margin: 0;
+        padding: 14px 16px;
+        background: var(--charcoal);
+        color: #f4ebdd;
+        border-radius: 8px;
+        font-size: 12.5px;
+        overflow-x: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      @media (max-width: 600px) {
+        .hero,
+        .body {
+          padding: 24px 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <p class="eyebrow">Retro Market · Secondhand &amp; Vintage C2C</p>
+        <h1>izithrift</h1>
+        <p class="subtitle">
+          Monorepo mã nguồn ứng dụng mua bán đồ vintage &amp; secondhand gồm ứng dụng
+          di động Flutter và hệ thống API Laravel 13 + PostgreSQL 18.
+        </p>
+      </header>
+
+      <section class="body">
+        <div class="grid">
+          <article class="card">
+            <p class="card-label">Mobile App</p>
+            <h2>mobile/</h2>
+            <p>
+              Ứng dụng Flutter (MVVM + Riverpod + go_router) hỗ trợ duyệt sản phẩm,
+              đặt hàng, thanh toán VietQR/VNPay, đấu giá và quản lý đơn hàng.
+            </p>
+          </article>
+
+          <article class="card">
+            <p class="card-label">Backend &amp; Admin</p>
+            <h2>backend/</h2>
+            <p>
+              REST API Laravel 13 (<code>/api/v1</code>) tích hợp PostgreSQL 18,
+              Escrow ledger bất biến, khóa tồn kho <code>lockForUpdate()</code> và
+              trang quản trị Blade.
+            </p>
+          </article>
+
+          <article class="card">
+            <p class="card-label">Documentation</p>
+            <h2>docs/</h2>
+            <p>
+              Tài liệu đặc tả nghiệp vụ, sơ đồ luồng, thiết kế CSDL, tài liệu API và
+              bảng theo dõi tiến độ dự án.
+            </p>
+          </article>
+        </div>
+
+        <div class="commands">
+          <h3>Chạy cục bộ (Local Development)</h3>
+          <pre>docker compose up -d
+cd backend &amp;&amp; php artisan serve
+cd mobile &amp;&amp; flutter run</pre>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -16,6 +16,7 @@ class ProductDetailResource extends JsonResource
 
         $statusValue = $this->status?->value ?? (string) $this->status;
         $availableQty = (int) $this->available_quantity;
+        $stockQty = (int) $this->stock_quantity;
 
         $auction = null;
         if ($this->relationLoaded('activeAuction') && $this->activeAuction) {
@@ -41,10 +42,10 @@ class ProductDetailResource extends JsonResource
             'price' => (float) $this->price,
             'total_quantity' => (int) $this->total_quantity,
             'available_quantity' => $availableQty,
-            'stock_quantity' => $availableQty,
+            'stock_quantity' => $stockQty,
             'verification_level' => $this->verification_level,
             'status' => $statusValue,
-            'is_sold_out' => ($statusValue === 'SOLD' || $availableQty <= 0),
+            'is_sold_out' => (bool) $this->is_sold_out,
             'rejection_reason' => $canSeeInternalDetails ? $this->rejection_reason : null,
             'favorite_count' => (int) $this->favorite_count,
             'is_owner' => (bool) ($this->resource->is_owner ?? $isOwner),

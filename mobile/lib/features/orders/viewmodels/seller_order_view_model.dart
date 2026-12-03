@@ -68,7 +68,11 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     try {
       final updated = await repository.markOrderPreparing(orderId);
       selectedOrder = updated;
-      _updateOrderInList(updated);
+      if (currentTab == 'PAID') {
+        _removeOrderFromList(orderId);
+      } else {
+        _updateOrderInList(updated);
+      }
       isActionLoading = false;
       notifyListeners();
       return updated;
@@ -124,13 +128,48 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     try {
       final updated = await repository.markOrderDelivered(orderId);
       selectedOrder = updated;
-      _updateOrderInList(updated);
+      if (currentTab == 'SHIPPING' || currentTab == 'SHIPPED') {
+        _removeOrderFromList(orderId);
+      } else {
+        _updateOrderInList(updated);
+      }
       isActionLoading = false;
       notifyListeners();
       return updated;
     } catch (e) {
       isActionLoading = false;
-      actionErrorMessage = 'Lỗi xác nhận giao hàng: $e';
+      actionErrorMessage = 'Lỗi xác nhận đã giao hàng: $e';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Seller cancels order before shipping with cancel_reason
+  Future<OrderModel?> cancelSellerOrder(
+    int orderId, {
+    required String cancelReason,
+  }) async {
+    isActionLoading = true;
+    actionErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await repository.cancelSellerOrder(
+        orderId,
+        cancelReason: cancelReason,
+      );
+      selectedOrder = updated;
+      if (currentTab == 'PAID' || currentTab == 'PREPARING') {
+        _removeOrderFromList(orderId);
+      } else {
+        _updateOrderInList(updated);
+      }
+      isActionLoading = false;
+      notifyListeners();
+      return updated;
+    } catch (e) {
+      isActionLoading = false;
+      actionErrorMessage = 'Lỗi hủy đơn hàng: $e';
       notifyListeners();
       return null;
     }

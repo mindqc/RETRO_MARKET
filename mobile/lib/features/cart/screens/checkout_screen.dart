@@ -12,6 +12,7 @@ import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/price_breakdown_card.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../catalog/viewmodels/product_detail_view_model.dart';
+import '../../orders/utils/inventory_refresh_helper.dart';
 import '../../profile/models/user_address_model.dart';
 import '../models/cart_item_model.dart';
 import '../models/checkout_preview_model.dart';
@@ -842,11 +843,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (!mounted) return;
 
       if (session != null && session.paymentId > 0) {
-        if (widget.source.toUpperCase() == 'CART') {
-          try {
-            ref.read(cartViewModelProvider).loadCart(silent: true);
-          } catch (_) {}
-        }
+        InventoryRefreshHelper.refreshAll(
+          ref,
+          context,
+          productId: widget.productId,
+        );
         context.pushReplacement(
           AppRoutes.paymentQrPath(session.paymentId),
           extra: session,
@@ -951,6 +952,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   Future<void> _refreshUpstreamAndReturn() async {
     final normalizedSource = widget.source.trim().toUpperCase();
+
+    InventoryRefreshHelper.refreshAll(
+      ref,
+      context,
+      productId: widget.productId,
+      includeOrders: false,
+    );
 
     if (normalizedSource == 'BUY_NOW' &&
         widget.productId != null &&

@@ -89,25 +89,40 @@ class SellerProductController extends Controller
     }
 
     /**
-     * Change listing status (HIDDEN, ARCHIVED, DRAFT).
+     * Change listing visibility/status (APPROVED <-> HIDDEN, ARCHIVED, DRAFT) or quick-update price & stock.
+     * PATCH /api/v1/seller/products/{id}/status
      */
     public function updateStatus(Request $request, int $id): JsonResponse
     {
-        $request->validate([
-            'status' => ['required', 'string', 'in:DRAFT,HIDDEN,ARCHIVED'],
+        $validated = $request->validate([
+            'status' => ['nullable', 'string', 'in:APPROVED,HIDDEN,ARCHIVED,DRAFT'],
+            'price' => ['nullable', 'numeric', 'min:1000'],
+            'available_quantity' => ['nullable', 'integer', 'min:0'],
+            'total_quantity' => ['nullable', 'integer', 'min:0'],
+            'stock_quantity' => ['nullable', 'integer', 'min:0'],
         ]);
+
+        if (
+            ! array_key_exists('status', $validated)
+            && ! array_key_exists('price', $validated)
+            && ! array_key_exists('available_quantity', $validated)
+            && ! array_key_exists('total_quantity', $validated)
+            && ! array_key_exists('stock_quantity', $validated)
+        ) {
+            return ApiResponse::error('Vui lòng cung cấp trạng thái, giá hoặc tồn kho cần cập nhật.', 422);
+        }
 
         $product = Product::findOrFail($id);
 
-        $updated = $this->sellerProductService->changeSellerListingStatus(
+        $updated = $this->sellerProductService->quickUpdateSellerProduct(
             $request->user(),
             $product,
-            $request->input('status')
+            $validated
         );
 
         return ApiResponse::success(
             new ProductDetailResource($updated),
-            'Cập nhật trạng thái bài đăng thành công.'
+            'Cập nhật sản phẩm thành công.'
         );
     }
 }

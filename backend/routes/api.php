@@ -147,6 +147,8 @@ Route::prefix('v1')->group(function () {
     Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
         // Seller Orders Fulfillment
         Route::get('/seller/orders', [SellerOrderController::class, 'index']);
+        Route::patch('/seller/orders/{id}/status', [SellerOrderController::class, 'updateStatus'])
+            ->middleware('throttle:transactional');
         Route::post('/seller/orders/{id}/prepare', [SellerOrderController::class, 'prepare'])
             ->middleware('throttle:transactional');
         Route::post('/seller/orders/{id}/cancel', [SellerOrderController::class, 'cancel'])

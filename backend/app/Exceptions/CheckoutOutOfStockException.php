@@ -17,9 +17,10 @@ class CheckoutOutOfStockException extends DomainException
         string $message = 'Rất tiếc, sản phẩm bạn chọn vừa có người khác mua mất!',
         array $outOfStockProductIds = [],
         ?array $errors = null,
-        ?array $latestState = null
+        ?array $latestState = null,
+        int $httpStatus = 422
     ) {
-        parent::__construct($message, 'OUT_OF_STOCK', 409, $errors, $latestState);
+        parent::__construct($message, 'OUT_OF_STOCK', $httpStatus, $errors, $latestState);
         $this->outOfStockProductIds = array_values(array_unique(array_map('intval', $outOfStockProductIds)));
     }
 
@@ -32,7 +33,7 @@ class CheckoutOutOfStockException extends DomainException
     }
 
     /**
-     * Render HTTP 409 Conflict with explicit out_of_stock_product_ids payload.
+     * Render HTTP 422 Unprocessable Entity with explicit out_of_stock_product_ids payload.
      */
     public function render(Request $request): JsonResponse
     {

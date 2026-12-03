@@ -470,12 +470,13 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             _buildStatTile(
               key: const Key('tile_stat_pending_shipment'),
               width: cardWidth,
-              title: 'Chờ giao hàng',
-              subtitle: 'Đơn đã thanh toán',
-              count: data.pendingShipmentCount,
+              title: 'Đơn cần xử lý',
+              subtitle:
+                  'Chờ: ${data.pendingShipmentCount} • Chuẩn bị: ${data.preparingOrdersCount}',
+              count: data.ordersToProcessCount,
               icon: Icons.local_shipping_outlined,
               accentColor: AppColors.ctaTerracotta,
-              highlight: data.pendingShipmentCount > 0,
+              highlight: data.ordersToProcessCount > 0,
               onTap: () => _navigateAndRefresh(
                 AppRoutes.sellerOrdersPath('PAID'),
               ),
@@ -623,7 +624,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             iconColor: AppColors.ctaTerracotta,
             title: 'Quản lý Đơn bán',
             subtitle:
-                'Chờ giao (${data.pendingShipmentCount}) • Đang giao • Hoàn tất • Đã huỷ',
+                'Chờ xử lý (${data.pendingShipmentCount}) • Chuẩn bị (${data.preparingOrdersCount}) • Đang giao (${data.shippingOrdersCount}) • Đã giao (${data.deliveredOrdersCount})',
             onTap: () => _navigateAndRefresh(
               AppRoutes.sellerOrdersPath('PAID'),
             ),
@@ -634,18 +635,18 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             iconColor: AppColors.pineDeep,
             title: 'Quản lý Sản phẩm của tôi',
             subtitle:
-                'Đang bán (${data.activeProductsCount}) • Hết hàng (${data.soldOutProductsCount}) • Đấu giá (${data.activeAuctionsCount})',
+                'Đang bán (${data.activeProductsCount}) • Tạm ẩn (${data.hiddenProductsCount}) • Đấu giá (${data.activeAuctionsCount})',
             onTap: () => _navigateAndRefresh(
-              AppRoutes.sellerListingsPath('ACTIVE'),
+              AppRoutes.sellerListingsPath('ALL'),
             ),
           ),
           const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
           _buildMenuTile(
             icon: Icons.account_balance_wallet_outlined,
             iconColor: AppColors.primaryVintageBrown,
-            title: 'Sổ cái ví & Tạm giữ tiền an toàn',
+            title: 'Sổ cái ví & Doanh thu',
             subtitle:
-                'Đơn hoàn tất: ${data.completedOrdersCount} • Đối soát dòng tiền bán hàng',
+                'Doanh thu hoàn tất: ${VndFormatter.format(data.totalRevenue)} (${data.completedOrdersCount} đơn)',
             onTap: () => _navigateAndRefresh(AppRoutes.sellerWallet),
           ),
           if (sellerUserId != null && sellerUserId > 0) ...[

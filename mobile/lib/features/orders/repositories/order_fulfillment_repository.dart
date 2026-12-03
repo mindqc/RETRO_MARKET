@@ -125,48 +125,76 @@ class OrderFulfillmentRepository {
     );
   }
 
-  /// Marks paid order as PREPARING (M-SL-06).
-  /// POST /api/v1/seller/orders/{id}/prepare
-  Future<OrderModel> markOrderPreparing(int orderId) async {
-    final response = await dioClient.post<Map<String, dynamic>>(
-      ApiEndpoints.sellerOrderPrepare(orderId),
-    );
-    final data = _extractDataMap(response.data);
-    return OrderModel.fromJson(data);
-  }
-
-  /// Attaches optional shipping details and transitions order to SHIPPED (M-SL-07).
-  /// POST /api/v1/seller/orders/{id}/ship
-  Future<OrderModel> shipOrder(
+  /// Unified seller order status update:
+  /// PATCH /api/v1/seller/orders/{id}/status
+  Future<OrderModel> updateSellerOrderStatus(
     int orderId, {
-    String? carrierName,
+    required String status,
+    String? shippingCarrier,
     String? trackingCode,
     String? shippingNote,
+    String? cancelReason,
   }) async {
-    final trimmedCarrier = carrierName?.trim() ?? '';
+    final trimmedCarrier = shippingCarrier?.trim() ?? '';
     final trimmedTracking = trackingCode?.trim() ?? '';
     final trimmedNote = shippingNote?.trim() ?? '';
+    final trimmedReason = cancelReason?.trim() ?? '';
 
-    final response = await dioClient.post<Map<String, dynamic>>(
-      ApiEndpoints.sellerOrderShip(orderId),
+    final response = await dioClient.patch<Map<String, dynamic>>(
+      ApiEndpoints.sellerOrderStatus(orderId),
       data: {
+        'status': status.trim().toUpperCase(),
+        if (trimmedCarrier.isNotEmpty) 'shipping_carrier': trimmedCarrier,
         if (trimmedCarrier.isNotEmpty) 'carrier_name': trimmedCarrier,
         if (trimmedTracking.isNotEmpty) 'tracking_code': trimmedTracking,
         if (trimmedNote.isNotEmpty) 'shipping_note': trimmedNote,
+        if (trimmedReason.isNotEmpty) 'cancel_reason': trimmedReason,
       },
     );
     final data = _extractDataMap(response.data);
     return OrderModel.fromJson(data);
   }
 
-  /// Marks order as DELIVERED to buyer, starting 24h countdown to auto-complete (OF-04).
-  /// POST /api/v1/seller/orders/{id}/deliver
-  Future<OrderModel> markOrderDelivered(int orderId) async {
-    final response = await dioClient.post<Map<String, dynamic>>(
-      ApiEndpoints.sellerOrderDeliver(orderId),
+  /// Marks paid order as PREPARING (M-SL-06).
+  /// PATCH /api/v1/seller/orders/{id}/status
+  Future<OrderModel> markOrderPreparing(int orderId) {
+    return updateSellerOrderStatus(orderId, status: 'PREPARING');
+  }
+
+  /// Attaches optional shipping details and transitions order to SHIPPING/SHIPPED (M-SL-07).
+  /// PATCH /api/v1/seller/orders/{id}/status
+  Future<OrderModel> shipOrder(
+    int orderId, {
+    String? carrierName,
+    String? trackingCode,
+    String? shippingNote,
+  }) {
+    return updateSellerOrderStatus(
+      orderId,
+      status: 'SHIPPING',
+      shippingCarrier: carrierName,
+      trackingCode: trackingCode,
+      shippingNote: shippingNote,
     );
-    final data = _extractDataMap(response.data);
-    return OrderModel.fromJson(data);
+  }
+
+  /// Marks order as DELIVERED to buyer, starting countdown to auto-complete (OF-04).
+  /// PATCH /api/v1/seller/orders/{id}/status
+  Future<OrderModel> markOrderDelivered(int orderId) {
+    return updateSellerOrderStatus(orderId, status: 'DELIVERED');
+  }
+
+  /// Seller cancels order before shipping with reason.
+  /// PATCH /api/v1/seller/orders/{id}/status
+  Future<OrderModel> cancelSellerOrder(
+    int orderId, {
+    required String cancelReason,
+  }) {
+    return updateSellerOrderStatus(
+      orderId,
+      status: 'CANCELLED',
+      cancelReason: cancelReason,
+    );
   }
 
   /// Seller responds to buyer's cancellation request (APPROVE or REJECT) (DEC-06 / DEC-07).

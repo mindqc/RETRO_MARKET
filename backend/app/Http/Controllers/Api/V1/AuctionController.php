@@ -138,7 +138,7 @@ class AuctionController extends Controller
         $message = match ($payload['status']) {
             'ENDED', 'COMPLETED' => 'Phiên đấu giá đã được chốt thành công và tạo đơn hàng cho người thắng.',
             'UNSOLD', 'ENDED_UNSOLD' => 'Phiên đấu giá đã kết thúc không có người mua hợp lệ.',
-            'WINNER_DEFAULTED' => 'Đơn hàng thắng đấu giá đã quá hạn thanh toán.',
+            'WINNER_DEFAULTED' => 'Đơn hàng thắng đấu giá đã quá hạn thanh toán 2 giờ.',
             default => 'Phiên đấu giá chưa đến thời điểm chốt.',
         };
 

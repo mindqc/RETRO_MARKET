@@ -598,7 +598,7 @@ class OrdersPaymentsAndEscrowSeeder extends Seeder
                 'escrow_status' => EscrowStatus::NONE,
                 'dispute_status' => DisputeStatus::NONE,
                 'cancelled_by_role' => 'SYSTEM',
-                'cancel_reason' => 'Người thắng đấu giá quá hạn 30 phút thanh toán (DEC-02)',
+                'cancel_reason' => 'Người thắng đấu giá quá hạn 2 giờ thanh toán (DEC-02)',
                 'payment_expires_at' => (clone $now)->subHours(2),
                 'cancelled_at' => (clone $now)->subHours(2),
             ]
@@ -612,7 +612,7 @@ class OrdersPaymentsAndEscrowSeeder extends Seeder
                 'amount' => 537000.00,
                 'qr_payload' => 'PAYLOAD-ORD-2026-0008-EXPIRED',
                 'status' => 'EXPIRED',
-                'failure_reason' => 'Hết hạn thanh toán sau 30 phút (DEC-02)',
+                'failure_reason' => 'Hết hạn thanh toán sau 2 giờ (DEC-02)',
                 'expires_at' => (clone $now)->subHours(2),
             ]
         );

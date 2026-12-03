@@ -32,14 +32,18 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
   late TabController _tabController;
 
   static const List<_StatusTabInfo> _tabs = [
+    _StatusTabInfo('Tất cả', 'ALL'),
     _StatusTabInfo('Đang bán', 'ACTIVE'),
-    _StatusTabInfo('Hết hàng', 'SOLD_OUT'),
     _StatusTabInfo('Đấu giá', 'AUCTION'),
+    _StatusTabInfo('Tạm ẩn', 'HIDDEN'),
+    _StatusTabInfo('Hết hàng', 'SOLD_OUT'),
   ];
 
   String _normalizeInitialStatus(String? raw) {
     final upper = raw?.trim().toUpperCase() ?? '';
+    if (upper == 'ALL' || upper.isEmpty) return 'ALL';
     if (upper == 'SOLD' || upper == 'SOLD_OUT') return 'SOLD_OUT';
+    if (upper == 'HIDDEN') return 'HIDDEN';
     if (upper == 'AUCTION') return 'AUCTION';
     return 'ACTIVE';
   }
@@ -134,14 +138,15 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
             ),
             child: TabBar(
               controller: _tabController,
-              isScrollable: false,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               indicatorColor: AppColors.pineDeep,
               indicatorWeight: 2.8,
               labelColor: AppColors.pineDeep,
               unselectedLabelColor: AppColors.textMuted,
-              labelStyle: AppTypography.labelStrong.copyWith(fontSize: 13.5),
+              labelStyle: AppTypography.labelStrong.copyWith(fontSize: 13),
               unselectedLabelStyle: AppTypography.bodySmall.copyWith(
-                fontSize: 13.5,
+                fontSize: 13,
                 fontWeight: FontWeight.w500,
               ),
               tabs: _tabs.map((tab) => Tab(text: tab.title)).toList(),
@@ -483,11 +488,13 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
       );
     }
 
-    // 4. APPROVED or HIDDEN: Toggle visibility + Chỉnh sửa
+    // 4. APPROVED or HIDDEN: Toggle visibility + Quick Edit Price/Stock + Full Edit
     if (item.status == 'APPROVED' || item.status == 'HIDDEN') {
       final isApproved = item.status == 'APPROVED';
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
         children: [
           OutlinedButton.icon(
             key: Key('btn_toggle_visibility_${item.id}'),
@@ -495,7 +502,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
               isApproved
                   ? Icons.visibility_off_outlined
                   : Icons.visibility_outlined,
-              size: 16,
+              size: 15,
             ),
             label: Text(isApproved ? 'Ẩn bài' : 'Hiện lại'),
             style: OutlinedButton.styleFrom(
@@ -506,7 +513,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
                 color:
                     isApproved ? AppColors.borderWarm : AppColors.verifiedLeaf,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               shape: const StadiumBorder(),
             ),
             onPressed: () async {
@@ -517,16 +524,28 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
                     content: Text(
                       ok
                           ? (isApproved
-                              ? 'Đã ẩn bài đăng thành công'
-                              : 'Đã hiện lại bài đăng')
-                          : 'Không thể cập nhật trạng thái bài đăng',
+                              ? 'Đã ẩn sản phẩm thành công'
+                              : 'Đã hiện lại sản phẩm')
+                          : (vm.actionErrorMessage ??
+                              'Không thể cập nhật trạng thái sản phẩm'),
                     ),
                   ),
                 );
               }
             },
           ),
-          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            key: Key('btn_quick_edit_${item.id}'),
+            icon: const Icon(Icons.tune_rounded, size: 15),
+            label: const Text('Sửa nhanh'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.ctaTerracotta,
+              side: const BorderSide(color: AppColors.ctaTerracotta),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: const StadiumBorder(),
+            ),
+            onPressed: () => _showQuickEditSheet(item, vm),
+          ),
           editButton,
         ],
       );
@@ -668,6 +687,221 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _showQuickEditSheet(
+    SellerProductItemModel item,
+    SellerListingsViewModel vm,
+  ) async {
+    final isAuction = item.listingType == 'AUCTION';
+    final priceController = TextEditingController(
+      text: item.price.toStringAsFixed(0),
+    );
+    final qtyController = TextEditingController(
+      text: '${item.availableQuantity}',
+    );
+    bool isSaving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: AppColors.surfaceCard,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: AppColors.borderWarm,
+                            borderRadius: DesignTokens.borderRadiusFull,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Chỉnh sửa nhanh sản phẩm',
+                        style: AppTypography.headingSmall.copyWith(fontSize: 17),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        item.title,
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Giá bán (VNĐ)',
+                        style: AppTypography.labelStrong.copyWith(fontSize: 13),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: priceController,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: AppColors.surfaceWarm,
+                          hintText: 'Nhập giá mới',
+                          suffixText: 'đ',
+                          border: OutlineInputBorder(
+                            borderRadius: DesignTokens.borderRadiusMd,
+                            borderSide:
+                                const BorderSide(color: AppColors.borderWarm),
+                          ),
+                        ),
+                      ),
+                      if (!isAuction) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          'Số lượng tồn kho',
+                          style:
+                              AppTypography.labelStrong.copyWith(fontSize: 13),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: qtyController,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: AppColors.surfaceWarm,
+                            hintText: 'Nhập số lượng còn lại',
+                            border: OutlineInputBorder(
+                              borderRadius: DesignTokens.borderRadiusMd,
+                              borderSide:
+                                  const BorderSide(color: AppColors.borderWarm),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: isSaving
+                                  ? null
+                                  : () => Navigator.of(ctx).pop(),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.textCharcoal,
+                                side:
+                                    const BorderSide(color: AppColors.borderWarm),
+                                shape: const StadiumBorder(),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              child: const Text('Hủy'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.pineDeep,
+                                foregroundColor: AppColors.textLight,
+                                shape: const StadiumBorder(),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                elevation: 0,
+                              ),
+                              onPressed: isSaving
+                                  ? null
+                                  : () async {
+                                      final parsedPrice = double.tryParse(
+                                        priceController.text
+                                            .replaceAll(RegExp(r'[^0-9]'), ''),
+                                      );
+                                      final parsedQty = isAuction
+                                          ? null
+                                          : int.tryParse(
+                                              qtyController.text.trim(),
+                                            );
+                                      if (parsedPrice == null ||
+                                          parsedPrice < 1000) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Giá bán phải lớn hơn hoặc bằng 1.000đ.',
+                                            ),
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      setModalState(() => isSaving = true);
+                                      final ok = await vm.quickUpdateProduct(
+                                        item.id,
+                                        price: parsedPrice,
+                                        availableQuantity: parsedQty,
+                                      );
+                                      if (ctx.mounted) {
+                                        Navigator.of(ctx).pop();
+                                      }
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              ok
+                                                  ? 'Đã cập nhật giá & tồn kho thành công.'
+                                                  : (vm.actionErrorMessage ??
+                                                      'Cập nhật thất bại.'),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                              child: isSaving
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text(
+                                      'Lưu thay đổi',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    priceController.dispose();
+    qtyController.dispose();
   }
 }
 

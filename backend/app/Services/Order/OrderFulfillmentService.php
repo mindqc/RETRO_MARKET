@@ -30,21 +30,46 @@ class OrderFulfillmentService
             ->with(['items.product.primaryImage', 'buyer.profile', 'shipment', 'dispute']);
 
         if (! empty($filters['status']) && is_string($filters['status'])) {
-            $status = strtoupper(trim($filters['status']));
-            if ($status === 'ALL') {
+            $rawStatus = strtoupper(trim($filters['status']));
+            if ($rawStatus === 'ALL') {
                 // No status filter
-            } elseif ($status === 'DISPUTED') {
+            } elseif ($rawStatus === 'DISPUTED') {
                 $query->where('dispute_status', '!=', DisputeStatus::NONE);
-            } elseif (in_array($status, ['SHIPPING', 'SHIPPED'], true)) {
-                $query->where('order_status', OrderStatus::SHIPPED);
+            } elseif (in_array($rawStatus, ['COMPLETED_OR_CANCELLED', 'HISTORY', 'DONE'], true)) {
+                $query->whereIn('order_status', [
+                    OrderStatus::COMPLETED->value,
+                    OrderStatus::CANCELLED->value,
+                    OrderStatus::REFUNDED->value,
+                ]);
             } else {
                 $allowedStatuses = array_map(
                     static fn (OrderStatus $case): string => $case->value,
                     OrderStatus::cases()
                 );
 
-                if (in_array($status, $allowedStatuses, true)) {
-                    $query->where('order_status', $status);
+                $tokens = array_filter(array_map(
+                    static fn (string $part): string => strtoupper(trim($part)),
+                    explode(',', $rawStatus)
+                ));
+
+                $resolvedStatuses = [];
+                foreach ($tokens as $token) {
+                    $mapped = match ($token) {
+                        'PENDING', 'PENDING_PROCESSING', 'CONFIRMED' => OrderStatus::PAID->value,
+                        'SHIPPING' => OrderStatus::SHIPPED->value,
+                        'CANCELED' => OrderStatus::CANCELLED->value,
+                        default => $token,
+                    };
+
+                    if (in_array($mapped, $allowedStatuses, true)) {
+                        $resolvedStatuses[] = $mapped;
+                    }
+                }
+
+                $resolvedStatuses = array_values(array_unique($resolvedStatuses));
+
+                if (! empty($resolvedStatuses)) {
+                    $query->whereIn('order_status', $resolvedStatuses);
                 } else {
                     $query->whereRaw('1 = 0');
                 }

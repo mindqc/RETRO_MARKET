@@ -52,6 +52,113 @@ class Product extends Model
         ];
     }
 
+    // Inventory Accessors & Atomic Stock Helpers
+    public function getStockQuantityAttribute(): int
+    {
+        if (array_key_exists('stock_quantity', $this->attributes) && $this->attributes['stock_quantity'] !== null) {
+            return (int) $this->attributes['stock_quantity'];
+        }
+
+        return (int) ($this->attributes['available_quantity'] ?? 0);
+    }
+
+    public function getIsSoldOutAttribute(): bool
+    {
+        $status = $this->status instanceof ProductStatus
+            ? $this->status->value
+            : (string) $this->status;
+
+        $availableQty = (int) ($this->attributes['available_quantity'] ?? 0);
+        $stockQty = $this->stock_quantity;
+        $columnSoldOut = array_key_exists('is_sold_out', $this->attributes)
+            && (bool) $this->attributes['is_sold_out'];
+
+        return $columnSoldOut
+            || in_array($status, ['SOLD', 'SOLD_OUT'], true)
+            || $availableQty <= 0
+            || $stockQty <= 0;
+    }
+
+    /**
+     * Check that both available_quantity and stock_quantity can fulfill the requested quantity.
+     */
+    public function hasSufficientStock(int $quantity): bool
+    {
+        if ($quantity <= 0) {
+            return false;
+        }
+
+        $availableQty = (int) ($this->attributes['available_quantity'] ?? 0);
+        $stockQty = $this->stock_quantity;
+
+        return $availableQty >= $quantity && $stockQty >= $quantity;
+    }
+
+    /**
+     * Synchronously decrement available_quantity (and stock_quantity column if present)
+     * inside an active DB::transaction with lockForUpdate(), and mark sold out when depleted.
+     */
+    public function decrementStock(int $quantity): void
+    {
+        if ($quantity <= 0) {
+            return;
+        }
+
+        $newAvailable = max(0, (int) ($this->attributes['available_quantity'] ?? 0) - $quantity);
+        $this->available_quantity = $newAvailable;
+
+        $effectiveRemaining = $newAvailable;
+        if (array_key_exists('stock_quantity', $this->attributes)) {
+            $newStock = max(0, (int) $this->attributes['stock_quantity'] - $quantity);
+            $this->attributes['stock_quantity'] = $newStock;
+            $effectiveRemaining = min($newAvailable, $newStock);
+        }
+
+        if ($effectiveRemaining <= 0) {
+            $this->status = ProductStatus::SOLD;
+            if (array_key_exists('is_sold_out', $this->attributes)) {
+                $this->attributes['is_sold_out'] = true;
+            }
+        }
+
+        $this->save();
+    }
+
+    /**
+     * Synchronously restore available_quantity (and stock_quantity column if present)
+     * when a FIXED_PRICE order is cancelled or expires, reopening SOLD status when stock > 0.
+     */
+    public function restoreStock(int $quantity): void
+    {
+        if ($quantity <= 0) {
+            return;
+        }
+
+        $maxQty = max((int) $this->total_quantity, (int) ($this->attributes['available_quantity'] ?? 0));
+        $newAvailable = min($maxQty, (int) ($this->attributes['available_quantity'] ?? 0) + $quantity);
+        $this->available_quantity = $newAvailable;
+
+        if (array_key_exists('stock_quantity', $this->attributes)) {
+            $this->attributes['stock_quantity'] = min(
+                $maxQty,
+                (int) $this->attributes['stock_quantity'] + $quantity
+            );
+        }
+
+        $status = $this->status instanceof ProductStatus
+            ? $this->status->value
+            : (string) $this->status;
+
+        if (in_array($status, ['SOLD', 'SOLD_OUT'], true) && $newAvailable > 0) {
+            $this->status = ProductStatus::APPROVED;
+            if (array_key_exists('is_sold_out', $this->attributes)) {
+                $this->attributes['is_sold_out'] = false;
+            }
+        }
+
+        $this->save();
+    }
+
     // Query Scopes
     public function scopeApproved(Builder $query): Builder
     {

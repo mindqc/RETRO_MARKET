@@ -86,6 +86,76 @@ class SellerOrderController extends Controller
     }
 
     /**
+     * Unified seller order status transition endpoint:
+     * PATCH /api/v1/seller/orders/{id}/status
+     * Supports:
+     * - PAID -> PREPARING
+     * - PREPARING (or PAID) -> SHIPPING / SHIPPED (with optional shipping_carrier / carrier_name & tracking_code)
+     * - SHIPPED -> DELIVERED
+     * - PENDING_PAYMENT / PAID / PREPARING -> CANCELLED (with cancel_reason)
+     */
+    public function updateStatus(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'string', 'in:PREPARING,SHIPPING,SHIPPED,DELIVERED,CANCELLED'],
+            'shipping_carrier' => ['nullable', 'string', 'max:100'],
+            'carrier_name' => ['nullable', 'string', 'max:100'],
+            'tracking_code' => ['nullable', 'string', 'max:100'],
+            'shipping_note' => ['nullable', 'string', 'max:500'],
+            'cancel_reason' => ['nullable', 'string', 'max:500'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $order = Order::findOrFail($id);
+        $targetStatus = strtoupper(trim($validated['status']));
+        $seller = $request->user();
+
+        if ($targetStatus === 'PREPARING') {
+            $updatedOrder = $this->fulfillmentService->markPreparing($seller, $order);
+
+            return ApiResponse::success(
+                new OrderResource($updatedOrder),
+                'Đã chuyển đơn hàng sang trạng thái Đang chuẩn bị.'
+            );
+        }
+
+        if ($targetStatus === 'SHIPPING' || $targetStatus === 'SHIPPED') {
+            $carrier = $validated['shipping_carrier'] ?? $validated['carrier_name'] ?? null;
+            $updatedOrder = $this->fulfillmentService->shipOrder($seller, $order, [
+                'carrier_name' => $carrier,
+                'tracking_code' => $validated['tracking_code'] ?? null,
+                'shipping_note' => $validated['shipping_note'] ?? null,
+            ]);
+
+            return ApiResponse::success(
+                new OrderResource($updatedOrder),
+                'Đã cập nhật vận đơn và chuyển đơn hàng sang trạng thái Đang giao.'
+            );
+        }
+
+        if ($targetStatus === 'DELIVERED') {
+            $updatedOrder = $this->fulfillmentService->markDelivered($seller, $order);
+
+            return ApiResponse::success(
+                new OrderResource($updatedOrder),
+                'Đã đánh dấu đơn hàng là Đã giao thành công.'
+            );
+        }
+
+        $cancelReason = trim((string) ($validated['cancel_reason'] ?? $validated['reason'] ?? ''));
+        if ($cancelReason === '') {
+            $cancelReason = 'Người bán hủy đơn hàng trước khi giao vận.';
+        }
+
+        $updatedOrder = $this->cancellationService->sellerDirectCancel($seller, $order, $cancelReason);
+
+        return ApiResponse::success(
+            new OrderResource($updatedOrder),
+            'Đã hủy đơn hàng thành công.'
+        );
+    }
+
+    /**
      * Seller marks order as delivered (SHIPPED -> DELIVERED) and freezes auto_complete_at.
      */
     public function deliver(Request $request, int $id): JsonResponse

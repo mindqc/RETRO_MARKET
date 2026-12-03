@@ -458,7 +458,7 @@ class _MyAuctionsScreenState extends ConsumerState<MyAuctionsScreen>
                       SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Thời hạn thanh toán (30 phút - BR-AU-07):',
+                          'Thời hạn thanh toán (2 giờ - BR-AU-07):',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 12.5,

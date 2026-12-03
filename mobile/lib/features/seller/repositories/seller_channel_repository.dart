@@ -128,6 +128,30 @@ class SellerChannelRepository {
     return response.data?['data'] as Map<String, dynamic>? ?? {};
   }
 
+  /// Quick-updates seller product visibility (APPROVED <-> HIDDEN), price, or stock quantity
+  /// PATCH /api/v1/seller/products/{id}/status
+  Future<SellerProductItemModel> quickUpdateProduct(
+    int productId, {
+    String? status,
+    double? price,
+    int? availableQuantity,
+  }) async {
+    final response = await dioClient.patch<Map<String, dynamic>>(
+      ApiEndpoints.sellerProductStatus(productId),
+      data: {
+        if (status != null && status.trim().isNotEmpty)
+          'status': status.trim().toUpperCase(),
+        if (price != null) 'price': price,
+        if (availableQuantity != null) 'available_quantity': availableQuantity,
+      },
+    );
+    final rawData = response.data?['data'] as Map<String, dynamic>? ?? {};
+    final data = rawData['product'] is Map<String, dynamic>
+        ? rawData['product'] as Map<String, dynamic>
+        : rawData;
+    return SellerProductItemModel.fromJson(data);
+  }
+
   /// Relists an expired or cancelled auction product (M-SL-02 / DEC-02)
   /// POST /api/v1/seller/products/{id}/relist
   Future<Map<String, dynamic>> relistAuctionProduct(

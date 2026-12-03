@@ -46,7 +46,7 @@ class OrderExpirationService
                 ? $order->payment_status->value
                 : (string) $order->payment_status;
 
-            $now = Carbon::now();
+            $now = now();
 
             if (
                 $orderStatus === 'CANCELLED'
@@ -58,8 +58,8 @@ class OrderExpirationService
                 return $order;
             }
 
-            $windowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
-            $timeoutReason = "Quá hạn thanh toán {$windowMinutes} phút (BR-AU-07).";
+            $windowLabel = app(PlatformConfigService::class)->auctionWinnerPaymentWindowLabel();
+            $timeoutReason = "Quá hạn thanh toán {$windowLabel} (BR-AU-07).";
 
             if ($order->order_source === 'AUCTION' && $order->auction_id !== null) {
                 return self::processAuctionWinnerDefault($order, 'SYSTEM', $timeoutReason);
@@ -108,7 +108,7 @@ class OrderExpirationService
         if (
             $orderStatus !== 'PENDING_PAYMENT'
             || $paymentStatus !== 'UNPAID'
-            || $pendingOrder->payment_expires_at->gt(Carbon::now())
+            || $pendingOrder->payment_expires_at->gt(now())
         ) {
             return null;
         }
@@ -150,7 +150,7 @@ class OrderExpirationService
                     ? $order->payment_status->value
                     : (string) $order->payment_status;
 
-                $now = Carbon::now();
+                $now = now();
 
                 if (
                     $orderStatus === 'CANCELLED'
@@ -162,8 +162,8 @@ class OrderExpirationService
                     return;
                 }
 
-                $windowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
-                $timeoutReason = "Quá hạn thanh toán {$windowMinutes} phút (BR-AU-07).";
+                $windowLabel = app(PlatformConfigService::class)->auctionWinnerPaymentWindowLabel();
+                $timeoutReason = "Quá hạn thanh toán {$windowLabel} (BR-AU-07).";
 
                 if ($order->order_source === 'AUCTION' && $order->auction_id !== null) {
                     self::processAuctionWinnerDefault($order, 'SYSTEM', $timeoutReason);
@@ -277,23 +277,23 @@ class OrderExpirationService
         $buyerProfile->increment('auction_default_count');
 
         // 6. Update Order status
-        $windowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
+        $windowLabel = app(PlatformConfigService::class)->auctionWinnerPaymentWindowLabel();
         $defaultReason = $cancelledByRole === 'BUYER'
             ? 'Người mua tự nguyện hủy đơn hàng đấu giá chưa thanh toán.'
-            : "Quá hạn thanh toán {$windowMinutes} phút (BR-AU-07).";
+            : "Quá hạn thanh toán {$windowLabel} (BR-AU-07).";
 
         $lockedOrder->update([
             'order_status' => OrderStatus::CANCELLED,
             'payment_status' => PaymentStatus::EXPIRED,
             'cancelled_by_role' => $cancelledByRole,
             'cancel_reason' => $reason ?? $defaultReason,
-            'cancelled_at' => Carbon::now(),
+            'cancelled_at' => now(),
         ]);
 
         // 7. Send Notifications
         $buyerBody = $cancelledByRole === 'BUYER'
             ? "Đơn hàng thắng đấu giá #{$lockedOrder->order_code} đã bị hủy do bạn tự nguyện hủy. Tài khoản của bạn đã bị ghi nhận 1 lần bỏ cọc."
-            : "Đơn hàng thắng đấu giá #{$lockedOrder->order_code} đã bị hủy do quá hạn thanh toán {$windowMinutes} phút. Tài khoản của bạn đã bị ghi nhận 1 lần bỏ cọc.";
+            : "Đơn hàng thắng đấu giá #{$lockedOrder->order_code} đã bị hủy do quá hạn thanh toán {$windowLabel}. Tài khoản của bạn đã bị ghi nhận 1 lần bỏ cọc.";
 
         $buyerTitle = $cancelledByRole === 'BUYER'
             ? 'Bạn đã hủy đơn hàng thắng đấu giá'
@@ -358,21 +358,7 @@ class OrderExpirationService
             /** @var Product|null $product */
             $product = $products->get($pid);
             if ($product) {
-                $restoreQty = $restoreByProduct[$pid];
-                $maxQty = max((int) $product->total_quantity, (int) $product->available_quantity);
-                $newQty = min($maxQty, (int) $product->available_quantity + $restoreQty);
-                $prodStatusVal = $product->status instanceof ProductStatus
-                    ? $product->status->value
-                    : (string) $product->status;
-
-                $newStatus = (in_array($prodStatusVal, ['SOLD', 'SOLD_OUT'], true) && $newQty > 0)
-                    ? ProductStatus::APPROVED
-                    : $product->status;
-
-                $product->update([
-                    'available_quantity' => $newQty,
-                    'status' => $newStatus,
-                ]);
+                $product->restoreStock($restoreByProduct[$pid]);
             }
         }
     }

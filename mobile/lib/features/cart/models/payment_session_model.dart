@@ -190,7 +190,7 @@ class PaymentSessionModel {
         ) ??
         (remPaySec != null
             ? nowLocal.add(Duration(seconds: remPaySec > 0 ? remPaySec : 0))
-            : nowLocal.add(const Duration(minutes: 30)));
+            : nowLocal.add(const Duration(hours: 2)));
     final paid = SafeJsonParser.toNullableDateTime(
       paymentMap['paid_at'] ?? orderMap['paid_at'] ?? root['paid_at'],
     );

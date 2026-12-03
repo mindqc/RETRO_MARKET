@@ -33,7 +33,9 @@ class ProductController extends Controller
             $products,
             ProductSummaryResource::collection($products->items()),
             'Tìm kiếm sản phẩm thành công.'
-        );
+        )
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache');
     }
 
     /**
@@ -48,6 +50,8 @@ class ProductController extends Controller
             'is_owner' => $result['is_owner'],
             'is_favorited' => $result['is_favorited'],
             'related_products' => ProductSummaryResource::collection($result['related_products']),
-        ], 'Lấy thông tin chi tiết sản phẩm thành công.');
+        ], 'Lấy thông tin chi tiết sản phẩm thành công.')
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache');
     }
 }

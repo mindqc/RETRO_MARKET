@@ -614,7 +614,7 @@ class AuctionLifecycleService
         try {
             return max(60, (int) $this->platformConfig->auctionWinnerPaymentWindowSeconds());
         } catch (\Throwable) {
-            return config('retromarket.demo_mode', false) ? 300 : 1800;
+            return 7200;
         }
     }
 

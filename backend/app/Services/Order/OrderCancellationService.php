@@ -355,8 +355,8 @@ class OrderCancellationService
                 ? $lockedOrder->order_status->value
                 : (string) $lockedOrder->order_status;
 
-            if (! in_array($status, ['PAID', 'PREPARING'], true)) {
-                throw new InvalidStateTransitionException("Người bán chỉ có thể hủy đơn hàng ở trạng thái Đã thanh toán hoặc Đang chuẩn bị hàng (trạng thái hiện tại: {$status}).");
+            if (! in_array($status, ['PENDING_PAYMENT', 'PAID', 'PREPARING'], true)) {
+                throw new InvalidStateTransitionException("Người bán chỉ có thể hủy đơn hàng trước khi chuyển sang Đang giao (trạng thái hiện tại: {$status}).");
             }
 
             // Case B check: P9-03-DEC-01 Option A
@@ -364,10 +364,38 @@ class OrderCancellationService
                 throw new InvalidStateTransitionException('Không thể hủy trực tiếp khi đơn hàng đang có yêu cầu hủy từ người mua.');
             }
 
-            $cleanReason = trim($reason);
+            $cleanReason = trim($reason) !== '' ? trim($reason) : 'Người bán chủ động hủy đơn hàng.';
 
             // Strict lock hierarchy: Product (sorted ASC) -> SellerProfile
             $this->restoreFixedPriceStock($lockedOrder, $status);
+
+            if ($status === 'PENDING_PAYMENT') {
+                Payment::where('order_id', $lockedOrder->id)
+                    ->where('status', PaymentStatus::PENDING)
+                    ->lockForUpdate()
+                    ->update(['status' => PaymentStatus::EXPIRED]);
+
+                $lockedOrder->update([
+                    'order_status' => OrderStatus::CANCELLED,
+                    'payment_status' => PaymentStatus::EXPIRED,
+                    'cancelled_by_role' => 'SELLER',
+                    'cancel_reason' => $cleanReason,
+                    'cancelled_at' => now(),
+                ]);
+
+                Notification::create([
+                    'user_id' => $lockedOrder->buyer_id,
+                    'type' => 'ORDER_CANCELLED',
+                    'title' => 'Đơn hàng đã bị hủy bởi người bán',
+                    'body' => "Đơn hàng #{$lockedOrder->order_code} đã bị hủy bởi người bán với lý do: {$cleanReason}.",
+                    'target_type' => 'orders',
+                    'target_id' => $lockedOrder->id,
+                    'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
+                    'is_read' => false,
+                ]);
+
+                return $lockedOrder->fresh(['items', 'buyer.profile', 'seller.sellerProfile', 'shipment', 'payments']);
+            }
 
             $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
             if (! $sellerProfile) {
@@ -428,7 +456,7 @@ class OrderCancellationService
                 'is_read' => false,
             ]);
 
-            return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+            return $lockedOrder->fresh(['items', 'buyer.profile', 'seller.sellerProfile', 'shipment', 'payments']);
         });
     }
 
@@ -467,17 +495,7 @@ class OrderCancellationService
             /** @var Product|null $product */
             $product = $products->get($pid);
             if ($product) {
-                $restoreQty = $restoreByProduct[$pid];
-                $maxQty = max((int) $product->total_quantity, (int) $product->available_quantity);
-                $product->available_quantity = min(
-                    $maxQty,
-                    (int) $product->available_quantity + $restoreQty
-                );
-                $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
-                if (in_array($status, ['SOLD', 'SOLD_OUT'], true) && (int) $product->available_quantity > 0) {
-                    $product->status = ProductStatus::APPROVED;
-                }
-                $product->save();
+                $product->restoreStock($restoreByProduct[$pid]);
             }
         }
     }

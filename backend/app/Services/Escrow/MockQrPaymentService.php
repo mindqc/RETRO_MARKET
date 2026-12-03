@@ -107,6 +107,9 @@ class MockQrPaymentService
             }
 
             // 1. Mark Payment PAID
+            // Inventory for FIXED_PRICE orders is already atomically decremented once in
+            // CheckoutService::executePlaceOrderTransaction() under lockForUpdate() and restored
+            // only if the order transitions to CANCELLED/EXPIRED — never deduct stock a second time here.
             $payment->update([
                 'status' => PaymentStatus::PAID,
                 'paid_at' => now(),
@@ -224,6 +227,8 @@ class MockQrPaymentService
             }
 
             // 1. Mark Payment PAID
+            // Inventory for FIXED_PRICE orders is already atomically decremented once in
+            // CheckoutService::executePlaceOrderTransaction() under lockForUpdate() — do not double-deduct here.
             $payment->update([
                 'status' => PaymentStatus::PAID,
                 'paid_at' => now(),

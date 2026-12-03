@@ -80,14 +80,14 @@ class CheckoutService
             if ($product->listing_type !== 'FIXED_PRICE') {
                 throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' là sản phẩm đấu giá, không khả dụng để mua ngay.");
             }
-            if ($productStatus === 'SOLD' || (int) $product->available_quantity <= 0) {
+            if ($product->is_sold_out) {
                 throw new ProductOutOfStockException('Sản phẩm đã bán hết');
             }
             if ($productStatus !== 'APPROVED') {
                 throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' hiện chưa được phê duyệt để mua ngay.");
             }
 
-            if ($product->available_quantity < $qty) {
+            if (! $product->hasSufficientStock($qty)) {
                 throw new ProductOutOfStockException("Sản phẩm '{$product->title}' không đủ tồn kho (Còn lại: {$product->available_quantity}).");
             }
 
@@ -131,13 +131,13 @@ class CheckoutService
                 if ($p->listing_type !== 'FIXED_PRICE') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$p->title}' là sản phẩm đấu giá, không khả dụng để mua ngay.");
                 }
-                if ($pStatus === 'SOLD' || (int) $p->available_quantity <= 0) {
+                if ($p->is_sold_out) {
                     throw new ProductOutOfStockException('Sản phẩm đã bán hết');
                 }
                 if ($pStatus !== 'APPROVED') {
                     throw new InvalidStateTransitionException("Sản phẩm '{$p->title}' không còn khả dụng để thanh toán.");
                 }
-                if ($p->available_quantity < $ci->quantity) {
+                if (! $p->hasSufficientStock((int) $ci->quantity)) {
                     throw new ProductOutOfStockException("Sản phẩm '{$p->title}' không đủ tồn kho (Còn lại: {$p->available_quantity}).");
                 }
                 $itemsToCheckout[] = [
@@ -445,9 +445,8 @@ class CheckoutService
                     continue;
                 }
 
-                $isSoldOut = in_array($status, ['SOLD', 'SOLD_OUT'], true)
-                    || (int) $product->available_quantity <= 0
-                    || (int) $product->available_quantity < $qty;
+                $isSoldOut = $product->is_sold_out
+                    || ! $product->hasSufficientStock($qty);
 
                 if ($isSoldOut) {
                     $outOfStockProductIds[] = $pid;
@@ -466,30 +465,27 @@ class CheckoutService
             if (! empty($outOfStockProductIds)) {
                 $conflictMessage = $firstOutOfStockIsAuctionLocked
                     ? "Rất tiếc, sản phẩm {$firstOutOfStockTitle} hiện đang được khóa trong phiên đấu giá!"
-                    : "Rất tiếc, sản phẩm {$firstOutOfStockTitle} vừa có người khác mua mất!";
+                    : "Rất tiếc, sản phẩm {$firstOutOfStockTitle} không đủ tồn kho hoặc vừa có người khác mua mất!";
 
                 throw new CheckoutOutOfStockException($conflictMessage, $outOfStockProductIds);
             }
 
-            // 5. Decrement Stock & Update Status to SOLD if available_quantity reaches 0
+            // 5. Decrement Stock Synchronously Once (at Order Creation) & Mark Sold Out if <= 0.
+            // Payment confirmation (MockQrPaymentService / VnPayService) never deducts stock a second time;
+            // cancelled or expired orders restore stock atomically via OrderCancellationService / OrderExpirationService.
             foreach ($productIds as $pid) {
                 $qty = $requestedQuantities[$pid];
                 /** @var Product $product */
                 $product = $products->get($pid);
-                $newAvailable = (int) $product->available_quantity - $qty;
 
-                if ($newAvailable < 0) {
+                if (! $product->hasSufficientStock($qty)) {
                     throw new CheckoutOutOfStockException(
-                        "Rất tiếc, sản phẩm {$product->title} vừa có người khác mua mất!",
+                        "Rất tiếc, sản phẩm {$product->title} không đủ tồn kho!",
                         [$pid]
                     );
                 }
 
-                $product->available_quantity = $newAvailable;
-                if ($newAvailable === 0) {
-                    $product->status = ProductStatus::SOLD;
-                }
-                $product->save();
+                $product->decrementStock($qty);
             }
 
             // 6. Group by Seller & Create Orders + OrderItems + QR Payments

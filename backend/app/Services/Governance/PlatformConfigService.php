@@ -122,21 +122,34 @@ class PlatformConfigService
     }
 
     /**
-     * Auction winner payment window in seconds (Production: 1800s, Demo: 300s).
+     * Auction winner payment window in seconds (2 hours = 7200s in both Production and Demo).
      */
     public function auctionWinnerPaymentWindowSeconds(): int
     {
         return $this->isDemoMode()
-            ? max(1, (int) $this->get('auction_payment_window_demo_sec', 300))
-            : max(1, (int) $this->get('auction_payment_window_production_sec', 1800));
+            ? max(1, (int) $this->get('auction_payment_window_demo_sec', 7200))
+            : max(1, (int) $this->get('auction_payment_window_production_sec', 7200));
     }
 
     /**
-     * Auction winner payment deadline in minutes (e.g. 30 min in prod, 5 min in demo).
+     * Auction winner payment deadline in minutes (default 120 min = 2 hours).
      */
     public function auctionWinnerPaymentDeadlineMinutes(): int
     {
         return (int) ceil($this->auctionWinnerPaymentWindowSeconds() / 60);
+    }
+
+    /**
+     * Human-readable Vietnamese label for the auction winner payment window (e.g. "2 giờ").
+     */
+    public function auctionWinnerPaymentWindowLabel(): string
+    {
+        $minutes = max(1, $this->auctionWinnerPaymentDeadlineMinutes());
+        if ($minutes % 60 === 0) {
+            return ((int) ($minutes / 60)) . ' giờ';
+        }
+
+        return "{$minutes} phút";
     }
 
     /**

@@ -35,6 +35,28 @@ class SellerProductService
             ->where('order_status', OrderStatus::PAID)
             ->count();
 
+        $ordersPreparingCount = Order::query()
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::PREPARING)
+            ->count();
+
+        $ordersShippingCount = Order::query()
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::SHIPPED)
+            ->count();
+
+        $ordersDeliveredCount = Order::query()
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::DELIVERED)
+            ->count();
+
+        $ordersToProcessCount = $ordersPendingShipment + $ordersPreparingCount;
+
+        $totalRevenue = (float) Order::query()
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::COMPLETED)
+            ->sum('seller_net_amount');
+
         $cancellationRequests = Order::query()
             ->where('seller_id', $seller->id)
             ->where('order_status', OrderStatus::PREPARING)
@@ -61,6 +83,11 @@ class SellerProductService
             ->where('status', ProductStatus::APPROVED)
             ->count();
 
+        $productsHidden = Product::query()
+            ->where('seller_id', $seller->id)
+            ->where('status', ProductStatus::HIDDEN)
+            ->count();
+
         $productsSold = Product::query()
             ->where('seller_id', $seller->id)
             ->where('status', ProductStatus::SOLD)
@@ -82,29 +109,40 @@ class SellerProductService
 
         $activeAuctionsCount = Auction::query()
             ->where('seller_id', $seller->id)
-            ->where('status', 'LIVE')
-            ->where('auction_ends_at', '>', now())
+            ->whereIn('status', ['LIVE', 'ACTIVE'])
+            ->where('auction_ends_at', '>', now()->toIso8601String())
             ->count();
 
         return [
             'shop_slug' => $sellerProfile?->shop_slug,
             'wallet_balance' => (float) ($sellerProfile?->wallet_balance ?? 0.0),
             'escrow_held_balance' => (float) ($sellerProfile?->escrow_held_balance ?? 0.0),
+            'total_revenue' => $totalRevenue,
             'trust_score' => (float) ($sellerProfile?->trust_score ?? 100.0),
             'average_rating' => (float) ($sellerProfile?->average_rating ?? 0.0),
             'review_count' => (int) ($sellerProfile?->review_count ?? 0),
             'completed_orders_count' => (int) ($sellerProfile?->completed_orders_count ?? 0),
             'pending_shipment_count' => $ordersPendingShipment,
+            'preparing_orders_count' => $ordersPreparingCount,
+            'shipping_orders_count' => $ordersShippingCount,
+            'delivered_orders_count' => $ordersDeliveredCount,
+            'orders_to_process_count' => $ordersToProcessCount,
             'active_products_count' => $activeProductsCount,
+            'hidden_products_count' => $productsHidden,
             'sold_out_products_count' => $soldOutProductsCount,
             'active_auctions_count' => $activeAuctionsCount,
             'action_counters' => [
                 'orders_pending_shipment' => $ordersPendingShipment,
+                'orders_preparing' => $ordersPreparingCount,
+                'orders_shipping' => $ordersShippingCount,
+                'orders_delivered' => $ordersDeliveredCount,
+                'orders_to_process' => $ordersToProcessCount,
                 'cancellation_requests' => $cancellationRequests,
                 'open_disputes' => $openDisputes,
                 'products_pending_review' => $productsPendingReview,
                 'products_rejected' => $productsRejected,
                 'products_approved' => $productsApproved,
+                'products_hidden' => $productsHidden,
                 'products_sold' => $productsSold,
             ],
         ];
@@ -388,21 +426,85 @@ class SellerProductService
     }
 
     /**
-     * Change product status by seller (HIDDEN, ARCHIVED).
+     * Change product status by seller (APPROVED <-> HIDDEN, ARCHIVED, DRAFT).
      */
     public function changeSellerListingStatus(User $seller, Product $product, string $targetStatus): Product
     {
+        return $this->quickUpdateSellerProduct($seller, $product, ['status' => $targetStatus]);
+    }
+
+    /**
+     * Quick-update seller product visibility (APPROVED <-> HIDDEN / ARCHIVED / DRAFT), price, or stock quantity.
+     *
+     * @throws RolePermissionDeniedException
+     * @throws InvalidStateTransitionException
+     */
+    public function quickUpdateSellerProduct(User $seller, Product $product, array $payload): Product
+    {
         if ($product->seller_id !== $seller->id) {
-            throw new RolePermissionDeniedException('Bạn không có quyền thay đổi trạng thái sản phẩm này.');
+            throw new RolePermissionDeniedException('Bạn không có quyền thay đổi sản phẩm này.');
         }
 
-        $targetEnum = ProductStatus::from($targetStatus);
+        $currentStatus = $product->status instanceof ProductStatus
+            ? $product->status->value
+            : (string) $product->status;
 
-        $product->update([
-            'status' => $targetEnum,
-        ]);
+        $hasLiveAuctionWithBids = $product->auctions()
+            ->whereIn('status', ['LIVE', 'ACTIVE'])
+            ->where('bid_count', '>', 0)
+            ->exists();
 
-        return $product->fresh();
+        if ($hasLiveAuctionWithBids) {
+            throw new InvalidStateTransitionException('Không thể thay đổi sản phẩm đang trong phiên đấu giá đã có lượt đặt giá.');
+        }
+
+        return DB::transaction(function () use ($product, $payload, $currentStatus) {
+            $lockedProduct = Product::where('id', $product->id)->lockForUpdate()->firstOrFail();
+
+            if (! empty($payload['status'])) {
+                $targetStatus = strtoupper(trim((string) $payload['status']));
+
+                if ($targetStatus === ProductStatus::APPROVED->value && in_array($currentStatus, ['REJECTED', 'PENDING_REVIEW'], true)) {
+                    throw new InvalidStateTransitionException('Sản phẩm đang chờ duyệt hoặc bị từ chối không thể tự chuyển sang Đang hiển thị.');
+                }
+
+                if ($currentStatus === ProductStatus::SOLD->value && $targetStatus === ProductStatus::APPROVED->value && (int) $lockedProduct->available_quantity <= 0) {
+                    throw new InvalidStateTransitionException('Sản phẩm đã bán hết, vui lòng cập nhật tồn kho trước khi hiện lại.');
+                }
+
+                $lockedProduct->status = ProductStatus::from($targetStatus);
+            }
+
+            if (array_key_exists('price', $payload) && $payload['price'] !== null) {
+                $lockedProduct->price = round((float) $payload['price'], 2);
+            }
+
+            $quantityInput = $payload['available_quantity']
+                ?? $payload['stock_quantity']
+                ?? $payload['total_quantity']
+                ?? null;
+
+            if ($quantityInput !== null) {
+                if ($lockedProduct->listing_type === 'AUCTION') {
+                    $qty = max(0, min(1, (int) $quantityInput));
+                    $lockedProduct->available_quantity = $qty;
+                    $lockedProduct->total_quantity = max(1, (int) $lockedProduct->total_quantity);
+                } else {
+                    $qty = max(0, (int) $quantityInput);
+                    $lockedProduct->available_quantity = $qty;
+                    if ($qty > (int) $lockedProduct->total_quantity) {
+                        $lockedProduct->total_quantity = $qty;
+                    }
+                    if ($qty > 0 && $lockedProduct->status === ProductStatus::SOLD) {
+                        $lockedProduct->status = ProductStatus::APPROVED;
+                    }
+                }
+            }
+
+            $lockedProduct->save();
+
+            return $lockedProduct->fresh(['images', 'primaryImage', 'category', 'brand', 'activeAuction', 'latestAuction']);
+        });
     }
 
     /**

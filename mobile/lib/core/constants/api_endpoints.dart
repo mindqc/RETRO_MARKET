@@ -42,6 +42,7 @@ class ApiEndpoints {
   static String sellerProductStatus(int id) => '/seller/products/$id/status';
   static String sellerRelist(int id) => '/seller/products/$id/relist';
   static const String sellerOrders = '/seller/orders';
+  static String sellerOrderStatus(int id) => '/seller/orders/$id/status';
   static String sellerOrderPrepare(int id) => '/seller/orders/$id/prepare';
   static String sellerOrderShip(int id) => '/seller/orders/$id/ship';
   static String sellerOrderDeliver(int id) => '/seller/orders/$id/deliver';

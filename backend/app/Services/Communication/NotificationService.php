@@ -91,10 +91,13 @@ class NotificationService
                 try {
                     $paymentWindowMinutes = app(PlatformConfigService::class)->auctionWinnerPaymentDeadlineMinutes();
                 } catch (\Throwable) {
-                    $paymentWindowMinutes = config('retromarket.demo_mode', false) ? 5 : 30;
+                    $paymentWindowMinutes = 120;
                 }
             }
             $paymentWindowMinutes = max(1, (int) $paymentWindowMinutes);
+            $paymentWindowLabel = ($paymentWindowMinutes % 60 === 0)
+                ? ((int) ($paymentWindowMinutes / 60)) . ' giờ'
+                : "{$paymentWindowMinutes} phút";
 
             $bidderIds = AuctionBid::where('auction_id', $auction->id)
                 ->distinct()
@@ -124,7 +127,7 @@ class NotificationService
                         'user_id' => $bidderId,
                         'type' => 'AUCTION_WON',
                         'title' => '🎉 Chúc mừng bạn đã thắng đấu giá!',
-                        'body' => "Phiên đấu giá {$productTitle} đã khép lại. Hãy thanh toán trong {$paymentWindowMinutes} phút để giữ món đồ này nhé!",
+                        'body' => "Phiên đấu giá {$productTitle} đã khép lại. Hãy thanh toán trong {$paymentWindowLabel} để giữ món đồ này nhé!",
                         'target_type' => 'auction',
                         'target_id' => $auction->id,
                         'deep_link_route' => "/auctions/{$auction->id}",

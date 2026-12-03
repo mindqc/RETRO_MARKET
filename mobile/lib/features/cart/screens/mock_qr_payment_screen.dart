@@ -19,9 +19,8 @@ import '../../../core/widgets/state_feedback_views.dart';
 import '../../orders/models/order_model.dart';
 import '../../orders/repositories/order_fulfillment_repository.dart';
 import '../../orders/screens/order_cancellation_dialog.dart';
-import '../../orders/viewmodels/buyer_order_view_model.dart';
+import '../../orders/utils/inventory_refresh_helper.dart';
 import '../models/payment_session_model.dart';
-import '../viewmodels/cart_view_model.dart';
 import '../viewmodels/payment_view_model.dart';
 import '../widgets/checkout_progress_stepper.dart';
 
@@ -152,7 +151,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
     if (!_hasShownExpiredSnackBar) {
       _hasShownExpiredSnackBar = true;
       final message = latestSession.isAuctionOrder
-          ? 'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.'
+          ? 'Đã quá hạn thanh toán 2 giờ. Đơn hàng đã tự động huỷ.'
           : 'Đơn hàng đã hết hạn thanh toán và đã tự động huỷ.';
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -167,7 +166,13 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
 
     if (!_hasSyncedExpiryWithServer && latestSession.paymentId > 0) {
       _hasSyncedExpiryWithServer = true;
-      unawaited(currentVm.pollPaymentStatus(latestSession.paymentId));
+      unawaited(
+        currentVm.pollPaymentStatus(latestSession.paymentId).then((_) {
+          if (mounted) {
+            _refreshCartAndOrdersAfterPayment();
+          }
+        }),
+      );
     }
   }
 
@@ -295,17 +300,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
   }
 
   void _refreshCartAndOrdersAfterPayment() {
-    try {
-      final container = ProviderScope.containerOf(context, listen: false);
-      if (container.exists(cartViewModelProvider)) {
-        ref.read(cartViewModelProvider).loadCart(silent: true);
-      }
-      if (container.exists(buyerOrderViewModelProvider)) {
-        ref.read(buyerOrderViewModelProvider).loadPurchases(refresh: true);
-      }
-    } catch (_) {
-      // Safe fallback in isolated widget tests without full ProviderScope state.
-    }
+    InventoryRefreshHelper.refreshAll(ref, context);
   }
 
   Future<void> _handleCancelOrder(PaymentSessionModel session) async {
@@ -459,7 +454,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
 
   Widget _buildExpiredNoticeCard(PaymentSessionModel session) {
     final message = session.isAuctionOrder
-        ? 'Đã quá hạn thanh toán 5 phút. Đơn hàng đã tự động huỷ.'
+        ? 'Đã quá hạn thanh toán 2 giờ. Đơn hàng đã tự động huỷ.'
         : 'Đơn hàng đã hết hạn thanh toán và đã tự động huỷ.';
 
     return Container(
@@ -1028,7 +1023,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                   isExpired
                       ? 'Đã hết hạn thanh toán'
                       : (session.isAuctionOrder
-                            ? 'Hạn thanh toán (5 phút)'
+                            ? 'Hạn thanh toán (2 giờ)'
                             : 'Hạn thanh toán còn lại'),
                   style: const TextStyle(
                     color: Color(0xFFDCE9D9),
@@ -1041,7 +1036,7 @@ class _MockQrPaymentScreenState extends ConsumerState<MockQrPaymentScreen> {
                   endsAt: isExpired
                       ? DateTime.fromMillisecondsSinceEpoch(0)
                       : session.effectivePaymentDeadline,
-                  showMinutesSecondsOnly: true,
+                  showMinutesSecondsOnly: false,
                   customClock: () => session.usesLocalAnchorClock
                       ? DateTime.now()
                       : ServerTimeService.instance.now(),

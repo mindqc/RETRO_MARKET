@@ -7,15 +7,20 @@ class SellerDashboardModel {
   final double trustScore;
   final double walletBalance;
   final double escrowHeldBalance;
+  final double totalRevenue;
   final double averageRating;
   final int reviewCount;
   final int completedOrdersCount;
   final int pendingShipmentCount;
   final int preparingOrdersCount;
+  final int shippingOrdersCount;
+  final int deliveredOrdersCount;
+  final int ordersToProcessCount;
   final int disputedOrdersCount;
   final int pendingReviewCount;
   final int rejectedProductsCount;
   final int activeProductsCount;
+  final int hiddenProductsCount;
   final int soldOutProductsCount;
   final int activeAuctionsCount;
 
@@ -25,15 +30,20 @@ class SellerDashboardModel {
     this.trustScore = 100.0,
     this.walletBalance = 0.0,
     this.escrowHeldBalance = 0.0,
+    this.totalRevenue = 0.0,
     this.averageRating = 5.0,
     this.reviewCount = 0,
     this.completedOrdersCount = 0,
     this.pendingShipmentCount = 0,
     this.preparingOrdersCount = 0,
+    this.shippingOrdersCount = 0,
+    this.deliveredOrdersCount = 0,
+    this.ordersToProcessCount = 0,
     this.disputedOrdersCount = 0,
     this.pendingReviewCount = 0,
     this.rejectedProductsCount = 0,
     this.activeProductsCount = 0,
+    this.hiddenProductsCount = 0,
     this.soldOutProductsCount = 0,
     this.activeAuctionsCount = 0,
   });
@@ -55,6 +65,19 @@ class SellerDashboardModel {
           : 'Tiệm Đồ Si Vintage',
     );
 
+    final pendingShip = SafeJsonParser.toInt(
+      json['pending_shipment_count'] ??
+          actionCounters['orders_pending_shipment'] ??
+          json['paid_orders_count'],
+    );
+    final preparing = SafeJsonParser.toInt(
+      json['preparing_orders_count'] ?? actionCounters['orders_preparing'],
+    );
+    final toProcess = SafeJsonParser.toInt(
+      json['orders_to_process_count'] ?? actionCounters['orders_to_process'],
+      defaultValue: pendingShip + preparing,
+    );
+
     return SellerDashboardModel(
       shopName: resolvedShopName,
       shopSlug: rawSlug,
@@ -62,19 +85,20 @@ class SellerDashboardModel {
           SafeJsonParser.toDouble(json['trust_score'], defaultValue: 100.0),
       walletBalance: SafeJsonParser.toDouble(json['wallet_balance']),
       escrowHeldBalance: SafeJsonParser.toDouble(json['escrow_held_balance']),
+      totalRevenue: SafeJsonParser.toDouble(json['total_revenue']),
       averageRating:
           SafeJsonParser.toDouble(json['average_rating'], defaultValue: 0.0),
       reviewCount: SafeJsonParser.toInt(json['review_count']),
       completedOrdersCount: SafeJsonParser.toInt(json['completed_orders_count']),
-      pendingShipmentCount: SafeJsonParser.toInt(
-        json['pending_shipment_count'] ??
-            actionCounters['orders_pending_shipment'] ??
-            json['paid_orders_count'],
+      pendingShipmentCount: pendingShip,
+      preparingOrdersCount: preparing,
+      shippingOrdersCount: SafeJsonParser.toInt(
+        json['shipping_orders_count'] ?? actionCounters['orders_shipping'],
       ),
-      preparingOrdersCount: SafeJsonParser.toInt(
-        actionCounters['cancellation_requests'] ??
-            json['preparing_orders_count'],
+      deliveredOrdersCount: SafeJsonParser.toInt(
+        json['delivered_orders_count'] ?? actionCounters['orders_delivered'],
       ),
+      ordersToProcessCount: toProcess,
       disputedOrdersCount: SafeJsonParser.toInt(
         actionCounters['open_disputes'] ?? json['disputed_orders_count'],
       ),
@@ -87,6 +111,9 @@ class SellerDashboardModel {
       ),
       activeProductsCount: SafeJsonParser.toInt(
         json['active_products_count'] ?? actionCounters['products_approved'],
+      ),
+      hiddenProductsCount: SafeJsonParser.toInt(
+        json['hidden_products_count'] ?? actionCounters['products_hidden'],
       ),
       soldOutProductsCount: SafeJsonParser.toInt(
         json['sold_out_products_count'] ??
@@ -104,20 +131,30 @@ class SellerDashboardModel {
       'trust_score': trustScore,
       'wallet_balance': walletBalance,
       'escrow_held_balance': escrowHeldBalance,
+      'total_revenue': totalRevenue,
       'average_rating': averageRating,
       'review_count': reviewCount,
       'completed_orders_count': completedOrdersCount,
       'pending_shipment_count': pendingShipmentCount,
+      'preparing_orders_count': preparingOrdersCount,
+      'shipping_orders_count': shippingOrdersCount,
+      'delivered_orders_count': deliveredOrdersCount,
+      'orders_to_process_count': ordersToProcessCount,
       'active_products_count': activeProductsCount,
+      'hidden_products_count': hiddenProductsCount,
       'sold_out_products_count': soldOutProductsCount,
       'active_auctions_count': activeAuctionsCount,
       'action_counters': {
         'orders_pending_shipment': pendingShipmentCount,
-        'cancellation_requests': preparingOrdersCount,
+        'orders_preparing': preparingOrdersCount,
+        'orders_shipping': shippingOrdersCount,
+        'orders_delivered': deliveredOrdersCount,
+        'orders_to_process': ordersToProcessCount,
         'open_disputes': disputedOrdersCount,
         'products_pending_review': pendingReviewCount,
         'products_rejected': rejectedProductsCount,
         'products_approved': activeProductsCount,
+        'products_hidden': hiddenProductsCount,
         'products_sold': soldOutProductsCount,
       },
     };

@@ -27,7 +27,9 @@ class CatalogController extends Controller
             'live_auctions' => AuctionCardResource::collection($feed['live_auctions']),
             'featured_sellers' => $feed['featured_sellers'],
             'latest_products' => ProductSummaryResource::collection($feed['latest_products']),
-        ], 'Lấy dữ liệu trang chủ thành công.');
+        ], 'Lấy dữ liệu trang chủ thành công.')
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache');
     }
 
     /**

@@ -149,6 +149,36 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
     return true;
   }
 
+  /// Refreshes the active search/category listing without flashing a loading spinner when silent.
+  Future<void> refresh({bool silent = true}) async {
+    if (isDisposed) return;
+    if (silent && state.data == null && _paginationMeta == null) {
+      return;
+    }
+
+    final queryToRun = _currentQuery.copyWith(page: 1);
+    if (!queryToRun.isPriceRangeValid) return;
+
+    if (!silent) {
+      await search(queryToRun);
+      return;
+    }
+
+    try {
+      final paginated = await repository.searchProducts(queryToRun);
+      if (isDisposed) return;
+      _currentQuery = queryToRun;
+      _paginationMeta = paginated.meta;
+      if (paginated.items.isEmpty) {
+        setEmpty('Không tìm thấy sản phẩm phù hợp với bộ lọc.');
+      } else {
+        setSuccess(paginated.items);
+      }
+    } catch (_) {
+      // Preserve current results if background refresh fails transiently.
+    }
+  }
+
   /// Loads next page for infinite scrolling
   Future<void> loadNextPage() async {
     if (_isLoadingMore || !hasMorePages) return;

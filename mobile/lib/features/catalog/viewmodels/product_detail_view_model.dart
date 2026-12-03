@@ -96,6 +96,32 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
     }
   }
 
+  /// Silently refreshes the currently displayed product detail to reflect updated stock immediately.
+  Future<void> refreshCurrentProduct({int? productId, bool silent = true}) async {
+    if (isDisposed) return;
+    final current = state.data;
+    final targetId = current?.id ?? productId;
+    if (targetId == null || targetId <= 0) return;
+
+    if (!silent) {
+      await loadProductDetail(targetId);
+      return;
+    }
+
+    try {
+      final fresh = await repository.fetchProductDetail(targetId);
+      if (isDisposed) return;
+      if (fresh.availableQuantity <= 0) {
+        _selectedQuantity = 1;
+      } else if (_selectedQuantity > fresh.availableQuantity) {
+        _selectedQuantity = fresh.availableQuantity;
+      }
+      setSuccess(fresh);
+    } catch (_) {
+      // Keep existing detail visible on transient background refresh errors.
+    }
+  }
+
   Future<void> _loadSellerReviewsAndOtherProducts(
     ProductDetailModel product,
   ) async {

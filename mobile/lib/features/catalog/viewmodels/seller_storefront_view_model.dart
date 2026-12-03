@@ -55,6 +55,26 @@ class SellerStorefrontViewModel extends BaseViewModel<SellerPublicProfileModel> 
     );
   }
 
+  /// Silently refreshes the currently loaded seller storefront listings to reflect latest stock.
+  Future<void> refreshCurrentStorefront({bool silent = true}) async {
+    if (isDisposed) return;
+    final sellerId = state.data?.userId;
+    if (sellerId == null || sellerId <= 0) return;
+
+    if (!silent) {
+      await loadStorefront(sellerId);
+      return;
+    }
+
+    try {
+      final fresh = await repository.fetchSellerStorefront(sellerId);
+      if (isDisposed) return;
+      setSuccess(fresh);
+    } catch (_) {
+      // Keep existing storefront visible on transient background refresh errors.
+    }
+  }
+
   /// Loads verified buyer reviews for seller storefront
   Future<void> loadReviews(int sellerId, {int? rating}) async {
     _isLoadingReviews = true;

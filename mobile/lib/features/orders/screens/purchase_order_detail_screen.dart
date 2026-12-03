@@ -16,6 +16,7 @@ import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../models/order_model.dart';
+import '../utils/inventory_refresh_helper.dart';
 import '../utils/order_rebuy_helper.dart';
 import '../viewmodels/buyer_order_view_model.dart';
 import 'order_cancellation_dialog.dart';
@@ -850,6 +851,9 @@ class _PurchaseOrderDetailScreenState
                     },
                   );
                   if (confirmed == true && mounted) {
+                    if (!order.isPreparing) {
+                      InventoryRefreshHelper.refreshAll(ref, context);
+                    }
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         backgroundColor: AppColors.pineDeep,
