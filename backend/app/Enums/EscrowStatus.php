@@ -9,6 +9,7 @@ enum EscrowStatus: string
     case RELEASED = 'RELEASED';
     case REFUNDED = 'REFUNDED';
     case PARTIALLY_REFUNDED = 'PARTIALLY_REFUNDED';
+    case REFUND_PENDING = 'REFUND_PENDING';
 
     public function label(): string
     {
@@ -18,6 +19,7 @@ enum EscrowStatus: string
             self::RELEASED => 'Đã giải ngân 100% cho Người bán',
             self::REFUNDED => 'Đã hoàn tiền 100% cho Người mua',
             self::PARTIALLY_REFUNDED => 'Đã hoàn tiền một phần',
+            self::REFUND_PENDING => 'Đang xử lý hoàn tiền cho Người mua',
         };
     }
 }

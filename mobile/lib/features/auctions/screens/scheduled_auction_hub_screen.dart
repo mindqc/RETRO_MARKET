@@ -291,13 +291,21 @@ class _ScheduledAuctionHubScreenState
       return _buildGroupedAllView(vm, spotlight);
     }
 
+    final showSpotlight =
+        vm.currentTab != 'completed' && !spotlight.isCompleted;
+
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        SliverToBoxAdapter(
-          child: _buildFlagshipSpotlightBanner(context, spotlight, vm.items.length),
-        ),
+        if (showSpotlight)
+          SliverToBoxAdapter(
+            child: _buildFlagshipSpotlightBanner(
+              context,
+              spotlight,
+              vm.items.length,
+            ),
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
           sliver: _buildAuctionGridSliver(vm.items),
@@ -349,9 +357,14 @@ class _ScheduledAuctionHubScreenState
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        SliverToBoxAdapter(
-          child: _buildFlagshipSpotlightBanner(context, spotlight, vm.items.length),
-        ),
+        if (!spotlight.isCompleted)
+          SliverToBoxAdapter(
+            child: _buildFlagshipSpotlightBanner(
+              context,
+              spotlight,
+              vm.items.length,
+            ),
+          ),
         if (endingSoon.isNotEmpty) ...[
           _buildGroupHeaderSliver(
             title: 'Sắp kết thúc',
@@ -635,7 +648,7 @@ class _ScheduledAuctionHubScreenState
                 endsAt: card.auctionEndsAt,
                 primaryImageUrl: card.primaryImageUrl,
                 categoryName: card.categoryName,
-                status: card.status,
+                status: card.listDisplayStatus,
                 extendedCount: card.extendedCount,
                 isOwner: card.isOwner,
                 onTap: () => _openAuctionRoom(context, card.id),

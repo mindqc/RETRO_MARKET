@@ -10,6 +10,7 @@ enum PaymentStatus: string
     case FAILED = 'FAILED';
     case EXPIRED = 'EXPIRED';
     case REFUNDED = 'REFUNDED';
+    case REFUND_PENDING = 'REFUND_PENDING';
 
     public function label(): string
     {
@@ -20,6 +21,7 @@ enum PaymentStatus: string
             self::FAILED => 'Thanh toán thất bại',
             self::EXPIRED => 'Đã hết hạn thanh toán',
             self::REFUNDED => 'Đã hoàn tiền',
+            self::REFUND_PENDING => 'Đang chờ hoàn tiền',
         };
     }
 }

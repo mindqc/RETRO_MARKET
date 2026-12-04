@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +17,7 @@ import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
+import '../../cart/viewmodels/cart_view_model.dart';
 import '../models/order_model.dart';
 import '../utils/inventory_refresh_helper.dart';
 import '../utils/order_rebuy_helper.dart';
@@ -83,6 +86,104 @@ class _PurchaseOrderDetailScreenState
       if (mounted) {
         setState(() => _isRebuying = false);
       }
+    }
+  }
+
+  void _invalidateAndRefreshCart() {
+    try {
+      final container = ProviderScope.containerOf(context, listen: false);
+      final cartMounted = container.exists(cartViewModelProvider);
+      ref.invalidate(cartViewModelProvider);
+      if (cartMounted) {
+        unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+      }
+    } catch (_) {
+      ref.invalidate(cartViewModelProvider);
+    }
+  }
+
+  Future<void> _handleCancelOrder(
+    OrderModel order,
+    BuyerOrderViewModel vm,
+  ) async {
+    final bool wasPreparing = order.isPreparing;
+    final bool wasPaidOrder = order.wasPaidBeforeCancel;
+    final bool wasAuctionOrder = order.isAuctionOrder;
+
+    final confirmed = await OrderCancellationDialog.show(
+      context,
+      order: order,
+      onConfirmCancel: (reason) async {
+        final updated = await vm.submitCancelOrder(
+          order.id,
+          reason: reason,
+        );
+        if (updated == null) {
+          throw Exception(
+            vm.actionErrorMessage ?? 'Không thể huỷ đơn hàng.',
+          );
+        }
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    if (wasPreparing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            'Đã gửi yêu cầu xin huỷ đơn hàng ${order.orderCode}.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final cancelResult = vm.lastCancellationResult;
+    final bool isAuction =
+        wasAuctionOrder ||
+        (cancelResult?.order.isAuctionOrder ?? false) ||
+        (cancelResult?.auctionReopenedInCart ?? false);
+    final bool isRefundInitiated =
+        (cancelResult?.refundInitiated ?? false) ||
+        wasPaidOrder ||
+        (cancelResult?.order.isRefundPending ?? false);
+
+    InventoryRefreshHelper.refreshAll(ref, context);
+    if (isAuction) {
+      _invalidateAndRefreshCart();
+    }
+
+    if (isAuction) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          duration: const Duration(seconds: 5),
+          content: Text(
+            'Đơn đấu giá ${order.orderCode} đã được đưa trở lại Giỏ hàng để tiếp tục đếm ngược trong hạn 12 giờ.',
+          ),
+        ),
+      );
+    } else if (!isRefundInitiated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            'Đã huỷ đơn hàng ${order.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
+          ),
+        ),
+      );
+    }
+
+    if (isRefundInitiated && mounted) {
+      await OrderCancellationDialog.showRefundInitiatedDialog(
+        context,
+        refundMessage: cancelResult?.refundMessage,
+        isAuctionReturnedToCart: isAuction,
+      );
     }
   }
 
@@ -834,39 +935,7 @@ class _PurchaseOrderDetailScreenState
                   side: const BorderSide(color: AppColors.priceCrimson),
                   shape: const StadiumBorder(),
                 ),
-                onPressed: () async {
-                  final confirmed = await OrderCancellationDialog.show(
-                    context,
-                    order: order,
-                    onConfirmCancel: (reason) async {
-                      final updated = await vm.submitCancelOrder(
-                        order.id,
-                        reason: reason,
-                      );
-                      if (updated == null) {
-                        throw Exception(
-                          vm.actionErrorMessage ?? 'Không thể huỷ đơn hàng.',
-                        );
-                      }
-                    },
-                  );
-                  if (confirmed == true && mounted) {
-                    if (!order.isPreparing) {
-                      InventoryRefreshHelper.refreshAll(ref, context);
-                    }
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        backgroundColor: AppColors.pineDeep,
-                        duration: const Duration(seconds: 4),
-                        content: Text(
-                          order.isPreparing
-                              ? 'Đã gửi yêu cầu xin huỷ đơn hàng ${order.orderCode}.'
-                              : 'Đã huỷ đơn hàng ${order.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
-                        ),
-                      ),
-                    );
-                  }
-                },
+                onPressed: () => _handleCancelOrder(order, vm),
                 child: Text(order.isPreparing ? 'Xin hủy đơn' : 'Hủy đơn hàng'),
               ),
             if (order.canBuyerOpenDispute)

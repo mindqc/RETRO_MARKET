@@ -158,6 +158,8 @@ class Auction extends Model
 
     public function order(): HasOne
     {
-        return $this->hasOne(Order::class, 'auction_id');
+        return $this->hasOne(Order::class, 'auction_id')
+            ->whereNotIn('order_status', ['CANCELLED', 'REFUNDED', 'REFUND_PENDING'])
+            ->latest('id');
     }
 }

@@ -97,8 +97,9 @@ class CartViewModel extends BaseViewModel<CartModel> {
           }
         }
 
-        // Best-effort sync to uncheck any sold-out item that was still marked selected on server
+        // Best-effort sync to uncheck any sold-out regular item that was still marked selected on server
         for (final itemId in soldOutSelectedIdsToUncheck) {
+          if (itemId <= 0) continue;
           unawaited(
             repository
                 .updateCartItemSelection(
@@ -145,6 +146,10 @@ class CartViewModel extends BaseViewModel<CartModel> {
     setSuccess(updatedCart);
 
     _desiredSelection[cartItemId] = targetSelection!;
+    if (cartItemId <= 0) {
+      _persistedSelection[cartItemId] = targetSelection!;
+      return;
+    }
     _syncItem(cartItemId);
   }
 
@@ -187,7 +192,11 @@ class CartViewModel extends BaseViewModel<CartModel> {
         for (final item in group.items) {
           if (item.isSelectable && item.isSelected != targetSelection) {
             _desiredSelection[item.id] = targetSelection;
-            _syncItem(item.id);
+            if (item.id <= 0) {
+              _persistedSelection[item.id] = targetSelection;
+            } else {
+              _syncItem(item.id);
+            }
           }
         }
       }
@@ -220,7 +229,11 @@ class CartViewModel extends BaseViewModel<CartModel> {
       for (final item in group.items) {
         if (item.isSelectable && item.isSelected != targetSelection) {
           _desiredSelection[item.id] = targetSelection;
-          _syncItem(item.id);
+          if (item.id <= 0) {
+            _persistedSelection[item.id] = targetSelection;
+          } else {
+            _syncItem(item.id);
+          }
         }
       }
     }
@@ -360,6 +373,11 @@ class CartViewModel extends BaseViewModel<CartModel> {
 
     if (targetItem == null) return;
 
+    // Won-auction items have fixed quantity = 1 and cannot be edited
+    if (targetItem.isAuctionItem) {
+      return;
+    }
+
     // If decreasing to 0 or less, remove item
     if (newQty <= 0) {
       await removeItem(cartItemId);
@@ -399,6 +417,21 @@ class CartViewModel extends BaseViewModel<CartModel> {
   Future<void> removeItem(int cartItemId) async {
     final current = state.data;
     if (current == null) return;
+
+    CartItemModel? targetItem;
+    for (final group in current.sellerGroups) {
+      for (final item in group.items) {
+        if (item.id == cartItemId) {
+          targetItem = item;
+          break;
+        }
+      }
+      if (targetItem != null) break;
+    }
+    if (targetItem != null &&
+        (targetItem.isAuctionItem || !targetItem.canDelete)) {
+      return;
+    }
 
     // Optimistic UI update
     final updatedGroups = <CartSellerGroupModel>[];

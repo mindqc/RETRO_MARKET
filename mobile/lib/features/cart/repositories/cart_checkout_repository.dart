@@ -5,6 +5,7 @@ import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/services/server_time_service.dart';
 import '../../../core/utils/safe_json_parser.dart';
+import '../../profile/models/user_address_model.dart';
 import '../models/cart_item_model.dart';
 import '../models/cart_model.dart';
 import '../models/checkout_preview_model.dart';
@@ -134,32 +135,88 @@ class CartCheckoutRepository {
     return CheckoutPreviewModel.fromJson(data);
   }
 
+  /// Fetches the buyer's default (or first available) shipping address.
+  /// GET /api/v1/profile/addresses
+  Future<UserAddressModel?> fetchDefaultAddress({int? preferredAddressId}) async {
+    try {
+      final response = await dioClient.get<Map<String, dynamic>>(
+        ApiEndpoints.addresses,
+      );
+      final raw = response.data?['data'];
+      List<dynamic> list = const [];
+      if (raw is List) {
+        list = raw;
+      } else if (raw is Map && raw['addresses'] is List) {
+        list = raw['addresses'] as List;
+      } else if (raw is Map && raw['items'] is List) {
+        list = raw['items'] as List;
+      }
+
+      final addresses = <UserAddressModel>[];
+      for (final entry in list) {
+        if (entry is Map<String, dynamic>) {
+          addresses.add(UserAddressModel.fromJson(entry));
+        } else if (entry is Map) {
+          addresses.add(
+            UserAddressModel.fromJson(Map<String, dynamic>.from(entry)),
+          );
+        }
+      }
+      if (addresses.isEmpty) return null;
+
+      if (preferredAddressId != null && preferredAddressId > 0) {
+        for (final addr in addresses) {
+          if (addr.id == preferredAddressId) return addr;
+        }
+      }
+      for (final addr in addresses) {
+        if (addr.isDefault) return addr;
+      }
+      return addresses.first;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Places order and creates initial payment session (M-OR-01 / OF-02).
+  /// Supports both VIETQR and COD (`payment_method = 'COD' | 'VIETQR'`).
   /// POST /api/v1/orders
   Future<PaymentSessionModel> placeOrder({
-    required String source, // 'CART' or 'BUY_NOW'
+    required String source, // 'CART', 'BUY_NOW', or 'AUCTION'
     List<int>? cartItemIds,
     int? productId,
+    int? auctionId,
     int? quantity,
     required int shippingAddressId,
+    String paymentMethod = 'VIETQR',
     String? note,
     String? idempotencyKey,
   }) async {
-    final normalizedSource = source.toUpperCase();
+    final normalizedSource = source.trim().toUpperCase();
+    final normalizedPaymentMethod = paymentMethod.trim().toUpperCase();
     final payload = <String, dynamic>{
       'source': normalizedSource,
+      'payment_method':
+          normalizedPaymentMethod == 'COD' ? 'COD' : normalizedPaymentMethod,
       'address_id': shippingAddressId,
       'shipping_address_id': shippingAddressId,
     };
-    if (normalizedSource == 'BUY_NOW') {
+    if (normalizedSource == 'AUCTION') {
+      if (auctionId != null && auctionId > 0) {
+        payload['auction_id'] = auctionId;
+      }
+    } else if (normalizedSource == 'BUY_NOW') {
       if (productId != null && productId > 0) {
         payload['product_id'] = productId;
         payload['quantity'] = (quantity != null && quantity > 0) ? quantity : 1;
       }
     } else {
-      final validIds = cartItemIds?.where((id) => id > 0).toList();
+      final validIds = cartItemIds?.where((id) => id != 0).toList();
       if (validIds != null && validIds.isNotEmpty) {
         payload['cart_item_ids'] = validIds;
+      }
+      if (auctionId != null && auctionId > 0) {
+        payload['auction_id'] = auctionId;
       }
     }
     final trimmedNote = note?.trim();

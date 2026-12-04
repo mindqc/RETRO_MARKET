@@ -25,6 +25,7 @@ class Order extends Model
         'buyer_id',
         'seller_id',
         'order_source',
+        'payment_method',
         'auction_id',
         'item_subtotal',
         'shipping_fee',

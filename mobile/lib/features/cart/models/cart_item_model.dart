@@ -16,6 +16,12 @@ class CartItemModel {
   final String? productStatus;
   final bool isAvailable;
   final bool isSelected;
+  final bool isAuctionItem;
+  final int? auctionId;
+  final DateTime? paymentDeadline;
+  final int? remainingPaymentSeconds;
+  final DateTime? fetchedAt;
+  final bool canDelete;
 
   const CartItemModel({
     required this.id,
@@ -32,9 +38,18 @@ class CartItemModel {
     this.productStatus,
     this.isAvailable = true,
     this.isSelected = true,
+    this.isAuctionItem = false,
+    this.auctionId,
+    this.paymentDeadline,
+    this.remainingPaymentSeconds,
+    this.fetchedAt,
+    this.canDelete = true,
   });
 
   bool get isSoldOut {
+    if (isAuctionItem) {
+      return !isAvailable || isPaymentDeadlineExpired;
+    }
     final normalizedStatus = productStatus?.trim().toUpperCase();
     return availableQuantity <= 0 ||
         normalizedStatus == 'SOLD_OUT' ||
@@ -46,11 +61,57 @@ class CartItemModel {
 
   bool get effectiveIsSelected => isSelectable && isSelected;
 
+  bool get isAuctionLocked => isAuctionItem && !canDelete;
+
+  /// Computes remaining payment seconds (>= 0) for won-auction items, or null if not applicable.
+  int? computeRemainingPaymentSeconds({DateTime? now}) {
+    if (!isAuctionItem) return null;
+    final current = now ?? DateTime.now();
+    if (remainingPaymentSeconds != null) {
+      if (remainingPaymentSeconds! <= 0) return 0;
+      final anchor = fetchedAt ?? current;
+      final elapsed = current.difference(anchor).inSeconds;
+      final rem = remainingPaymentSeconds! - (elapsed > 0 ? elapsed : 0);
+      return rem > 0 ? rem : 0;
+    }
+    if (paymentDeadline != null) {
+      final rem = paymentDeadline!.difference(current).inSeconds;
+      return rem > 0 ? rem : 0;
+    }
+    return null;
+  }
+
+  bool get isPaymentDeadlineExpired {
+    if (!isAuctionItem) return false;
+    final rem = computeRemainingPaymentSeconds();
+    return rem != null && rem <= 0;
+  }
+
   factory CartItemModel.fromJson(Map<String, dynamic> json) {
-    final double price = SafeJsonParser.toDouble(
-      json['price'] ?? json['unit_price'],
+    final nowLocal = DateTime.now();
+    final int? parsedAuctionId = SafeJsonParser.toNullableInt(
+      json['auction_id'],
     );
-    final int qty = SafeJsonParser.toInt(json['quantity'], defaultValue: 1);
+    final bool parsedIsAuctionItem = SafeJsonParser.toBool(
+      json['is_auction_item'],
+      defaultValue: parsedAuctionId != null && parsedAuctionId > 0,
+    );
+    final DateTime? parsedPaymentDeadline = SafeJsonParser.toNullableDateTime(
+      json['payment_deadline'] ?? json['payment_expires_at'],
+    );
+    final int? parsedRemainingPaymentSeconds = SafeJsonParser.toNullableInt(
+      json['remaining_payment_seconds'],
+    );
+    final bool parsedCanDelete = SafeJsonParser.toBool(
+      json['can_delete'],
+      defaultValue: !parsedIsAuctionItem,
+    );
+
+    final double price = SafeJsonParser.toDouble(
+      json['unit_price'] ?? json['price'],
+    );
+    final int rawQty = SafeJsonParser.toInt(json['quantity'], defaultValue: 1);
+    final int qty = parsedIsAuctionItem ? 1 : (rawQty > 0 ? rawQty : 1);
     final double subtotal = SafeJsonParser.toDouble(
       json['line_total'] ?? json['item_subtotal'],
       defaultValue: price * qty,
@@ -69,24 +130,27 @@ class CartItemModel {
     final int? parsedAvailable = json['available_quantity'] != null
         ? SafeJsonParser.toInt(json['available_quantity'])
         : null;
-    final int resolvedAvailableQty =
-        (parsedStock != null && parsedAvailable != null)
-            ? (parsedStock < parsedAvailable ? parsedStock : parsedAvailable)
-            : (parsedStock ?? parsedAvailable ?? 1);
+    final int resolvedAvailableQty = parsedIsAuctionItem
+        ? 1
+        : ((parsedStock != null && parsedAvailable != null)
+              ? (parsedStock < parsedAvailable ? parsedStock : parsedAvailable)
+              : (parsedStock ?? parsedAvailable ?? 1));
 
     final String? parsedStatus = SafeJsonParser.toNullableString(
       json['product_status'] ?? json['status'] ?? nestedProduct?['status'],
     );
     final normalizedStatus = parsedStatus?.trim().toUpperCase();
     final bool statusSoldOut =
-        normalizedStatus == 'SOLD_OUT' || normalizedStatus == 'SOLD';
+        !parsedIsAuctionItem &&
+        (normalizedStatus == 'SOLD_OUT' || normalizedStatus == 'SOLD');
 
     final bool rawIsAvailable = SafeJsonParser.toBool(
       json['is_available'],
       defaultValue: true,
     );
-    final bool effectiveIsAvailable =
-        rawIsAvailable && resolvedAvailableQty > 0 && !statusSoldOut;
+    final bool effectiveIsAvailable = parsedIsAuctionItem
+        ? rawIsAvailable
+        : (rawIsAvailable && resolvedAvailableQty > 0 && !statusSoldOut);
 
     final bool rawIsSelected = SafeJsonParser.toBool(
       json['is_selected'],
@@ -121,6 +185,12 @@ class CartItemModel {
       productStatus: parsedStatus,
       isAvailable: effectiveIsAvailable,
       isSelected: effectiveIsSelected,
+      isAuctionItem: parsedIsAuctionItem,
+      auctionId: parsedAuctionId,
+      paymentDeadline: parsedPaymentDeadline,
+      remainingPaymentSeconds: parsedRemainingPaymentSeconds,
+      fetchedAt: nowLocal,
+      canDelete: parsedCanDelete,
     );
   }
 
@@ -140,6 +210,13 @@ class CartItemModel {
       if (productStatus != null) 'product_status': productStatus,
       'is_available': isAvailable,
       'is_selected': effectiveIsSelected,
+      'is_auction_item': isAuctionItem,
+      if (auctionId != null) 'auction_id': auctionId,
+      if (paymentDeadline != null)
+        'payment_deadline': paymentDeadline!.toIso8601String(),
+      if (remainingPaymentSeconds != null)
+        'remaining_payment_seconds': remainingPaymentSeconds,
+      'can_delete': canDelete,
     };
   }
 
@@ -158,9 +235,16 @@ class CartItemModel {
     String? productStatus,
     bool? isAvailable,
     bool? isSelected,
+    bool? isAuctionItem,
+    int? auctionId,
+    DateTime? paymentDeadline,
+    int? remainingPaymentSeconds,
+    DateTime? fetchedAt,
+    bool? canDelete,
   }) {
+    final resolvedIsAuction = isAuctionItem ?? this.isAuctionItem;
     final newPrice = unitPrice ?? this.unitPrice;
-    final newQty = quantity ?? this.quantity;
+    final newQty = resolvedIsAuction ? 1 : (quantity ?? this.quantity);
     return CartItemModel(
       id: id ?? this.id,
       productId: productId ?? this.productId,
@@ -176,6 +260,13 @@ class CartItemModel {
       productStatus: productStatus ?? this.productStatus,
       isAvailable: isAvailable ?? this.isAvailable,
       isSelected: isSelected ?? this.isSelected,
+      isAuctionItem: resolvedIsAuction,
+      auctionId: auctionId ?? this.auctionId,
+      paymentDeadline: paymentDeadline ?? this.paymentDeadline,
+      remainingPaymentSeconds:
+          remainingPaymentSeconds ?? this.remainingPaymentSeconds,
+      fetchedAt: fetchedAt ?? this.fetchedAt,
+      canDelete: canDelete ?? this.canDelete,
     );
   }
 }

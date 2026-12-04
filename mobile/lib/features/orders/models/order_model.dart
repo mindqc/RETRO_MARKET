@@ -54,6 +54,9 @@ class OrderModel {
 
   // Auxiliary IDs & Flags
   final int? paymentId;
+  final int? auctionId;
+  final String? orderSource;
+  final String? paymentMethod;
   final int? activeDisputeId;
   final bool canReview;
 
@@ -99,6 +102,9 @@ class OrderModel {
     this.cancelledAt,
     this.createdAt,
     this.paymentId,
+    this.auctionId,
+    this.orderSource,
+    this.paymentMethod,
     this.activeDisputeId,
     this.canReview = false,
     this.items = const [],
@@ -107,13 +113,25 @@ class OrderModel {
 
   // State Convenience Getters
   bool get isPendingPayment => orderStatus == 'PENDING_PAYMENT';
+  bool get isConfirmed => orderStatus == 'CONFIRMED';
   bool get isPaid => orderStatus == 'PAID';
   bool get isPreparing => orderStatus == 'PREPARING';
   bool get isShipped => orderStatus == 'SHIPPED';
   bool get isDelivered => orderStatus == 'DELIVERED';
   bool get isCompleted => orderStatus == 'COMPLETED';
   bool get isCancelled => orderStatus == 'CANCELLED';
+  bool get isRefundPending =>
+      orderStatus == 'REFUND_PENDING' ||
+      paymentStatus == 'REFUND_PENDING' ||
+      escrowStatus == 'REFUND_PENDING';
   bool get isDisputed => disputeStatus != 'NONE' && disputeStatus != 'RESOLVED';
+
+  // Source & Pre-Cancellation Payment Getters
+  bool get isAuctionOrder =>
+      (auctionId != null && auctionId! > 0) ||
+      orderSource?.toUpperCase() == 'AUCTION';
+  bool get wasPaidBeforeCancel =>
+      isPaid || paymentStatus == 'PAID' || isEscrowHeld || paidAt != null;
 
   // Escrow State Getters
   bool get isEscrowHeld =>
@@ -124,7 +142,8 @@ class OrderModel {
   bool get isEscrowRefunded => escrowStatus == 'REFUNDED';
 
   // 3-Tier Cancellation Capabilities (DEC-06)
-  bool get canBuyerCancelImmediately => isPendingPayment || isPaid;
+  bool get canBuyerCancelImmediately =>
+      isPendingPayment || isConfirmed || isPaid;
   bool get canBuyerRequestCancel => isPreparing && !cancellationRequested;
   bool get canBuyerWithdrawCancel => isPreparing && cancellationRequested;
   bool get canSellerRespondCancel => isPreparing && cancellationRequested;
@@ -305,6 +324,24 @@ class OrderModel {
       json['payment_id'] ?? json['current_payment_id'],
     );
 
+    int? parsedAuctionId = SafeJsonParser.toNullableInt(json['auction_id']);
+    if (parsedAuctionId == null && json['auction'] is Map<String, dynamic>) {
+      parsedAuctionId = SafeJsonParser.toNullableInt(
+        (json['auction'] as Map<String, dynamic>)['id'],
+      );
+    }
+
+    String? parsedPaymentMethod = SafeJsonParser.toNullableString(
+      json['payment_method'],
+    );
+    if (parsedPaymentMethod == null &&
+        json['latest_payment'] is Map<String, dynamic>) {
+      final latestPay = json['latest_payment'] as Map<String, dynamic>;
+      parsedPaymentMethod = SafeJsonParser.toNullableString(
+        latestPay['payment_method'] ?? latestPay['method'],
+      );
+    }
+
     return OrderModel(
       id: SafeJsonParser.toInt(json['id']),
       orderCode: SafeJsonParser.toStringValue(
@@ -359,6 +396,9 @@ class OrderModel {
       cancelledAt: SafeJsonParser.toNullableDateTime(json['cancelled_at']),
       createdAt: SafeJsonParser.toNullableDateTime(json['created_at']),
       paymentId: pId,
+      auctionId: parsedAuctionId,
+      orderSource: SafeJsonParser.toNullableString(json['order_source']),
+      paymentMethod: parsedPaymentMethod,
       activeDisputeId: SafeJsonParser.toNullableInt(
         json['active_dispute_id'] ?? json['dispute_id'],
       ),
@@ -394,13 +434,13 @@ class OrderModel {
         isDelivered ||
         isCompleted;
 
-    if (isCancelled) {
-      if (isPaidStep) {
+    if (isCancelled || isRefundPending) {
+      if (isPaidStep || isRefundPending) {
         events.add(
           ShipmentTimelineEventModel(
             title: 'Thanh toán & Tạm giữ tiền an toàn',
             description:
-                'Đơn hàng đã thanh toán trước khi hủy. Tiền sẽ được hoàn trả theo quy định.',
+                'Đơn hàng đã thanh toán trước khi hủy. Số tiền sẽ được hoàn về tài khoản quý khách trong vòng 24h tới.',
             timestamp: paidAt,
             isCompleted: true,
           ),
@@ -408,10 +448,14 @@ class OrderModel {
       }
       final reasonText = (cancelReason != null && cancelReason!.trim().isNotEmpty)
           ? 'Lý do: ${cancelReason!.trim()}'
-          : 'Đơn hàng đã được hủy.';
+          : (isRefundPending
+              ? 'Đơn hàng đã hủy và đang trong quá trình hoàn tiền.'
+              : 'Đơn hàng đã được hủy.');
       events.add(
         ShipmentTimelineEventModel(
-          title: 'Đơn hàng đã hủy',
+          title: isRefundPending
+              ? 'Đơn hàng đã hủy — Đang chờ hoàn tiền'
+              : 'Đơn hàng đã hủy',
           description: reasonText,
           timestamp: cancelledAt,
           isCompleted: true,
@@ -420,14 +464,19 @@ class OrderModel {
       return events;
     }
 
+    final bool isCodOrder = paymentMethod?.toUpperCase() == 'COD';
     events.add(
       ShipmentTimelineEventModel(
-        title: 'Thanh toán & Tạm giữ tiền an toàn',
-        description: isPaidStep
-            ? 'Tiền đã được tạm giữ tiền an toàn bởi izithrift Đảm Bảo.'
-            : 'Chờ người mua hoàn tất thanh toán chuyển khoản QR.',
-        timestamp: paidAt,
-        isCompleted: isPaidStep,
+        title: isCodOrder
+            ? 'Thanh toán khi nhận hàng (COD)'
+            : 'Thanh toán & Tạm giữ tiền an toàn',
+        description: isCodOrder
+            ? 'Đơn hàng đã xác nhận thanh toán trực tiếp bằng tiền mặt khi nhận hàng.'
+            : (isPaidStep
+                ? 'Tiền đã được tạm giữ tiền an toàn bởi izithrift Đảm Bảo.'
+                : 'Chờ người mua hoàn tất thanh toán chuyển khoản QR.'),
+        timestamp: paidAt ?? (isCodOrder ? createdAt : null),
+        isCompleted: isPaidStep || (isCodOrder && isConfirmed),
       ),
     );
 
@@ -496,4 +545,21 @@ class OrderModel {
 
     return events;
   }
+}
+
+/// Outcome metadata returned after a buyer cancels an order (`POST /api/v1/orders/{id}/cancel`).
+class OrderCancellationResult {
+  final OrderModel order;
+  final bool refundInitiated;
+  final String? refundMessage;
+  final bool auctionReopenedInCart;
+  final String? message;
+
+  const OrderCancellationResult({
+    required this.order,
+    this.refundInitiated = false,
+    this.refundMessage,
+    this.auctionReopenedInCart = false,
+    this.message,
+  });
 }

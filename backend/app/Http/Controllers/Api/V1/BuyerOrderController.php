@@ -124,14 +124,33 @@ class BuyerOrderController extends Controller
             $request->input('reason')
         );
 
-        $msg = $cancelledOrder->cancellation_requested
-            ? 'Đã gửi yêu cầu hủy đơn hàng đến người bán.'
-            : 'Hủy đơn hàng thành công.';
+        $refundInitiated = (bool) ($cancelledOrder->getAttribute('refund_initiated') ?? false);
+        $refundMessage = $cancelledOrder->getAttribute('refund_message');
+        $reopenedInCart = (bool) ($cancelledOrder->getAttribute('reopened_in_cart') ?? false);
+        $originalDeadline = $cancelledOrder->getAttribute('original_payment_deadline');
 
-        return ApiResponse::success(
-            new OrderResource($cancelledOrder),
-            $msg
-        );
+        $payload = (new OrderResource($cancelledOrder))->resolve($request);
+        $payload['refund_initiated'] = $refundInitiated;
+        $payload['refund_message'] = $refundMessage;
+
+        if ($reopenedInCart) {
+            $payload['reopened_in_cart'] = true;
+            if ($originalDeadline !== null) {
+                $payload['payment_deadline'] = $originalDeadline;
+            }
+        }
+
+        if ($cancelledOrder->cancellation_requested) {
+            $msg = 'Đã gửi yêu cầu hủy đơn hàng đến người bán.';
+        } elseif ($refundInitiated && is_string($refundMessage)) {
+            $msg = "Hủy đơn hàng thành công. {$refundMessage}";
+        } elseif ($reopenedInCart) {
+            $msg = 'Hủy đơn hàng thành công. Sản phẩm đấu giá đã được mở lại trong giỏ hàng với hạn thanh toán ban đầu.';
+        } else {
+            $msg = 'Hủy đơn hàng thành công.';
+        }
+
+        return ApiResponse::success($payload, $msg);
     }
 
     /**

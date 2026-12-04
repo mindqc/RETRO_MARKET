@@ -9,6 +9,7 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../../core/widgets/status_pill_badge.dart';
 import '../models/auction_card_model.dart';
 import '../viewmodels/my_auctions_view_model.dart';
 
@@ -192,79 +193,108 @@ class _MyAuctionsScreenState extends ConsumerState<MyAuctionsScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (currentTab == 'participating') ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              color: item.isLeading
-                  ? AppColors.verifiedLeafBg
-                  : AppColors.priceCrimsonSoft,
-              child: Row(
-                children: [
-                  Icon(
-                    item.isLeading
-                        ? Icons.military_tech_rounded
-                        : Icons.warning_amber_rounded,
-                    size: 16,
-                    color: item.isLeading
-                        ? AppColors.verifiedLeaf
-                        : AppColors.priceCrimson,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    item.isLeading
-                        ? '👑 BẠN ĐANG DẪN ĐẦU'
-                        : '⚠️ ĐÃ BỊ VƯỢT GIÁ',
-                    style: AppTypography.bodySmall.copyWith(
+            if (item.isCompleted)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                color: AppColors.surfaceWarm,
+                child: Row(
+                  children: [
+                    const StatusPillBadge(status: 'ENDED', isCompact: true),
+                    const Spacer(),
+                    if (item.myHighestBid != null)
+                      Text(
+                        'Giá của bạn: ${VndFormatter.format(item.myHighestBid!)}',
+                        style: AppTypography.caption.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                color: item.isLeading
+                    ? AppColors.verifiedLeafBg
+                    : AppColors.priceCrimsonSoft,
+                child: Row(
+                  children: [
+                    Icon(
+                      item.isLeading
+                          ? Icons.military_tech_rounded
+                          : Icons.warning_amber_rounded,
+                      size: 16,
                       color: item.isLeading
                           ? AppColors.verifiedLeaf
                           : AppColors.priceCrimson,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12,
                     ),
-                  ),
-                  const Spacer(),
-                  if (item.myHighestBid != null)
+                    const SizedBox(width: 6),
                     Text(
-                      'Giá của bạn: ${VndFormatter.format(item.myHighestBid!)}',
-                      style: AppTypography.caption.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                      item.isLeading
+                          ? '👑 BẠN ĐANG DẪN ĐẦU'
+                          : '⚠️ ĐÃ BỊ VƯỢT GIÁ',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: item.isLeading
+                            ? AppColors.verifiedLeaf
+                            : AppColors.priceCrimson,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
                       ),
                     ),
-                ],
+                    const Spacer(),
+                    if (item.myHighestBid != null)
+                      Text(
+                        'Giá của bạn: ${VndFormatter.format(item.myHighestBid!)}',
+                        style: AppTypography.caption.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
           ],
           if (currentTab == 'watchlist') ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              color: item.isScheduled
-                  ? AppColors.verifiedLeafBg
-                  : AppColors.creamBadgeSoft,
+              color: item.isCompleted
+                  ? AppColors.surfaceWarm
+                  : (item.isScheduled
+                        ? AppColors.verifiedLeafBg
+                        : AppColors.creamBadgeSoft),
               child: Row(
                 children: [
-                  Icon(
-                    item.isScheduled
-                        ? Icons.notifications_active_rounded
-                        : Icons.gavel_rounded,
-                    size: 16,
-                    color: item.isScheduled
-                        ? AppColors.verifiedLeaf
-                        : AppColors.priceCrimson,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    item.isScheduled
-                        ? '⏰ ĐÃ GIỮ CHỖ • SẮP DIỄN RA'
-                        : (item.isLive
-                              ? '🔴 ĐANG DIỄN RA'
-                              : '✓ ĐÃ KẾT THÚC'),
-                    style: AppTypography.bodySmall.copyWith(
+                  if (item.isCompleted)
+                    const StatusPillBadge(status: 'ENDED', isCompact: true)
+                  else ...[
+                    Icon(
+                      item.isScheduled
+                          ? Icons.notifications_active_rounded
+                          : Icons.gavel_rounded,
+                      size: 16,
                       color: item.isScheduled
                           ? AppColors.verifiedLeaf
                           : AppColors.priceCrimson,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11.5,
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Text(
+                      item.isScheduled
+                          ? '⏰ ĐÃ GIỮ CHỖ • SẮP DIỄN RA'
+                          : '🔴 ĐANG DIỄN RA',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: item.isScheduled
+                            ? AppColors.verifiedLeaf
+                            : AppColors.priceCrimson,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   Text(
                     '${item.watchCount} người quan tâm',
@@ -417,7 +447,9 @@ class _MyAuctionsScreenState extends ConsumerState<MyAuctionsScreen>
               ),
             ),
           ],
-          if (currentTab == 'participating' && item.isOutbid) ...[
+          if (currentTab == 'participating' &&
+              !item.isCompleted &&
+              item.isOutbid) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: SizedBox(

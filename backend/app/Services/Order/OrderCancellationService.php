@@ -2,6 +2,7 @@
 
 namespace App\Services\Order;
 
+use App\Enums\AuctionStatus;
 use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
@@ -9,6 +10,7 @@ use App\Enums\ProductStatus;
 use App\Exceptions\EscrowLedgerIntegrityException;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
+use App\Models\Auction;
 use App\Models\EscrowTransaction;
 use App\Models\Notification;
 use App\Models\Order;
@@ -17,11 +19,14 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
+use App\Services\Auction\AuctionLifecycleService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class OrderCancellationService
 {
+    public const REFUND_MESSAGE_24H = 'Số tiền sẽ được hoàn về tài khoản quý khách trong vòng 24h tới.';
     /**
      * Buyer initiates cancellation or cancellation request based on 3-tier rules (DEC-06 / DEC-07 / M-OR-04 / P9-03).
      *
@@ -35,55 +40,36 @@ class OrderCancellationService
             /** @var Order $lockedOrder */
             $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
 
-            if ($lockedOrder->buyer_id !== $buyer->id) {
+            if ((int) $lockedOrder->buyer_id !== (int) $buyer->id) {
                 throw new RolePermissionDeniedException('Bạn không có quyền thao tác trên đơn hàng này.');
             }
 
             $status = $lockedOrder->order_status instanceof OrderStatus
                 ? $lockedOrder->order_status->value
                 : (string) $lockedOrder->order_status;
+            $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
+                ? $lockedOrder->payment_status->value
+                : (string) $lockedOrder->payment_status;
+            $escrowStatus = $lockedOrder->escrow_status instanceof EscrowStatus
+                ? $lockedOrder->escrow_status->value
+                : (string) $lockedOrder->escrow_status;
 
-            // Strict idempotency guard: never cancel or restore stock twice if already CANCELLED
-            if ($status === 'CANCELLED') {
-                throw new InvalidStateTransitionException('Đơn hàng này đã được hủy trước đó.');
+            // Strict idempotency guard: never cancel or restore stock twice if already CANCELLED/REFUNDED/REFUND_PENDING
+            if (in_array($status, ['CANCELLED', 'REFUNDED', 'REFUND_PENDING'], true)) {
+                throw new InvalidStateTransitionException('Đơn hàng này đã được hủy hoặc đang chờ hoàn tiền trước đó.');
             }
 
+            $now = now(AuctionLifecycleService::AUCTION_TIMEZONE);
             $cleanReason = trim($reason);
+            $isAuctionOrder = ($lockedOrder->auction_id !== null || $lockedOrder->order_source === 'AUCTION');
+            $isPaidOrEscrowHeld = ($status === 'PAID' || $paymentStatus === 'PAID' || $escrowStatus === 'HELD');
 
-            // Tier 1: PENDING_PAYMENT -> Immediate cancellation without refund
-            if ($status === 'PENDING_PAYMENT') {
-                if ($lockedOrder->order_source === 'AUCTION') {
-                    return OrderExpirationService::processAuctionWinnerDefault(
-                        $lockedOrder,
-                        'BUYER',
-                        $cleanReason ?: 'Người mua tự nguyện hủy đơn hàng đấu giá chưa thanh toán.'
-                    );
-                }
-
-                $lockedOrder->update([
-                    'order_status' => OrderStatus::CANCELLED,
-                    'payment_status' => PaymentStatus::EXPIRED,
-                    'cancelled_by_role' => 'BUYER',
-                    'cancel_reason' => $cleanReason,
-                    'cancelled_at' => now(),
-                ]);
-
-                // Expire pending payments with row lock
-                Payment::where('order_id', $lockedOrder->id)
-                    ->where('status', PaymentStatus::PENDING)
-                    ->lockForUpdate()
-                    ->update(['status' => PaymentStatus::EXPIRED]);
-
-                // Restore stock once for FIXED_PRICE products (guarded by prior non-CANCELLED status)
-                $this->restoreFixedPriceStock($lockedOrder, $status);
-
-                return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
-            }
-
-            // Tier 2: PAID -> Immediate cancellation with 100% FULL_REFUND (DEC-07)
-            if ($status === 'PAID') {
+            // Tier 1 & 2 (Pre-preparing): Direct cancellation for PAID / ESCROW_HELD (both fixed-price and auction)
+            if ($isPaidOrEscrowHeld && in_array($status, ['PAID', 'CONFIRMED', 'PENDING_PAYMENT'], true)) {
                 // Strict lock hierarchy: Product (sorted ASC) -> SellerProfile
-                $this->restoreFixedPriceStock($lockedOrder, $status);
+                if (! $isAuctionOrder) {
+                    $this->restoreFixedPriceStock($lockedOrder, $status);
+                }
 
                 $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
                 if (! $sellerProfile) {
@@ -100,15 +86,15 @@ class OrderCancellationService
                 $sellerProfile->save();
 
                 $lockedOrder->update([
-                    'order_status' => OrderStatus::CANCELLED,
-                    'payment_status' => PaymentStatus::REFUNDED,
-                    'escrow_status' => EscrowStatus::REFUNDED,
+                    'order_status' => OrderStatus::REFUND_PENDING,
+                    'payment_status' => PaymentStatus::REFUND_PENDING,
+                    'escrow_status' => EscrowStatus::REFUND_PENDING,
                     'cancelled_by_role' => 'BUYER',
                     'cancel_reason' => $cleanReason,
-                    'cancelled_at' => now(),
+                    'cancelled_at' => $now,
                 ]);
 
-                // Record 100% FULL_REFUND Escrow Ledger Record (DEC-07 / chk_escrow_accounting_balance)
+                // Record append-only 100% FULL_REFUND Escrow Ledger entry (DEC-07 / chk_escrow_accounting_balance)
                 $lastPayment = Payment::where('order_id', $lockedOrder->id)
                     ->where('status', PaymentStatus::PAID)
                     ->latest('id')
@@ -129,27 +115,120 @@ class OrderCancellationService
                     'buyer_refunded_amount' => (float) $lockedOrder->total_amount,
                     'platform_fee_retained' => 0.00,
                     'triggered_by_user_id' => $buyer->id,
-                    'note' => 'Hoàn tiền 100% do người mua hủy đơn ở trạng thái PAID (DEC-07).',
+                    'note' => 'Khởi tạo hoàn tiền 100% (REFUND_PENDING) do người mua hủy đơn đã thanh toán.',
                 ]);
+
+                $reopenMeta = ['reopened' => false, 'payment_deadline' => null];
+                if ($isAuctionOrder) {
+                    $reopenMeta = $this->reopenOrExpireAuctionAfterCancel($lockedOrder, $buyer, $now);
+                }
 
                 // Notify Seller
                 Notification::create([
                     'user_id' => $lockedOrder->seller_id,
                     'type' => 'ORDER_CANCELLED',
                     'title' => 'Đơn hàng đã bị hủy bởi người mua',
-                    'body' => "Đơn hàng #{$lockedOrder->order_code} đã bị hủy bởi người mua trước khi đóng gói. Tiền đã được hoàn lại 100%.",
+                    'body' => "Đơn hàng #{$lockedOrder->order_code} đã bị hủy bởi người mua trước khi đóng gói. Hệ thống đã chuyển sang chờ hoàn tiền.",
                     'target_type' => 'orders',
                     'target_id' => $lockedOrder->id,
                     'deep_link_route' => "/seller/orders/{$lockedOrder->id}",
                     'is_read' => false,
                 ]);
 
-                return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+                // Notify Buyer about 24h refund
+                Notification::create([
+                    'user_id' => $buyer->id,
+                    'type' => 'ORDER_REFUND_PENDING',
+                    'title' => 'Đã ghi nhận yêu cầu hoàn tiền',
+                    'body' => "Đơn hàng #{$lockedOrder->order_code} đã được hủy. " . self::REFUND_MESSAGE_24H,
+                    'target_type' => 'orders',
+                    'target_id' => $lockedOrder->id,
+                    'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
+                    'is_read' => false,
+                ]);
+
+                $freshOrder = $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+                $freshOrder->setAttribute('refund_initiated', true);
+                $freshOrder->setAttribute('refund_message', self::REFUND_MESSAGE_24H);
+                $freshOrder->setAttribute('reopened_in_cart', $reopenMeta['reopened']);
+                $freshOrder->setAttribute('original_payment_deadline', $reopenMeta['payment_deadline']);
+
+                return $freshOrder;
+            }
+
+            // Tier 1 (Unpaid): PENDING_PAYMENT or COD CONFIRMED -> Immediate cancellation without refund
+            if (in_array($status, ['PENDING_PAYMENT', 'CONFIRMED'], true)) {
+                if ($isAuctionOrder) {
+                    $originalDeadline = $this->resolveOriginalAuctionDeadline($lockedOrder);
+
+                    // If still before original 12h payment_deadline, reopen waiting-for-payment state
+                    // so the won product reappears in Cart with its original payment_deadline (no reset).
+                    if ($originalDeadline !== null && $now->lt($originalDeadline)) {
+                        $lockedOrder->update([
+                            'order_status' => OrderStatus::CANCELLED,
+                            'payment_status' => $status === 'CONFIRMED' ? PaymentStatus::UNPAID : PaymentStatus::EXPIRED,
+                            'cancelled_by_role' => 'BUYER',
+                            'cancel_reason' => $cleanReason ?: 'Người mua hủy đơn đấu giá trước hạn thanh toán 12 giờ.',
+                            'cancelled_at' => $now,
+                        ]);
+
+                        Payment::where('order_id', $lockedOrder->id)
+                            ->where('status', PaymentStatus::PENDING)
+                            ->lockForUpdate()
+                            ->update(['status' => PaymentStatus::EXPIRED]);
+
+                        $reopenMeta = $this->reopenOrExpireAuctionAfterCancel($lockedOrder, $buyer, $now);
+
+                        $freshOrder = $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+                        $freshOrder->setAttribute('refund_initiated', false);
+                        $freshOrder->setAttribute('refund_message', null);
+                        $freshOrder->setAttribute('reopened_in_cart', $reopenMeta['reopened']);
+                        $freshOrder->setAttribute('original_payment_deadline', $reopenMeta['payment_deadline']);
+
+                        return $freshOrder;
+                    }
+
+                    // Past original payment deadline: default the winner
+                    $defaultedOrder = OrderExpirationService::processAuctionWinnerDefault(
+                        $lockedOrder,
+                        'BUYER',
+                        $cleanReason ?: 'Người mua tự nguyện hủy đơn hàng đấu giá quá hạn thanh toán.'
+                    );
+                    $defaultedOrder->setAttribute('refund_initiated', false);
+                    $defaultedOrder->setAttribute('refund_message', null);
+                    $defaultedOrder->setAttribute('reopened_in_cart', false);
+
+                    return $defaultedOrder;
+                }
+
+                $lockedOrder->update([
+                    'order_status' => OrderStatus::CANCELLED,
+                    'payment_status' => $status === 'CONFIRMED' ? PaymentStatus::UNPAID : PaymentStatus::EXPIRED,
+                    'cancelled_by_role' => 'BUYER',
+                    'cancel_reason' => $cleanReason,
+                    'cancelled_at' => $now,
+                ]);
+
+                // Expire pending payments with row lock
+                Payment::where('order_id', $lockedOrder->id)
+                    ->where('status', PaymentStatus::PENDING)
+                    ->lockForUpdate()
+                    ->update(['status' => PaymentStatus::EXPIRED]);
+
+                // Restore stock once for FIXED_PRICE products (guarded by prior non-CANCELLED status)
+                $this->restoreFixedPriceStock($lockedOrder, $status);
+
+                $freshOrder = $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+                $freshOrder->setAttribute('refund_initiated', false);
+                $freshOrder->setAttribute('refund_message', null);
+                $freshOrder->setAttribute('reopened_in_cart', false);
+
+                return $freshOrder;
             }
 
             // Tier 3: PREPARING -> Requires seller approval (DEC-06)
             if ($status === 'PREPARING') {
-                if ($lockedOrder->order_source === 'AUCTION') {
+                if ($isAuctionOrder) {
                     throw new InvalidStateTransitionException('Không thể yêu cầu hủy đơn hàng đấu giá ở trạng thái đang chuẩn bị hàng.');
                 }
 
@@ -174,12 +253,109 @@ class OrderCancellationService
                     'is_read' => false,
                 ]);
 
-                return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+                $freshOrder = $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
+                $freshOrder->setAttribute('refund_initiated', false);
+                $freshOrder->setAttribute('refund_message', null);
+                $freshOrder->setAttribute('reopened_in_cart', false);
+
+                return $freshOrder;
             }
 
             // Other statuses: SHIPPED, DELIVERED, COMPLETED, CANCELLED, REFUNDED -> Cannot cancel
             throw new InvalidStateTransitionException('Không thể hủy đơn hàng khi đơn đã được giao cho đơn vị vận chuyển hoặc đã kết thúc (BR-OR-04).');
         });
+    }
+
+    /**
+     * Resolve the original 12-hour payment_deadline for an auction order in Asia/Ho_Chi_Minh timezone
+     * without resetting the original auction_ends_at timestamp.
+     */
+    protected function resolveOriginalAuctionDeadline(Order $order, ?Auction $auction = null): ?Carbon
+    {
+        if ($auction === null && $order->auction_id !== null) {
+            $auction = Auction::find($order->auction_id);
+        }
+
+        if ($auction !== null) {
+            $baseTime = $auction->auction_ends_at ?? $auction->closed_at;
+            if ($baseTime !== null) {
+                return Carbon::instance($baseTime)
+                    ->copy()
+                    ->setTimezone(AuctionLifecycleService::AUCTION_TIMEZONE)
+                    ->addHours(AuctionLifecycleService::PAYMENT_DEADLINE_HOURS);
+            }
+        }
+
+        if ($order->payment_expires_at !== null) {
+            return Carbon::instance($order->payment_expires_at)
+                ->copy()
+                ->setTimezone(AuctionLifecycleService::AUCTION_TIMEZONE);
+        }
+
+        return null;
+    }
+
+    /**
+     * If now('Asia/Ho_Chi_Minh') is still before the original 12h payment_deadline, keep the auction
+     * in waiting-for-payment state (ENDED) with its original auction_ends_at untouched so the item
+     * automatically reappears in Cart; otherwise mark the auction as WINNER_DEFAULTED and release stock.
+     *
+     * @return array{reopened: bool, payment_deadline: ?string}
+     */
+    protected function reopenOrExpireAuctionAfterCancel(Order $lockedOrder, User $buyer, Carbon $now): array
+    {
+        if ($lockedOrder->auction_id === null) {
+            return ['reopened' => false, 'payment_deadline' => null];
+        }
+
+        /** @var Auction|null $auction */
+        $auction = Auction::where('id', $lockedOrder->auction_id)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $auction) {
+            return ['reopened' => false, 'payment_deadline' => null];
+        }
+
+        $originalDeadline = $this->resolveOriginalAuctionDeadline($lockedOrder, $auction);
+
+        if ($originalDeadline !== null && $now->lt($originalDeadline)) {
+            // Reopen awaiting-payment state while strictly preserving original auction_ends_at (no 12h reset)
+            $auction->status = AuctionStatus::ENDED;
+            $auction->winner_id = $auction->winner_id ?? $buyer->id;
+            $auction->save();
+
+            // Keep product reserved for the winner until the original 12-hour deadline expires
+            $product = Product::where('id', $auction->product_id)->lockForUpdate()->first();
+            if ($product && ($product->status !== ProductStatus::SOLD || (int) $product->available_quantity !== 0)) {
+                $product->update([
+                    'status' => ProductStatus::SOLD,
+                    'available_quantity' => 0,
+                ]);
+            }
+
+            return [
+                'reopened' => true,
+                'payment_deadline' => $originalDeadline->toIso8601String(),
+            ];
+        }
+
+        // Original 12-hour window already passed -> default auction and release product for relisting
+        $auction->status = AuctionStatus::WINNER_DEFAULTED;
+        $auction->save();
+
+        $product = Product::where('id', $auction->product_id)->lockForUpdate()->first();
+        if ($product) {
+            $product->update([
+                'status' => ProductStatus::APPROVED,
+                'available_quantity' => 1,
+            ]);
+        }
+
+        return [
+            'reopened' => false,
+            'payment_deadline' => $originalDeadline?->toIso8601String(),
+        ];
     }
 
     /**

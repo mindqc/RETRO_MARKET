@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../cart/viewmodels/cart_view_model.dart';
 import '../models/notification_item_model.dart';
 import '../viewmodels/notification_view_model.dart';
 
@@ -96,6 +101,84 @@ class _NotificationCenterScreenState
           duration: Duration(seconds: 2),
         ),
       );
+  }
+
+  bool _isAuctionWonNotification(NotificationItemModel item) {
+    final rawType = item.type.trim().toUpperCase();
+    final lowerTitle = item.title.toLowerCase();
+    return rawType == 'AUCTION_WON' ||
+        rawType.contains('AUCTION_WON') ||
+        (item.isAuctionType &&
+            (lowerTitle.contains('thắng phiên đấu giá') ||
+                lowerTitle.contains('trúng đấu giá') ||
+                lowerTitle.contains('thắng đấu giá')));
+  }
+
+  Future<void> _refreshCartQuietly() async {
+    if (!mounted) return;
+    try {
+      await ref.read(cartViewModelProvider).loadCart(silent: true);
+    } catch (_) {
+      // Ignore background cart refresh errors
+    }
+  }
+
+  Future<void> _openAuctionWonCheckout(
+    BuildContext context,
+    NotificationItemModel item,
+    NotificationViewModel notifVm,
+  ) async {
+    unawaited(notifVm.markAsRead(item.id));
+    await _refreshCartQuietly();
+    if (!context.mounted) return;
+
+    final int? targetId = item.targetId;
+    await context.push(
+      AppRoutes.checkout,
+      extra: <String, dynamic>{
+        'source': 'CART',
+        if (targetId != null && targetId > 0) 'auctionId': targetId,
+      },
+    );
+  }
+
+  void _handleTileTap(
+    BuildContext context,
+    NotificationItemModel item,
+    NotificationViewModel notifVm,
+  ) {
+    if (!_isAuctionWonNotification(item)) {
+      notifVm.handleNotificationTap(context, item);
+      return;
+    }
+
+    final resolvedRoute = notifVm.resolveNavigationRoute(item);
+    final rawTargetType = item.targetType?.trim().toUpperCase();
+    final int? targetId = item.targetId;
+
+    // Never jump straight to VietQR from an auction-won notification;
+    // route to the won auction room (whose primary CTA leads to Checkout) or directly to Checkout.
+    if (resolvedRoute != null && resolvedRoute.startsWith('/payment-qr')) {
+      unawaited(_openAuctionWonCheckout(context, item, notifVm));
+      return;
+    }
+
+    if (resolvedRoute != null && resolvedRoute.startsWith('/auctions/')) {
+      notifVm.handleNotificationTap(context, item);
+      return;
+    }
+
+    if ((rawTargetType == 'AUCTION' ||
+            rawTargetType == 'AUCTION_RESULT' ||
+            rawTargetType == 'AUCTION_BID') &&
+        targetId != null &&
+        targetId > 0) {
+      unawaited(notifVm.markAsRead(item.id));
+      context.push(AppRoutes.auctionRoomPath(targetId));
+      return;
+    }
+
+    unawaited(_openAuctionWonCheckout(context, item, notifVm));
   }
 
   @override
@@ -240,6 +323,7 @@ class _NotificationCenterScreenState
     NotificationViewModel notifVm,
   ) {
     final style = _resolveVisualStyle(item);
+    final isAuctionWon = _isAuctionWonNotification(item);
 
     return Material(
       color: item.isRead
@@ -249,7 +333,7 @@ class _NotificationCenterScreenState
       child: InkWell(
         key: Key('notification_tile_${item.id}'),
         borderRadius: DesignTokens.borderRadiusLg,
-        onTap: () => notifVm.handleNotificationTap(context, item),
+        onTap: () => _handleTileTap(context, item, notifVm),
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -351,6 +435,39 @@ class _NotificationCenterScreenState
                         height: 1.4,
                       ),
                     ),
+                    if (isAuctionWon) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 36,
+                        child: ElevatedButton.icon(
+                          key: Key(
+                            'btn_notification_auction_won_checkout_${item.id}',
+                          ),
+                          onPressed: () =>
+                              _openAuctionWonCheckout(context, item, notifVm),
+                          icon: const Icon(
+                            Icons.shopping_cart_checkout_rounded,
+                            size: 16,
+                          ),
+                          label: const Text(
+                            'Xác nhận để thanh toán',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.ctaTerracotta,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 0,
+                            ),
+                            shape: const StadiumBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

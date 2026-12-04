@@ -46,16 +46,23 @@ class CheckoutController extends Controller
             $idempotencyKey
         );
 
-        $payment = $result['payment'];
-        $payment->setRelation('order', $result['order']);
-        $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
-        $payment->generatedPaymentUrl = $paymentUrl;
+        $payment = $result['payment'] ?? null;
+        $paymentMethod = strtoupper((string) ($result['payment_method'] ?? ($result['order']->payment_method ?? 'VIETQR')));
+        $isCod = ($paymentMethod === 'COD');
+        $paymentUrl = null;
+
+        if (! $isCod && $payment !== null) {
+            $payment->setRelation('order', $result['order']);
+            $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
+            $payment->generatedPaymentUrl = $paymentUrl;
+        }
 
         $isIdempotentReplay = (bool) ($result['idempotent_replay'] ?? false);
         $responseData = [
             'order' => new OrderResource($result['order']),
-            'payment' => new PaymentResource($payment),
+            'payment' => $payment ? new PaymentResource($payment) : null,
             'payment_url' => $paymentUrl,
+            'payment_method' => $paymentMethod,
             'orders' => OrderResource::collection($result['orders']),
             'idempotent_replay' => $isIdempotentReplay,
         ];
@@ -67,9 +74,10 @@ class CheckoutController extends Controller
             );
         }
 
-        return ApiResponse::created(
-            $responseData,
-            'Đặt hàng thành công. Vui lòng thanh toán qua mã QR hoặc cổng VNPay.'
-        );
+        $message = $isCod
+            ? 'Đặt hàng COD thành công. Đơn hàng đã được xác nhận.'
+            : 'Đặt hàng thành công. Vui lòng thanh toán qua mã QR hoặc cổng VNPay.';
+
+        return ApiResponse::created($responseData, $message);
     }
 }

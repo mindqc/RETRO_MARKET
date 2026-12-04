@@ -68,32 +68,44 @@ class AuctionCardModel {
     this.isOwner = false,
   });
 
+  static const Set<String> _closedStatuses = {
+    'ENDED',
+    'CLOSED',
+    'COMPLETED',
+    'ENDED_SOLD',
+    'ENDED_UNSOLD',
+    'ENDED_NO_BID',
+    'ENDED_PENDING_PAYMENT',
+    'UNSOLD',
+    'WINNER_DEFAULTED',
+    'CANCELLED',
+  };
+
   /// True if current user is the leading bidder
   bool get isLeading => myBidStatus == 'LEADING' || (leadingBidderId != null && leadingBidderName != null);
 
   /// True if current user has been outbid
   bool get isOutbid => myBidStatus == 'OUTBID';
 
-  /// True if auction has ended
-  bool get isCompleted {
-    final normalized = status.toUpperCase();
-    return normalized == 'ENDED' ||
-        normalized == 'UNSOLD' ||
-        normalized == 'COMPLETED' ||
-        normalized == 'ENDED_SOLD' ||
-        normalized == 'ENDED_UNSOLD' ||
-        normalized == 'WINNER_DEFAULTED' ||
-        normalized == 'CANCELLED';
-  }
-
   /// True if auction is currently live / active
   bool get isLive {
-    final normalized = status.toUpperCase();
+    final normalized = status.trim().toUpperCase();
     return normalized == 'LIVE' || normalized == 'ACTIVE';
   }
 
   /// True if auction is scheduled / upcoming
-  bool get isScheduled => status.toUpperCase() == 'SCHEDULED';
+  bool get isScheduled => status.trim().toUpperCase() == 'SCHEDULED';
+
+  /// True if auction is no longer open (ENDED, CLOSED, COMPLETED, ENDED_UNSOLD, WINNER_DEFAULTED, CANCELLED, etc.)
+  bool get isCompleted {
+    final normalized = status.trim().toUpperCase();
+    return _closedStatuses.contains(normalized) || (!isLive && !isScheduled);
+  }
+
+  /// Normalized status for auction list cards so every non-open session
+  /// displays a single uniform "Đã kết thúc" badge.
+  String get listDisplayStatus =>
+      isCompleted ? 'ENDED' : status.trim().toUpperCase();
 
   factory AuctionCardModel.fromJson(Map<String, dynamic> json, {int? currentUserId}) {
     // Product details

@@ -25,6 +25,7 @@ class OrderResource extends JsonResource
             'buyer_id' => $this->buyer_id,
             'seller_id' => $this->seller_id,
             'order_source' => $this->order_source,
+            'payment_method' => $this->payment_method ?? 'VIETQR',
             'auction_id' => $this->auction_id,
             'winner_order_id' => $isAuctionOrder ? $this->id : null,
             'winner_order_status' => $isAuctionOrder ? $orderStatus : null,

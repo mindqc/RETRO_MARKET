@@ -16,6 +16,9 @@ class OrderCancellationDialog extends StatefulWidget {
     required this.onConfirmCancel,
   });
 
+  static const String refundNoticeMessage =
+      'Số tiền sẽ được hoàn về tài khoản quý khách trong vòng 24h tới.';
+
   static Future<bool?> show(
     BuildContext context, {
     required OrderModel order,
@@ -27,6 +30,153 @@ class OrderCancellationDialog extends StatefulWidget {
       builder: (_) => OrderCancellationDialog(
         order: order,
         onConfirmCancel: onConfirmCancel,
+      ),
+    );
+  }
+
+  /// Displays a prominent dialog informing the buyer about the 24h refund
+  /// after cancelling a paid order (regular buy-now or auction).
+  static Future<void> showRefundInitiatedDialog(
+    BuildContext context, {
+    String? refundMessage,
+    bool isAuctionReturnedToCart = false,
+  }) {
+    final trimmed = refundMessage?.trim() ?? '';
+    final String displayMessage =
+        trimmed == refundNoticeMessage ? trimmed : refundNoticeMessage;
+
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('dialog_refund_initiated'),
+        backgroundColor: AppColors.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusBanner,
+          side: const BorderSide(color: AppColors.borderWarm),
+        ),
+        titlePadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+        title: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          decoration: const BoxDecoration(
+            color: AppColors.verifiedLeafBg,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(DesignTokens.radiusBanner),
+            ),
+            border: Border(
+              bottom: BorderSide(color: AppColors.borderWarm),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.surfaceCard,
+                  border: Border.all(
+                    color: AppColors.verifiedLeaf.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: AppColors.pineDeep,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Thông báo hoàn tiền',
+                  style: AppTypography.headingSmall.copyWith(
+                    fontSize: 16.5,
+                    color: AppColors.pineDeep,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceWarm,
+                borderRadius: DesignTokens.borderRadiusMd,
+                border: Border.all(color: AppColors.borderWarm),
+              ),
+              child: Text(
+                displayMessage,
+                style: AppTypography.bodyMedium.copyWith(
+                  color: AppColors.textCharcoal,
+                  fontWeight: FontWeight.w700,
+                  height: 1.45,
+                ),
+              ),
+            ),
+            if (isAuctionReturnedToCart) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.creamBadgeSoft,
+                  borderRadius: DesignTokens.borderRadiusMd,
+                  border: Border.all(color: AppColors.creamBadgeBorder),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.shopping_cart_checkout_rounded,
+                      color: AppColors.creamBadgeText,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Đơn đấu giá đã được đưa trở lại Giỏ hàng để tiếp tục đếm ngược trong hạn 12 giờ.',
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.creamBadgeText,
+                          fontWeight: FontWeight.w600,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              key: const Key('btn_close_refund_initiated_dialog'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.pineDeep,
+                foregroundColor: AppColors.textLight,
+                shape: const StadiumBorder(),
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text(
+                'Đã hiểu',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -59,8 +209,12 @@ class _OrderCancellationDialogState extends State<OrderCancellationDialog> {
   @override
   Widget build(BuildContext context) {
     final order = widget.order;
-    final isLevel1 = order.isPendingPayment;
-    final isLevel2 = order.isPaid;
+    final isLevel1 =
+        order.isPendingPayment ||
+        (order.isConfirmed && !order.wasPaidBeforeCancel);
+    final isLevel2 =
+        order.isPaid ||
+        (!isLevel1 && !order.isPreparing && order.wasPaidBeforeCancel);
     final isLevel3 = order.isPreparing;
 
     String title;
@@ -71,15 +225,17 @@ class _OrderCancellationDialogState extends State<OrderCancellationDialog> {
 
     if (isLevel1) {
       title = 'Hủy đơn chưa thanh toán';
-      description =
-          'Đơn hàng sẽ được hủy ngay lập tức và giải phóng sản phẩm về kho.';
+      description = order.isAuctionOrder
+          ? 'Đơn đấu giá sẽ được hủy và đưa trở lại Giỏ hàng để tiếp tục đếm ngược trong hạn 12 giờ.'
+          : 'Đơn hàng sẽ được hủy ngay lập tức và giải phóng sản phẩm về kho.';
       headerColor = AppColors.textCharcoal;
       headerBg = AppColors.surfaceWarm;
       headerIcon = Icons.cancel_outlined;
     } else if (isLevel2) {
       title = 'Hủy đơn & Hoàn tiền 100%';
-      description =
-          'Đơn hàng đã thanh toán sẽ được hủy tự động và hoàn trả 100% tiền hàng theo chính sách bảo vệ người mua (DEC-07).';
+      description = order.isAuctionOrder
+          ? 'Đơn hàng đã thanh toán sẽ được hủy và hoàn tiền về tài khoản trong vòng 24h tới. Sản phẩm đấu giá sẽ trở lại Giỏ hàng nếu vẫn còn hạn 12 giờ.'
+          : 'Đơn hàng đã thanh toán sẽ được hủy tự động và hoàn trả 100% tiền hàng trong vòng 24h tới theo chính sách bảo vệ người mua (DEC-07).';
       headerColor = AppColors.ctaTerracotta;
       headerBg = AppColors.priceCrimsonSoft;
       headerIcon = Icons.replay_circle_filled_outlined;

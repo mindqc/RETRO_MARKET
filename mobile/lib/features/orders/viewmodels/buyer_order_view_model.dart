@@ -12,6 +12,7 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
 
   String currentTab = 'ALL';
   OrderModel? selectedOrder;
+  OrderCancellationResult? lastCancellationResult;
   bool isActionLoading = false;
   String? actionErrorMessage;
 
@@ -90,15 +91,20 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
   }) async {
     isActionLoading = true;
     actionErrorMessage = null;
+    lastCancellationResult = null;
     notifyListeners();
 
     try {
-      final updated = await repository.cancelOrder(orderId, reason: reason);
-      selectedOrder = updated;
-      _updateOrderInList(updated);
+      final result = await repository.cancelOrderWithResult(
+        orderId,
+        reason: reason,
+      );
+      lastCancellationResult = result;
+      selectedOrder = result.order;
+      _updateOrderInList(result.order);
       isActionLoading = false;
       notifyListeners();
-      return updated;
+      return result.order;
     } catch (e) {
       isActionLoading = false;
       actionErrorMessage =

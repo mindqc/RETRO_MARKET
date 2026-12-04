@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,6 +28,8 @@ class ShoppingCartScreen extends ConsumerStatefulWidget {
 }
 
 class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
+  Timer? _auctionCountdownTimer;
+
   @override
   void initState() {
     super.initState();
@@ -36,8 +40,70 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
   }
 
   @override
+  void dispose() {
+    _auctionCountdownTimer?.cancel();
+    _auctionCountdownTimer = null;
+    super.dispose();
+  }
+
+  void _syncAuctionCountdownTimer(CartModel? cart) {
+    final bool hasActiveAuctionItems =
+        cart?.sellerGroups.any(
+          (g) => g.items.any(
+            (i) =>
+                i.isAuctionItem &&
+                (i.computeRemainingPaymentSeconds() ?? 0) > 0,
+          ),
+        ) ??
+        false;
+
+    if (hasActiveAuctionItems) {
+      _auctionCountdownTimer ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) {
+          if (!mounted) {
+            _auctionCountdownTimer?.cancel();
+            _auctionCountdownTimer = null;
+            return;
+          }
+          setState(() {});
+        },
+      );
+    } else {
+      _auctionCountdownTimer?.cancel();
+      _auctionCountdownTimer = null;
+    }
+  }
+
+  String _formatAuctionCountdown(int totalSeconds) {
+    final safe = totalSeconds < 0 ? 0 : totalSeconds;
+    final hours = (safe ~/ 3600).toString().padLeft(2, '0');
+    final minutes = ((safe % 3600) ~/ 60).toString().padLeft(2, '0');
+    final seconds = (safe % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
+  }
+
+  Future<void> _openAuctionItemCheckout(CartItemModel item) async {
+    if (!mounted) return;
+    final result = await context.push(
+      AppRoutes.checkout,
+      extra: <String, dynamic>{
+        'source': 'CART',
+        'productId': item.productId,
+        'quantity': 1,
+        if (item.auctionId != null && item.auctionId! > 0)
+          'auctionId': item.auctionId,
+      },
+    );
+    if (mounted && result != 'OUT_OF_STOCK_REFRESHED') {
+      unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final vm = ref.watch(cartViewModelProvider);
+    _syncAuctionCountdownTimer(vm.state.data);
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
@@ -587,6 +653,18 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
 
   Widget _buildProductInformation(CartItemModel item, CartViewModel vm) {
     final bool isSoldOut = item.isSoldOut;
+    final bool isAuctionItem = item.isAuctionItem;
+    final bool showDeleteButton = item.canDelete && !isAuctionItem;
+    final int? remainingPaymentSec = isAuctionItem
+        ? item.computeRemainingPaymentSeconds()
+        : null;
+    final bool isAuctionExpired =
+        isAuctionItem && (remainingPaymentSec != null && remainingPaymentSec <= 0);
+    final bool isAuctionUrgent =
+        isAuctionItem &&
+        remainingPaymentSec != null &&
+        remainingPaymentSec > 0 &&
+        remainingPaymentSec <= 1800;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -611,19 +689,20 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
                 ),
               ),
             ),
-            InkWell(
-              key: Key('btn_delete_item_${item.id}'),
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _confirmRemoveItem(item, vm),
-              child: const Padding(
-                padding: EdgeInsets.all(5),
-                child: Icon(
-                  Icons.delete_outline_rounded,
-                  size: 19,
-                  color: AppColors.textMuted,
+            if (showDeleteButton)
+              InkWell(
+                key: Key('btn_delete_item_${item.id}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _confirmRemoveItem(item, vm),
+                child: const Padding(
+                  padding: EdgeInsets.all(5),
+                  child: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 19,
+                    color: AppColors.textMuted,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -632,11 +711,40 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
           runSpacing: 5,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (isAuctionItem)
+              Container(
+                key: Key('badge_auction_won_item_${item.auctionId ?? item.id}'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.pineDeep,
+                  borderRadius: DesignTokens.borderRadiusFull,
+                  border: Border.all(color: AppColors.starGold, width: 0.9),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.emoji_events_rounded,
+                      size: 12,
+                      color: AppColors.starGold,
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      'Thắng đấu giá',
+                      style: TextStyle(
+                        color: AppColors.starGold,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Opacity(
               opacity: isSoldOut ? 0.55 : 1.0,
               child: ConditionBadge(condition: item.condition, isCompact: true),
             ),
-            if (isSoldOut)
+            if (isSoldOut && !isAuctionItem)
               Container(
                 key: Key('badge_sold_out_item_${item.id}'),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -656,6 +764,56 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
               ),
           ],
         ),
+        if (isAuctionItem && remainingPaymentSec != null) ...[
+          const SizedBox(height: 6),
+          Container(
+            key: Key('auction_deadline_timer_${item.auctionId ?? item.id}'),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: (isAuctionExpired || isAuctionUrgent)
+                  ? AppColors.priceCrimsonSoft
+                  : AppColors.creamBadgeSoft,
+              borderRadius: DesignTokens.borderRadiusFull,
+              border: Border.all(
+                color: (isAuctionExpired || isAuctionUrgent)
+                    ? AppColors.priceCrimsonBorder
+                    : AppColors.creamBadgeBorder,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  isAuctionExpired
+                      ? Icons.timer_off_outlined
+                      : Icons.timer_outlined,
+                  size: 13.5,
+                  color: (isAuctionExpired || isAuctionUrgent)
+                      ? AppColors.priceCrimson
+                      : AppColors.pineDeep,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    isAuctionExpired
+                        ? 'Đã hết hạn thanh toán 12 giờ'
+                        : 'Còn lại: ${_formatAuctionCountdown(remainingPaymentSec)} (Hạn 12 giờ)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.caption.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: (isAuctionExpired || isAuctionUrgent)
+                          ? AppColors.priceCrimson
+                          : AppColors.pineDeep,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 7),
         Opacity(
           opacity: isSoldOut ? 0.55 : 1.0,
@@ -669,32 +827,101 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Opacity(
-              opacity: isSoldOut ? 0.45 : 1.0,
-              child: _buildQuantityStepper(item, vm),
-            ),
-            const Spacer(),
-            Flexible(
-              child: Text(
-                isSoldOut
-                    ? 'Không thể chọn mua'
-                    : 'Kho: ${item.availableQuantity}',
-                textAlign: TextAlign.end,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.caption.copyWith(
-                  fontSize: 10.5,
-                  color: isSoldOut
-                      ? AppColors.priceCrimson
-                      : AppColors.textMuted,
-                  fontWeight: isSoldOut ? FontWeight.w700 : FontWeight.w500,
+        if (isAuctionItem) ...[
+          Row(
+            children: [
+              Container(
+                key: Key('locked_qty_auction_${item.auctionId ?? item.id}'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceSection,
+                  borderRadius: DesignTokens.borderRadiusFull,
+                  border: Border.all(color: AppColors.borderWarm),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: 13,
+                      color: AppColors.textMuted,
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      'Số lượng: 1',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textCharcoal,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          SizedBox(
+            width: double.infinity,
+            height: 38,
+            child: ElevatedButton.icon(
+              key: Key(
+                'btn_confirm_auction_purchase_${item.auctionId ?? item.id}',
+              ),
+              onPressed: isAuctionExpired
+                  ? null
+                  : () => _openAuctionItemCheckout(item),
+              icon: const Icon(
+                Icons.shopping_cart_checkout_rounded,
+                size: 16,
+              ),
+              label: const Text(
+                'Xác nhận mua hàng',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.ctaTerracotta,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: AppColors.borderWarm,
+                disabledForegroundColor: AppColors.textMuted,
+                shape: const StadiumBorder(),
+                elevation: 0,
+              ),
             ),
-          ],
-        ),
+          ),
+        ] else
+          Row(
+            children: [
+              Opacity(
+                opacity: isSoldOut ? 0.45 : 1.0,
+                child: _buildQuantityStepper(item, vm),
+              ),
+              const Spacer(),
+              Flexible(
+                child: Text(
+                  isSoldOut
+                      ? 'Không thể chọn mua'
+                      : 'Kho: ${item.availableQuantity}',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(
+                    fontSize: 10.5,
+                    color: isSoldOut
+                        ? AppColors.priceCrimson
+                        : AppColors.textMuted,
+                    fontWeight: isSoldOut ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }
@@ -942,6 +1169,18 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
                         }
 
                         final latestCart = vm.state.data ?? cart;
+                        final selectedItems = latestCart.sellerGroups
+                            .expand((g) => g.items)
+                            .where((i) => i.effectiveIsSelected)
+                            .toList();
+                        if (selectedItems.isEmpty) return;
+
+                        if (selectedItems.length == 1 &&
+                            selectedItems.first.isAuctionItem) {
+                          await _openAuctionItemCheckout(selectedItems.first);
+                          return;
+                        }
+
                         final selectedIds = latestCart.selectedCartItemIds;
                         if (selectedIds.isEmpty) return;
 

@@ -35,12 +35,32 @@ use Illuminate\Support\Str;
 
 class AuctionLifecycleService
 {
+    public const AUCTION_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+    public const PAYMENT_DEADLINE_HOURS = 12;
+
     public function __construct(
         protected PlatformConfigService $platformConfig,
         protected AuditLogService $auditLogService,
         protected ?NotificationService $notificationService = null
     ) {
         $this->notificationService = $this->notificationService ?? app(NotificationService::class);
+    }
+
+    /**
+     * Calculate the 12-hour payment deadline from auction_ends_at in Asia/Ho_Chi_Minh timezone.
+     */
+    public function calculatePaymentDeadline(Auction $auction): ?Carbon
+    {
+        $baseTime = $auction->auction_ends_at ?? $auction->closed_at;
+        if (! $baseTime) {
+            return null;
+        }
+
+        return Carbon::instance($baseTime)
+            ->copy()
+            ->setTimezone(self::AUCTION_TIMEZONE)
+            ->addHours(self::PAYMENT_DEADLINE_HOURS);
     }
 
     /**
@@ -288,7 +308,7 @@ class AuctionLifecycleService
                 : (string) $auction->status;
 
             // Rule BR-AU-05: Must be LIVE/ACTIVE, not expired, have bids, and highest bid >= reserve_price (or starting_price)
-            $now = now();
+            $now = now(self::AUCTION_TIMEZONE);
             $endsAt = $auction->auction_ends_at;
             $isLive = (in_array($status, ['LIVE', 'ACTIVE'], true) && $endsAt !== null && $now->lt($endsAt));
             $hasBids = ((int) $auction->bid_count > 0 && $auction->leading_bidder_id !== null);
@@ -302,6 +322,8 @@ class AuctionLifecycleService
             }
 
             $auction->closed_early_by_seller = true;
+            $auction->auction_ends_at = $now;
+            $auction->closed_at = $now;
             $auction->save();
 
             $result = $this->finalizeAuctionWithWinner($auction, $seller);
@@ -317,6 +339,7 @@ class AuctionLifecycleService
                     'winner_id' => $result['auction']->winner_id,
                     'winning_price' => $result['auction']->current_highest_bid,
                     'order_id' => $result['order']?->id,
+                    'payment_deadline' => $result['payment_deadline'] ?? null,
                 ]
             );
 
@@ -325,8 +348,9 @@ class AuctionLifecycleService
     }
 
     /**
-     * Finalize an auction when a valid winner is determined (Idempotent order & payment generation).
-     * Never rolls back auctions.status = ENDED if order creation hits an unexpected edge case.
+     * Finalize an auction when a valid winner is determined.
+     * Keeps the won auction in waiting-for-payment state with payment_deadline = auction_ends_at + 12 hours
+     * in Asia/Ho_Chi_Minh timezone without auto-finalizing the order prior to Checkout.
      */
     public function finalizeAuctionWithWinner(Auction $auction, ?User $actor = null): array
     {
@@ -337,21 +361,22 @@ class AuctionLifecycleService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $now = now();
+            $now = now(self::AUCTION_TIMEZONE);
+            $currentStatus = $lockedAuction->status instanceof AuctionStatus
+                ? $lockedAuction->status->value
+                : (string) $lockedAuction->status;
 
-            // Idempotency: Return existing order if already generated
+            // Idempotency: Return existing order if the winner has already checked out
             $existingOrder = Order::with(['items', 'payments'])->where('auction_id', $lockedAuction->id)->first();
             if ($existingOrder) {
-                $currentStatus = $lockedAuction->status instanceof AuctionStatus
-                    ? $lockedAuction->status->value
-                    : (string) $lockedAuction->status;
-
                 if (in_array($currentStatus, ['LIVE', 'ACTIVE'], true)) {
                     $lockedAuction->status = AuctionStatus::ENDED;
                     $lockedAuction->winner_id = $lockedAuction->winner_id ?? $existingOrder->buyer_id;
                     $lockedAuction->closed_at = $lockedAuction->closed_at ?? $now;
                     $lockedAuction->save();
                 }
+
+                $paymentDeadline = $this->calculatePaymentDeadline($lockedAuction);
 
                 $this->notifyAuctionParticipantsEnded(
                     $lockedAuction,
@@ -364,6 +389,22 @@ class AuctionLifecycleService
                 return [
                     'auction' => $lockedAuction,
                     'order' => $existingOrder,
+                    'payment_deadline' => $paymentDeadline?->toIso8601String(),
+                ];
+            }
+
+            // Idempotency: If already settled with a winner and awaiting checkout/payment, do not auto-create order
+            if (
+                in_array($currentStatus, [AuctionStatus::ENDED->value, AuctionStatus::COMPLETED->value], true)
+                && $lockedAuction->winner_id !== null
+            ) {
+                $paymentDeadline = $this->calculatePaymentDeadline($lockedAuction);
+                $lockedAuction->setRelation('order', null);
+
+                return [
+                    'auction' => $lockedAuction,
+                    'order' => null,
+                    'payment_deadline' => $paymentDeadline?->toIso8601String(),
                 ];
             }
 
@@ -378,16 +419,15 @@ class AuctionLifecycleService
                 );
             }
 
-            // 1. Mark Auction as ENDED and persist immediately
+            // 1. Mark Auction as ENDED (awaiting winner payment within 12 hours) and persist immediately
             $lockedAuction->status = AuctionStatus::ENDED;
             $lockedAuction->winner_id = (int) $winnerId;
             $lockedAuction->closed_at = $lockedAuction->closed_at ?? $now;
             $lockedAuction->save();
 
-            // 2. Lock & mark Product as SOLD inside a nested savepoint so settlement never rolls back
-            $lockedProduct = $lockedAuction->product;
+            // 2. Lock & reserve Product inside a nested savepoint so no one else can buy it during the 12h window
             try {
-                DB::transaction(function () use ($lockedAuction, &$lockedProduct) {
+                DB::transaction(function () use ($lockedAuction) {
                     $productRow = Product::with(['primaryImage', 'images'])
                         ->where('id', $lockedAuction->product_id)
                         ->lockForUpdate()
@@ -398,7 +438,6 @@ class AuctionLifecycleService
                             'status' => ProductStatus::SOLD,
                             'available_quantity' => 0,
                         ]);
-                        $lockedProduct = $productRow;
                         $lockedAuction->setRelation('product', $productRow);
                     }
                 });
@@ -410,26 +449,20 @@ class AuctionLifecycleService
                 ]);
             }
 
-            // 3. Create Order, OrderItem snapshot, and Payment inside a nested savepoint with strict fallbacks
-            $order = $this->createWinningOrderWithFallbacks(
-                $lockedAuction,
-                $lockedProduct,
-                (int) $winnerId,
-                $winningPrice,
-                $now
-            );
+            // 3. Keep pending-payment state with payment_deadline = auction_ends_at + 12 hours (do not finalize order before Checkout)
+            $paymentDeadline = $this->calculatePaymentDeadline($lockedAuction);
 
             // 4. Send notifications via NotificationService (isolated in savepoint so settlement never rolls back)
-            $this->notifyAuctionParticipantsEnded($lockedAuction, (int) $winnerId, $order);
-            $this->notifyAuctionSellerEnded($lockedAuction, $order, $winningPrice);
+            $this->notifyAuctionParticipantsEnded($lockedAuction, (int) $winnerId, null);
+            $this->notifyAuctionSellerEnded($lockedAuction, null, $winningPrice);
 
-            $freshOrder = $order ? $order->fresh(['items', 'payments']) : null;
             $freshAuction = $lockedAuction->fresh(['winner.profile', 'leadingBidder.profile', 'product.primaryImage']);
-            $freshAuction->setRelation('order', $freshOrder);
+            $freshAuction->setRelation('order', null);
 
             return [
                 'auction' => $freshAuction,
-                'order' => $freshOrder,
+                'order' => null,
+                'payment_deadline' => $paymentDeadline?->toIso8601String(),
             ];
         });
     }
@@ -447,8 +480,8 @@ class AuctionLifecycleService
     ): ?Order {
         $feeCalc = $this->resolveOrderFeesWithFallback($winningPrice);
         $addressSnapshot = $this->resolveWinnerAddressSnapshot($winnerId);
-        $windowSeconds = $this->resolvePaymentWindowSecondsWithFallback();
-        $paymentExpiresAt = $now->copy()->addSeconds($windowSeconds);
+        $paymentExpiresAt = $this->calculatePaymentDeadline($lockedAuction)
+            ?? $now->copy()->setTimezone(self::AUCTION_TIMEZONE)->addHours(self::PAYMENT_DEADLINE_HOURS);
 
         try {
             return DB::transaction(function () use (
@@ -607,15 +640,11 @@ class AuctionLifecycleService
     }
 
     /**
-     * Resolve payment deadline window in seconds with safe fallback.
+     * Resolve payment deadline window in seconds (fixed 12 hours).
      */
     protected function resolvePaymentWindowSecondsWithFallback(): int
     {
-        try {
-            return max(60, (int) $this->platformConfig->auctionWinnerPaymentWindowSeconds());
-        } catch (\Throwable) {
-            return 7200;
-        }
+        return self::PAYMENT_DEADLINE_HOURS * 3600;
     }
 
     /**
@@ -712,20 +741,15 @@ class AuctionLifecycleService
             ? $precheck->status->value
             : (string) $precheck->status;
         $preEndsAt = $precheck->auction_ends_at;
-        $preNow = now();
+        $preNow = now(self::AUCTION_TIMEZONE);
 
         $needsSettlement = (
             in_array($preStatus, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true)
             && $preEndsAt !== null
             && $preNow->gte($preEndsAt)
         );
-        $needsOrderRecovery = (
-            $preStatus === AuctionStatus::ENDED->value
-            && $precheck->winner_id !== null
-            && ! Order::where('auction_id', $precheck->id)->exists()
-        );
 
-        if (! $needsSettlement && ! $needsOrderRecovery) {
+        if (! $needsSettlement) {
             return $precheck;
         }
 
@@ -740,22 +764,11 @@ class AuctionLifecycleService
                 return null;
             }
 
-            $now = now();
+            $now = now(self::AUCTION_TIMEZONE);
             $endsAt = $auction->auction_ends_at;
             $status = $auction->status instanceof AuctionStatus
                 ? $auction->status->value
                 : (string) $auction->status;
-
-            // Self-heal ENDED auction if winning order was somehow missing
-            if (
-                $status === AuctionStatus::ENDED->value
-                && $auction->winner_id !== null
-                && ! Order::where('auction_id', $auction->id)->exists()
-            ) {
-                $result = $this->finalizeAuctionWithWinner($auction, $triggeredBy);
-
-                return $result['auction'];
-            }
 
             $isActiveStatus = in_array($status, [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value], true);
             if (! $isActiveStatus || ! $endsAt || $now->lt($endsAt)) {
@@ -1096,7 +1109,7 @@ class AuctionLifecycleService
     protected function notifyAuctionParticipantsEnded(Auction $auction, ?int $winnerId, ?Order $order = null): void
     {
         try {
-            $windowMinutes = (int) ceil($this->resolvePaymentWindowSecondsWithFallback() / 60);
+            $windowMinutes = self::PAYMENT_DEADLINE_HOURS * 60;
             DB::transaction(function () use ($auction, $winnerId, $order, $windowMinutes) {
                 $this->notificationService->notifyAuctionEndedParticipants($auction, $winnerId, $order, $windowMinutes);
             });

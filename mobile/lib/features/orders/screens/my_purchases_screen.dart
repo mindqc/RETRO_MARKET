@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,7 +13,9 @@ import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
+import '../../cart/viewmodels/cart_view_model.dart';
 import '../models/order_model.dart';
+import '../utils/inventory_refresh_helper.dart';
 import '../utils/order_rebuy_helper.dart';
 import '../viewmodels/buyer_order_view_model.dart';
 import 'order_cancellation_dialog.dart';
@@ -116,6 +120,104 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
       if (mounted) {
         setState(() => _rebuyingOrderId = null);
       }
+    }
+  }
+
+  void _invalidateAndRefreshCart() {
+    try {
+      final container = ProviderScope.containerOf(context, listen: false);
+      final cartMounted = container.exists(cartViewModelProvider);
+      ref.invalidate(cartViewModelProvider);
+      if (cartMounted) {
+        unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+      }
+    } catch (_) {
+      ref.invalidate(cartViewModelProvider);
+    }
+  }
+
+  Future<void> _handleCancelOrder(
+    OrderModel order,
+    BuyerOrderViewModel vm,
+  ) async {
+    final bool wasPreparing = order.isPreparing;
+    final bool wasPaidOrder = order.wasPaidBeforeCancel;
+    final bool wasAuctionOrder = order.isAuctionOrder;
+
+    final confirmed = await OrderCancellationDialog.show(
+      context,
+      order: order,
+      onConfirmCancel: (reason) async {
+        final updated = await vm.submitCancelOrder(
+          order.id,
+          reason: reason,
+        );
+        if (updated == null) {
+          throw Exception(
+            vm.actionErrorMessage ?? 'Không thể huỷ đơn hàng.',
+          );
+        }
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    if (wasPreparing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            'Đã gửi yêu cầu xin huỷ đơn hàng ${order.orderCode}.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final cancelResult = vm.lastCancellationResult;
+    final bool isAuction =
+        wasAuctionOrder ||
+        (cancelResult?.order.isAuctionOrder ?? false) ||
+        (cancelResult?.auctionReopenedInCart ?? false);
+    final bool isRefundInitiated =
+        (cancelResult?.refundInitiated ?? false) ||
+        wasPaidOrder ||
+        (cancelResult?.order.isRefundPending ?? false);
+
+    InventoryRefreshHelper.refreshAll(ref, context);
+    if (isAuction) {
+      _invalidateAndRefreshCart();
+    }
+
+    if (isAuction) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          duration: const Duration(seconds: 5),
+          content: Text(
+            'Đơn đấu giá ${order.orderCode} đã được đưa trở lại Giỏ hàng để tiếp tục đếm ngược trong hạn 12 giờ.',
+          ),
+        ),
+      );
+    } else if (!isRefundInitiated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            'Đã huỷ đơn hàng ${order.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
+          ),
+        ),
+      );
+    }
+
+    if (isRefundInitiated && mounted) {
+      await OrderCancellationDialog.showRefundInitiatedDialog(
+        context,
+        refundMessage: cancelResult?.refundMessage,
+        isAuctionReturnedToCart: isAuction,
+      );
     }
   }
 
@@ -482,34 +584,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
         children: [
           OutlinedButton(
             style: _outlinedActionStyle(),
-            onPressed: () async {
-              final confirmed = await OrderCancellationDialog.show(
-                context,
-                order: order,
-                onConfirmCancel: (reason) async {
-                  final updated = await vm.submitCancelOrder(
-                    order.id,
-                    reason: reason,
-                  );
-                  if (updated == null) {
-                    throw Exception(
-                      vm.actionErrorMessage ?? 'Không thể huỷ đơn hàng.',
-                    );
-                  }
-                },
-              );
-              if (confirmed == true && mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: AppColors.pineDeep,
-                    duration: const Duration(seconds: 4),
-                    content: Text(
-                      'Đã huỷ đơn hàng ${order.orderCode} thành công. Bạn có thể mua lại trong mục Đơn mua của tôi.',
-                    ),
-                  ),
-                );
-              }
-            },
+            onPressed: () => _handleCancelOrder(order, vm),
             child: const Text('Hủy'),
           ),
           ElevatedButton(
@@ -519,6 +594,26 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
               'Thanh toán',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
+          ),
+        ],
+      );
+    }
+
+    if (order.isConfirmed || order.isPaid) {
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(
+            style: _outlinedActionStyle(),
+            onPressed: () => _handleCancelOrder(order, vm),
+            child: const Text('Hủy'),
+          ),
+          OutlinedButton(
+            style: _outlinedActionStyle(),
+            onPressed: () => _openOrderDetail(order),
+            child: const Text('Chi tiết'),
           ),
         ],
       );

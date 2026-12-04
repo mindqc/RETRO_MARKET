@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/network/dio_client.dart';
+import '../../../core/utils/safe_json_parser.dart';
 import '../models/dispute_evidence_model.dart';
 import '../models/dispute_model.dart';
 import '../models/order_model.dart';
@@ -67,15 +68,73 @@ class OrderFulfillmentRepository {
     return OrderModel.fromJson(data);
   }
 
-  /// Cancels order or requests cancellation according to 3-tier rules (DEC-06 / M-OR-04).
+  /// Cancels order or requests cancellation according to 3-tier rules (DEC-06 / M-OR-04),
+  /// returning both the updated order and refund/auction-reopen metadata from the API.
   /// POST /api/v1/orders/{id}/cancel
-  Future<OrderModel> cancelOrder(int orderId, {required String reason}) async {
+  Future<OrderCancellationResult> cancelOrderWithResult(
+    int orderId, {
+    required String reason,
+  }) async {
     final response = await dioClient.post<Map<String, dynamic>>(
       ApiEndpoints.cancelOrder(orderId),
       data: {'reason': reason},
     );
-    final data = _extractDataMap(response.data);
-    return OrderModel.fromJson(data);
+
+    final Map<String, dynamic> raw = response.data ?? <String, dynamic>{};
+    final data = _extractDataMap(raw);
+
+    Map<String, dynamic> orderMap = data;
+    if (data['order'] is Map<String, dynamic>) {
+      orderMap = data['order'] as Map<String, dynamic>;
+    } else if (data['order'] is Map) {
+      orderMap = Map<String, dynamic>.from(data['order'] as Map);
+    }
+
+    final order = OrderModel.fromJson(orderMap);
+
+    final bool refundInitiated = SafeJsonParser.toBool(
+      data['refund_initiated'] ??
+          raw['refund_initiated'] ??
+          orderMap['refund_initiated'],
+      defaultValue: false,
+    );
+
+    final String? refundMessage = SafeJsonParser.toNullableString(
+      data['refund_message'] ??
+          raw['refund_message'] ??
+          orderMap['refund_message'],
+    );
+
+    final bool auctionReopenedInCart = SafeJsonParser.toBool(
+      data['auction_reopened'] ??
+          data['reopened_in_cart'] ??
+          data['returned_to_cart'] ??
+          data['auction_returned_to_cart'] ??
+          raw['auction_reopened'] ??
+          raw['reopened_in_cart'] ??
+          raw['returned_to_cart'] ??
+          raw['auction_returned_to_cart'],
+      defaultValue: false,
+    );
+
+    final String? message = SafeJsonParser.toNullableString(
+      data['message'] ?? raw['message'],
+    );
+
+    return OrderCancellationResult(
+      order: order,
+      refundInitiated: refundInitiated || order.isRefundPending,
+      refundMessage: refundMessage,
+      auctionReopenedInCart: auctionReopenedInCart,
+      message: message,
+    );
+  }
+
+  /// Cancels order or requests cancellation according to 3-tier rules (DEC-06 / M-OR-04).
+  /// POST /api/v1/orders/{id}/cancel
+  Future<OrderModel> cancelOrder(int orderId, {required String reason}) async {
+    final result = await cancelOrderWithResult(orderId, reason: reason);
+    return result.order;
   }
 
   /// Withdraws pending buyer cancellation request during PREPARING status (DEC-06).

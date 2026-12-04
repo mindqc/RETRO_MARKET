@@ -24,7 +24,9 @@ use App\Models\Payment;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\UserAddress;
+use App\Services\Auction\AuctionLifecycleService;
 use App\Services\Governance\PlatformConfigService;
+use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -322,7 +324,13 @@ class CheckoutService
     protected function executePlaceOrderTransaction(User $buyer, array $payload): array
     {
         return DB::transaction(function () use ($buyer, $payload) {
-            $source = strtoupper($payload['source'] ?? 'CART');
+            $now = now(AuctionLifecycleService::AUCTION_TIMEZONE);
+            $source = strtoupper((string) ($payload['source'] ?? 'CART'));
+            $paymentMethod = strtoupper(trim((string) ($payload['payment_method'] ?? 'VIETQR')));
+            if (! in_array($paymentMethod, ['COD', 'VIETQR', 'VNPAY'], true)) {
+                $paymentMethod = 'VIETQR';
+            }
+            $isCod = ($paymentMethod === 'COD');
 
             // 1. Validate & Snapshot Shipping Address (BR-OR-02, supports both address_id and shipping_address_id)
             $addressId = $payload['address_id'] ?? $payload['shipping_address_id'] ?? null;
@@ -356,240 +364,464 @@ class CheckoutService
                 'full_address' => trim("{$address->street_address}, {$address->district_ward}, {$address->province_city}"),
             ];
 
-            // 2. Gather Requested Items
+            // 2. Gather Requested Items (Fixed-Price products and/or won Auctions)
             $requestedQuantities = [];
+            $requestedAuctionIds = [];
             $cart = null;
 
-            if ($source === 'BUY_NOW') {
+            if (! empty($payload['auction_id'])) {
+                $requestedAuctionIds[] = (int) $payload['auction_id'];
+            }
+
+            if ($source === 'AUCTION') {
+                if (empty($requestedAuctionIds)) {
+                    throw ValidationException::withMessages([
+                        'auction_id' => ['Vui lòng chọn phiên đấu giá để tạo đơn hàng.'],
+                    ]);
+                }
+            } elseif ($source === 'BUY_NOW') {
                 $pid = (int) ($payload['product_id'] ?? 0);
                 $qty = max(1, (int) ($payload['quantity'] ?? 1));
                 $requestedQuantities[$pid] = $qty;
             } else {
                 $cart = Cart::firstOrCreate(['user_id' => $buyer->id]);
-                $cartQuery = CartItem::where('cart_id', $cart->id);
-                if (! empty($payload['cart_item_ids']) && is_array($payload['cart_item_ids'])) {
-                    $cartQuery->whereIn('id', $payload['cart_item_ids']);
-                } else {
-                    $cartQuery->where('is_selected', true);
-                }
-                if (! empty($payload['seller_id'])) {
-                    $cartQuery->where('seller_id', $payload['seller_id']);
-                }
-                $cartItems = $cartQuery->get();
+                $hasExplicitIds = ! empty($payload['cart_item_ids']) && is_array($payload['cart_item_ids']);
 
-                if ($cartItems->isEmpty()) {
+                // Resolve active unexpired won auctions for this buyer to match virtual negative IDs or auto-selected cart items
+                $activeWonAuctionsQuery = Auction::query()
+                    ->where('winner_id', $buyer->id)
+                    ->whereIn('status', [AuctionStatus::ENDED->value, AuctionStatus::COMPLETED->value]);
+                if (! empty($payload['seller_id'])) {
+                    $activeWonAuctionsQuery->where('seller_id', (int) $payload['seller_id']);
+                }
+                $activeWonAuctions = $activeWonAuctionsQuery->get()->filter(function (Auction $auction) use ($now): bool {
+                    $deadline = $this->resolveAuctionPaymentDeadline($auction);
+                    if ($deadline === null || $deadline->lte($now)) {
+                        return false;
+                    }
+
+                    return ! Order::where('auction_id', $auction->id)
+                        ->whereNotIn('order_status', ['CANCELLED', 'REFUNDED', 'REFUND_PENDING'])
+                        ->exists();
+                })->values();
+                $activeWonByProductId = $activeWonAuctions->keyBy('product_id');
+
+                if ($hasExplicitIds) {
+                    $positiveCartItemIds = [];
+                    foreach ($payload['cart_item_ids'] as $rawId) {
+                        $intId = (int) $rawId;
+                        if ($intId < 0) {
+                            $requestedAuctionIds[] = abs($intId);
+                        } elseif ($intId > 0) {
+                            $positiveCartItemIds[] = $intId;
+                        }
+                    }
+
+                    if (! empty($positiveCartItemIds)) {
+                        $cartQuery = CartItem::where('cart_id', $cart->id)
+                            ->whereIn('id', $positiveCartItemIds);
+                        if (! empty($payload['seller_id'])) {
+                            $cartQuery->where('seller_id', $payload['seller_id']);
+                        }
+                        foreach ($cartQuery->get() as $ci) {
+                            $pid = (int) $ci->product_id;
+                            if ($activeWonByProductId->has($pid)) {
+                                $requestedAuctionIds[] = (int) $activeWonByProductId->get($pid)->id;
+                            } else {
+                                $requestedQuantities[$pid] = ($requestedQuantities[$pid] ?? 0) + max(1, (int) $ci->quantity);
+                            }
+                        }
+                    }
+                } else {
+                    if (empty($requestedAuctionIds)) {
+                        $cartQuery = CartItem::where('cart_id', $cart->id)
+                            ->where('is_selected', true);
+                        if (! empty($payload['seller_id'])) {
+                            $cartQuery->where('seller_id', $payload['seller_id']);
+                        }
+                        foreach ($cartQuery->get() as $ci) {
+                            $pid = (int) $ci->product_id;
+                            if ($activeWonByProductId->has($pid)) {
+                                $requestedAuctionIds[] = (int) $activeWonByProductId->get($pid)->id;
+                            } else {
+                                $requestedQuantities[$pid] = ($requestedQuantities[$pid] ?? 0) + max(1, (int) $ci->quantity);
+                            }
+                        }
+
+                        foreach ($activeWonAuctions as $wonAuction) {
+                            $requestedAuctionIds[] = (int) $wonAuction->id;
+                        }
+                    }
+                }
+
+                if (empty($requestedQuantities) && empty($requestedAuctionIds)) {
                     throw ValidationException::withMessages([
                         'items' => ['Giỏ hàng không có sản phẩm nào được chọn để thanh toán.'],
                     ]);
                 }
-
-                foreach ($cartItems as $ci) {
-                    $pid = (int) $ci->product_id;
-                    $requestedQuantities[$pid] = ($requestedQuantities[$pid] ?? 0) + max(1, (int) $ci->quantity);
-                }
             }
 
-            // 3. Pessimistic Row Lock Ordered by Product ID ASC to prevent Deadlocks (OF-02)
+            $requestedAuctionIds = array_values(array_unique(array_filter(array_map('intval', $requestedAuctionIds))));
+            sort($requestedAuctionIds, SORT_NUMERIC);
+
             $productIds = array_map('intval', array_keys($requestedQuantities));
             sort($productIds, SORT_NUMERIC);
 
-            /** @var \Illuminate\Database\Eloquent\Collection<int, Product> $products */
-            $products = Product::whereIn('id', $productIds)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
-
-            $products->load('primaryImage');
-
-            // Check if any requested product is currently locked by a SCHEDULED or LIVE auction
-            $auctionLockedProductIds = Auction::whereIn('product_id', $productIds)
-                ->whereIn('status', [AuctionStatus::SCHEDULED, AuctionStatus::LIVE])
-                ->pluck('product_id')
-                ->map(static fn ($id): int => (int) $id)
-                ->all();
-
-            // 4. Verify Stock, SOLD_OUT Status, Active Auction Lock & Business Invariants
-            $outOfStockProductIds = [];
-            $firstOutOfStockTitle = null;
-            $firstOutOfStockIsAuctionLocked = false;
-
-            foreach ($productIds as $pid) {
-                $qty = $requestedQuantities[$pid];
-                /** @var Product|null $product */
-                $product = $products->get($pid);
-
-                if (! $product) {
-                    $outOfStockProductIds[] = $pid;
-                    if ($firstOutOfStockTitle === null) {
-                        $firstOutOfStockTitle = "ID #{$pid}";
-                    }
-                    continue;
-                }
-
-                // BR-AC-02: Self transaction forbidden
-                if ((int) $product->seller_id === (int) $buyer->id) {
-                    throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
-                }
-
-                $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
-                $isLockedByAuction = ($product->listing_type !== 'FIXED_PRICE')
-                    || in_array($pid, $auctionLockedProductIds, true);
-
-                if ($isLockedByAuction) {
-                    $outOfStockProductIds[] = $pid;
-                    if ($firstOutOfStockTitle === null) {
-                        $firstOutOfStockTitle = $product->title;
-                        $firstOutOfStockIsAuctionLocked = true;
-                    }
-                    continue;
-                }
-
-                $isSoldOut = $product->is_sold_out
-                    || ! $product->hasSufficientStock($qty);
-
-                if ($isSoldOut) {
-                    $outOfStockProductIds[] = $pid;
-                    if ($firstOutOfStockTitle === null || $firstOutOfStockIsAuctionLocked) {
-                        $firstOutOfStockTitle = $product->title;
-                        $firstOutOfStockIsAuctionLocked = false;
-                    }
-                    continue;
-                }
-
-                if ($status !== 'APPROVED') {
-                    throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' không còn khả dụng để đặt mua.");
-                }
-            }
-
-            if (! empty($outOfStockProductIds)) {
-                $conflictMessage = $firstOutOfStockIsAuctionLocked
-                    ? "Rất tiếc, sản phẩm {$firstOutOfStockTitle} hiện đang được khóa trong phiên đấu giá!"
-                    : "Rất tiếc, sản phẩm {$firstOutOfStockTitle} không đủ tồn kho hoặc vừa có người khác mua mất!";
-
-                throw new CheckoutOutOfStockException($conflictMessage, $outOfStockProductIds);
-            }
-
-            // 5. Decrement Stock Synchronously Once (at Order Creation) & Mark Sold Out if <= 0.
-            // Payment confirmation (MockQrPaymentService / VnPayService) never deducts stock a second time;
-            // cancelled or expired orders restore stock atomically via OrderCancellationService / OrderExpirationService.
-            foreach ($productIds as $pid) {
-                $qty = $requestedQuantities[$pid];
-                /** @var Product $product */
-                $product = $products->get($pid);
-
-                if (! $product->hasSufficientStock($qty)) {
-                    throw new CheckoutOutOfStockException(
-                        "Rất tiếc, sản phẩm {$product->title} không đủ tồn kho!",
-                        [$pid]
-                    );
-                }
-
-                $product->decrementStock($qty);
-            }
-
-            // 6. Group by Seller & Create Orders + OrderItems + QR Payments
-            $paymentExpiresAt = now()->addMinutes($this->platformConfig->auctionWinnerPaymentDeadlineMinutes());
-
-            $bySeller = [];
-            foreach ($productIds as $pid) {
-                $qty = $requestedQuantities[$pid];
-                $p = $products->get($pid);
-                $bySeller[$p->seller_id][] = ['product' => $p, 'quantity' => $qty];
-            }
-
             $createdOrders = [];
             $createdPayments = [];
+            $allCheckedOutProductIds = $productIds;
 
-            foreach ($bySeller as $sellerId => $sellerItems) {
-                $itemSubtotal = 0.0;
-                foreach ($sellerItems as $si) {
-                    $itemSubtotal = round($itemSubtotal + ((float) $si['product']->price * $si['quantity']), 2);
+            // 3. Process Regular Fixed-Price Products with Pessimistic Row Lock Ordered by Product ID ASC
+            if (! empty($productIds)) {
+                /** @var \Illuminate\Database\Eloquent\Collection<int, Product> $products */
+                $products = Product::whereIn('id', $productIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                $products->load('primaryImage');
+
+                $auctionLockedProductIds = Auction::whereIn('product_id', $productIds)
+                    ->whereIn('status', [AuctionStatus::SCHEDULED, AuctionStatus::LIVE, AuctionStatus::ACTIVE])
+                    ->pluck('product_id')
+                    ->map(static fn ($id): int => (int) $id)
+                    ->all();
+
+                $outOfStockProductIds = [];
+                $firstOutOfStockTitle = null;
+                $firstOutOfStockIsAuctionLocked = false;
+
+                foreach ($productIds as $pid) {
+                    $qty = $requestedQuantities[$pid];
+                    /** @var Product|null $product */
+                    $product = $products->get($pid);
+
+                    if (! $product) {
+                        $outOfStockProductIds[] = $pid;
+                        if ($firstOutOfStockTitle === null) {
+                            $firstOutOfStockTitle = "ID #{$pid}";
+                        }
+                        continue;
+                    }
+
+                    if ((int) $product->seller_id === (int) $buyer->id) {
+                        throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
+                    }
+
+                    $status = $product->status instanceof ProductStatus ? $product->status->value : (string) $product->status;
+                    $isLockedByAuction = ($product->listing_type !== 'FIXED_PRICE')
+                        || in_array($pid, $auctionLockedProductIds, true);
+
+                    if ($isLockedByAuction) {
+                        $outOfStockProductIds[] = $pid;
+                        if ($firstOutOfStockTitle === null) {
+                            $firstOutOfStockTitle = $product->title;
+                            $firstOutOfStockIsAuctionLocked = true;
+                        }
+                        continue;
+                    }
+
+                    $isSoldOut = $product->is_sold_out
+                        || ! $product->hasSufficientStock($qty);
+
+                    if ($isSoldOut) {
+                        $outOfStockProductIds[] = $pid;
+                        if ($firstOutOfStockTitle === null || $firstOutOfStockIsAuctionLocked) {
+                            $firstOutOfStockTitle = $product->title;
+                            $firstOutOfStockIsAuctionLocked = false;
+                        }
+                        continue;
+                    }
+
+                    if ($status !== 'APPROVED') {
+                        throw new InvalidStateTransitionException("Sản phẩm '{$product->title}' không còn khả dụng để đặt mua.");
+                    }
                 }
 
-                $fees = $this->platformConfig->calculateBuyerProtectionFee($itemSubtotal);
-                $orderCode = 'ORD-2026-' . strtoupper(Str::random(8));
+                if (! empty($outOfStockProductIds)) {
+                    $conflictMessage = $firstOutOfStockIsAuctionLocked
+                        ? "Rất tiếc, sản phẩm {$firstOutOfStockTitle} hiện đang được khóa trong phiên đấu giá!"
+                        : "Rất tiếc, sản phẩm {$firstOutOfStockTitle} không đủ tồn kho hoặc vừa có người khác mua mất!";
 
-                $order = Order::create([
-                    'order_code' => $orderCode,
-                    'buyer_id' => $buyer->id,
-                    'seller_id' => $sellerId,
-                    'order_source' => 'FIXED_PRICE',
-                    'item_subtotal' => (float) $fees['item_subtotal'],
-                    'shipping_fee' => 0.00,
-                    'protection_fee_rate_applied' => (float) $fees['protection_fee_rate'],
-                    'protection_fixed_fee_applied' => (float) $fees['protection_fixed_fee'],
-                    'buyer_protection_fee' => (float) $fees['buyer_protection_fee'],
-                    'total_amount' => (float) $fees['total_amount'],
-                    'seller_net_amount' => (float) $fees['seller_net_amount'],
-                    'shipping_address_snapshot' => $shippingSnapshot,
-                    'order_status' => OrderStatus::PENDING_PAYMENT,
-                    'payment_status' => PaymentStatus::UNPAID,
-                    'escrow_status' => EscrowStatus::NONE,
-                    'dispute_status' => DisputeStatus::NONE,
-                    'payment_expires_at' => $paymentExpiresAt,
-                ]);
+                    throw new CheckoutOutOfStockException($conflictMessage, $outOfStockProductIds);
+                }
 
-                foreach ($sellerItems as $si) {
-                    $p = $si['product'];
-                    $qty = $si['quantity'];
-                    $lineTotal = round((float) $p->price * $qty, 2);
+                foreach ($productIds as $pid) {
+                    $qty = $requestedQuantities[$pid];
+                    /** @var Product $product */
+                    $product = $products->get($pid);
 
-                    OrderItem::create([
-                        'order_id' => $order->id,
-                        'product_id' => $p->id,
-                        'product_code_snapshot' => $p->product_code,
-                        'product_title_snapshot' => $p->title,
-                        'condition_snapshot' => $p->condition?->value ?? (string) $p->condition,
-                        'defect_info_snapshot' => $p->defect_info,
-                        'primary_image_snapshot' => $p->primaryImage?->image_url ?? '',
-                        'unit_price_snapshot' => (float) $p->price,
-                        'quantity' => $qty,
-                        'line_total' => $lineTotal,
+                    if (! $product->hasSufficientStock($qty)) {
+                        throw new CheckoutOutOfStockException(
+                            "Rất tiếc, sản phẩm {$product->title} không đủ tồn kho!",
+                            [$pid]
+                        );
+                    }
+
+                    $product->decrementStock($qty);
+                }
+
+                $paymentExpiresAt = $now->copy()->addMinutes($this->platformConfig->auctionWinnerPaymentDeadlineMinutes());
+
+                $bySeller = [];
+                foreach ($productIds as $pid) {
+                    $qty = $requestedQuantities[$pid];
+                    $p = $products->get($pid);
+                    $bySeller[$p->seller_id][] = ['product' => $p, 'quantity' => $qty];
+                }
+
+                foreach ($bySeller as $sellerId => $sellerItems) {
+                    $itemSubtotal = 0.0;
+                    foreach ($sellerItems as $si) {
+                        $itemSubtotal = round($itemSubtotal + ((float) $si['product']->price * $si['quantity']), 2);
+                    }
+
+                    $fees = $this->platformConfig->calculateBuyerProtectionFee($itemSubtotal);
+                    $orderCode = 'ORD-2026-' . strtoupper(Str::random(8));
+
+                    $order = Order::create([
+                        'order_code' => $orderCode,
+                        'buyer_id' => $buyer->id,
+                        'seller_id' => $sellerId,
+                        'order_source' => 'FIXED_PRICE',
+                        'payment_method' => $paymentMethod,
+                        'item_subtotal' => (float) $fees['item_subtotal'],
+                        'shipping_fee' => 0.00,
+                        'protection_fee_rate_applied' => (float) $fees['protection_fee_rate'],
+                        'protection_fixed_fee_applied' => (float) $fees['protection_fixed_fee'],
+                        'buyer_protection_fee' => (float) $fees['buyer_protection_fee'],
+                        'total_amount' => (float) $fees['total_amount'],
+                        'seller_net_amount' => (float) $fees['seller_net_amount'],
+                        'shipping_address_snapshot' => $shippingSnapshot,
+                        'order_status' => $isCod ? OrderStatus::CONFIRMED : OrderStatus::PENDING_PAYMENT,
+                        'payment_status' => PaymentStatus::UNPAID,
+                        'escrow_status' => EscrowStatus::NONE,
+                        'dispute_status' => DisputeStatus::NONE,
+                        'payment_expires_at' => $paymentExpiresAt,
+                    ]);
+
+                    foreach ($sellerItems as $si) {
+                        $p = $si['product'];
+                        $qty = $si['quantity'];
+                        $lineTotal = round((float) $p->price * $qty, 2);
+
+                        OrderItem::create([
+                            'order_id' => $order->id,
+                            'product_id' => $p->id,
+                            'product_code_snapshot' => $p->product_code,
+                            'product_title_snapshot' => $p->title,
+                            'condition_snapshot' => $p->condition?->value ?? (string) $p->condition,
+                            'defect_info_snapshot' => $p->defect_info,
+                            'primary_image_snapshot' => $p->primaryImage?->image_url ?? '',
+                            'unit_price_snapshot' => (float) $p->price,
+                            'quantity' => $qty,
+                            'line_total' => $lineTotal,
+                        ]);
+                    }
+
+                    if (! $isCod) {
+                        $paymentRef = 'PAY-2026-' . strtoupper(Str::random(8));
+                        $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}";
+
+                        $payment = Payment::create([
+                            'payment_reference' => $paymentRef,
+                            'order_id' => $order->id,
+                            'payer_id' => $buyer->id,
+                            'amount' => (float) $order->total_amount,
+                            'qr_payload' => $qrPayload,
+                            'status' => PaymentStatus::PENDING,
+                            'expires_at' => $paymentExpiresAt,
+                        ]);
+                        $createdPayments[] = $payment;
+                    }
+
+                    Notification::create([
+                        'user_id' => $buyer->id,
+                        'type' => 'ORDER_CREATED',
+                        'title' => $isCod ? 'Đặt hàng COD thành công' : 'Đặt hàng thành công',
+                        'body' => $isCod
+                            ? "Đơn hàng COD {$order->order_code} đã được xác nhận."
+                            : "Đặt hàng thành công đơn {$order->order_code}.",
+                        'target_type' => 'order',
+                        'target_id' => $order->id,
+                        'deep_link_route' => "/buyer/orders/{$order->id}",
+                        'is_read' => false,
+                    ]);
+
+                    $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
+                }
+            }
+
+            // 4. Process Won Auction Items (preserving original 12-hour payment_deadline and supporting re-checkout)
+            if (! empty($requestedAuctionIds)) {
+                $auctions = Auction::whereIn('id', $requestedAuctionIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($auctions->count() !== count($requestedAuctionIds)) {
+                    throw ValidationException::withMessages([
+                        'auction_id' => ['Một hoặc nhiều phiên đấu giá không tồn tại.'],
                     ]);
                 }
 
-                $paymentRef = 'PAY-2026-' . strtoupper(Str::random(8));
-                $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}";
+                foreach ($auctions as $auction) {
+                    if ((int) $auction->seller_id === (int) $buyer->id) {
+                        throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
+                    }
 
-                $payment = Payment::create([
-                    'payment_reference' => $paymentRef,
-                    'order_id' => $order->id,
-                    'payer_id' => $buyer->id,
-                    'amount' => (float) $order->total_amount,
-                    'qr_payload' => $qrPayload,
-                    'status' => PaymentStatus::PENDING,
-                    'expires_at' => $paymentExpiresAt,
-                ]);
+                    if ((int) $auction->winner_id !== (int) $buyer->id) {
+                        throw new RolePermissionDeniedException('Bạn không phải người thắng của phiên đấu giá này.');
+                    }
 
-                Notification::create([
-                    'user_id' => $buyer->id,
-                    'type' => 'ORDER_CREATED',
-                    'title' => 'Đặt hàng thành công',
-                    'body' => "Đặt hàng thành công đơn {$order->order_code}.",
-                    'target_type' => 'order',
-                    'target_id' => $order->id,
-                    'deep_link_route' => "/buyer/orders/{$order->id}",
-                    'is_read' => false,
-                ]);
+                    $auctionStatus = $auction->status instanceof AuctionStatus
+                        ? $auction->status->value
+                        : (string) $auction->status;
 
-                $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
-                $createdPayments[] = $payment;
+                    if (! in_array($auctionStatus, [AuctionStatus::ENDED->value, AuctionStatus::COMPLETED->value], true)) {
+                        throw new InvalidStateTransitionException('Phiên đấu giá này không ở trạng thái chờ thanh toán.');
+                    }
+
+                    $originalDeadline = $this->resolveAuctionPaymentDeadline($auction);
+                    if ($originalDeadline === null || $originalDeadline->lte($now)) {
+                        throw new InvalidStateTransitionException('Phiên đấu giá đã quá hạn thanh toán 12 giờ.');
+                    }
+
+                    $activeOrderExists = Order::where('auction_id', $auction->id)
+                        ->whereNotIn('order_status', ['CANCELLED', 'REFUNDED', 'REFUND_PENDING'])
+                        ->exists();
+
+                    if ($activeOrderExists) {
+                        throw new InvalidStateTransitionException('Phiên đấu giá này đã có đơn hàng đang hoạt động.');
+                    }
+
+                    /** @var Product $product */
+                    $product = Product::with(['primaryImage', 'images'])
+                        ->where('id', $auction->product_id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    if ($product->status !== ProductStatus::SOLD || (int) $product->available_quantity !== 0) {
+                        $product->update([
+                            'status' => ProductStatus::SOLD,
+                            'available_quantity' => 0,
+                        ]);
+                    }
+
+                    $allCheckedOutProductIds[] = (int) $product->id;
+
+                    $winningPrice = round(
+                        (float) ((float) $auction->current_highest_bid > 0 ? $auction->current_highest_bid : $auction->starting_price),
+                        2
+                    );
+                    $fees = $this->platformConfig->calculateBuyerProtectionFee($winningPrice);
+                    $orderCode = 'ORD-AUC-' . strtoupper(Str::random(10));
+
+                    $order = Order::create([
+                        'order_code' => $orderCode,
+                        'buyer_id' => $buyer->id,
+                        'seller_id' => $auction->seller_id,
+                        'order_source' => 'AUCTION',
+                        'payment_method' => $paymentMethod,
+                        'auction_id' => $auction->id,
+                        'item_subtotal' => (float) $fees['item_subtotal'],
+                        'shipping_fee' => 0.00,
+                        'protection_fee_rate_applied' => (float) $fees['protection_fee_rate'],
+                        'protection_fixed_fee_applied' => (float) $fees['protection_fixed_fee'],
+                        'buyer_protection_fee' => (float) $fees['buyer_protection_fee'],
+                        'total_amount' => (float) $fees['total_amount'],
+                        'seller_net_amount' => (float) $fees['seller_net_amount'],
+                        'shipping_address_snapshot' => $shippingSnapshot,
+                        'order_status' => $isCod ? OrderStatus::CONFIRMED : OrderStatus::PENDING_PAYMENT,
+                        'payment_status' => PaymentStatus::UNPAID,
+                        'escrow_status' => EscrowStatus::NONE,
+                        'dispute_status' => DisputeStatus::NONE,
+                        'payment_expires_at' => $originalDeadline,
+                    ]);
+
+                    $primaryImageUrl = $product->primaryImage?->image_url
+                        ?? $product->images?->first()?->image_url
+                        ?? '';
+
+                    OrderItem::create([
+                        'order_id' => $order->id,
+                        'product_id' => $product->id,
+                        'product_code_snapshot' => $product->product_code,
+                        'product_title_snapshot' => $product->title,
+                        'condition_snapshot' => $product->condition?->value ?? (string) $product->condition,
+                        'defect_info_snapshot' => $product->defect_info ?: 'Không có lỗi',
+                        'primary_image_snapshot' => $primaryImageUrl,
+                        'unit_price_snapshot' => (float) $fees['item_subtotal'],
+                        'quantity' => 1,
+                        'line_total' => (float) $fees['item_subtotal'],
+                    ]);
+
+                    if (! $isCod) {
+                        $paymentRef = 'PAY-AUC-' . strtoupper(Str::random(10));
+                        $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}";
+
+                        $payment = Payment::create([
+                            'payment_reference' => $paymentRef,
+                            'order_id' => $order->id,
+                            'payer_id' => $buyer->id,
+                            'amount' => (float) $order->total_amount,
+                            'qr_payload' => $qrPayload,
+                            'status' => PaymentStatus::PENDING,
+                            'expires_at' => $originalDeadline,
+                        ]);
+                        $createdPayments[] = $payment;
+                    }
+
+                    Notification::create([
+                        'user_id' => $buyer->id,
+                        'type' => 'ORDER_CREATED',
+                        'title' => $isCod ? 'Đặt hàng đấu giá COD thành công' : 'Tạo đơn hàng đấu giá thành công',
+                        'body' => $isCod
+                            ? "Đơn hàng đấu giá COD {$order->order_code} đã được xác nhận."
+                            : "Đơn hàng đấu giá {$order->order_code} đã được tạo. Vui lòng hoàn tất thanh toán trước hạn.",
+                        'target_type' => 'order',
+                        'target_id' => $order->id,
+                        'deep_link_route' => "/buyer/orders/{$order->id}",
+                        'is_read' => false,
+                    ]);
+
+                    $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
+                }
             }
 
-            // 7. Remove purchased items from cart if source was CART
-            if ($source === 'CART' && $cart) {
+            // 5. Remove purchased/checked-out items from cart
+            $cart = $cart ?? Cart::where('user_id', $buyer->id)->first();
+            $uniqueCheckedOutProductIds = array_values(array_unique($allCheckedOutProductIds));
+            if ($cart && ! empty($uniqueCheckedOutProductIds)) {
                 CartItem::where('cart_id', $cart->id)
-                    ->whereIn('product_id', $productIds)
+                    ->whereIn('product_id', $uniqueCheckedOutProductIds)
                     ->delete();
             }
 
             return [
                 'order' => $createdOrders[0],
-                'payment' => $createdPayments[0],
+                'payment' => $createdPayments[0] ?? null,
+                'payment_method' => $paymentMethod,
                 'orders' => $createdOrders,
             ];
         });
+    }
+
+    /**
+     * Resolve original payment_deadline = auction_ends_at + 12 hours in Asia/Ho_Chi_Minh timezone.
+     */
+    protected function resolveAuctionPaymentDeadline(Auction $auction): ?Carbon
+    {
+        $baseTime = $auction->auction_ends_at ?? $auction->closed_at;
+        if (! $baseTime) {
+            return null;
+        }
+
+        return Carbon::instance($baseTime)
+            ->copy()
+            ->setTimezone(AuctionLifecycleService::AUCTION_TIMEZONE)
+            ->addHours(AuctionLifecycleService::PAYMENT_DEADLINE_HOURS);
     }
 
     /**
@@ -617,7 +849,8 @@ class CheckoutService
         Cache::put($cacheKey, [
             'buyer_id' => (int) $buyer->id,
             'primary_order_id' => (int) $result['order']->id,
-            'primary_payment_id' => (int) $result['payment']->id,
+            'primary_payment_id' => ! empty($result['payment']) ? (int) $result['payment']->id : null,
+            'payment_method' => (string) ($result['payment_method'] ?? ($result['order']->payment_method ?? 'VIETQR')),
             'order_ids' => array_values(array_map(static fn (Order $order): int => (int) $order->id, $result['orders'])),
         ], now()->addMinutes(self::IDEMPOTENCY_TTL_MINUTES));
     }
@@ -634,9 +867,9 @@ class CheckoutService
 
         $orderIds = array_values(array_filter(array_map('intval', (array) ($cached['order_ids'] ?? []))));
         $primaryOrderId = (int) ($cached['primary_order_id'] ?? 0);
-        $primaryPaymentId = (int) ($cached['primary_payment_id'] ?? 0);
+        $primaryPaymentId = isset($cached['primary_payment_id']) ? (int) $cached['primary_payment_id'] : null;
 
-        if (empty($orderIds) || $primaryOrderId <= 0 || $primaryPaymentId <= 0) {
+        if (empty($orderIds) || $primaryOrderId <= 0) {
             return null;
         }
 
@@ -647,17 +880,24 @@ class CheckoutService
             ->get();
 
         $primaryOrder = $orders->firstWhere('id', $primaryOrderId);
-        $primaryPayment = Payment::where('id', $primaryPaymentId)
-            ->where('payer_id', $buyer->id)
-            ->first();
-
-        if (! $primaryOrder || ! $primaryPayment) {
+        if (! $primaryOrder) {
             return null;
+        }
+
+        $primaryPayment = null;
+        if ($primaryPaymentId !== null && $primaryPaymentId > 0) {
+            $primaryPayment = Payment::where('id', $primaryPaymentId)
+                ->where('payer_id', $buyer->id)
+                ->first();
+            if (! $primaryPayment) {
+                return null;
+            }
         }
 
         return [
             'order' => $primaryOrder,
             'payment' => $primaryPayment,
+            'payment_method' => (string) ($cached['payment_method'] ?? ($primaryOrder->payment_method ?? 'VIETQR')),
             'orders' => $orders->all(),
             'idempotent_replay' => true,
         ];

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -191,6 +193,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ),
         const SizedBox(height: DesignTokens.spaceSm),
         ...preview.orderGroups.map(_buildOrderStoreGroup),
+        const SizedBox(height: DesignTokens.spaceMd),
+        _buildPaymentMethodCard(vm),
         const SizedBox(height: DesignTokens.spaceMd),
         _buildOrderNoteCard(vm),
         const SizedBox(height: DesignTokens.spaceMd),
@@ -585,50 +589,79 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           ),
           const SizedBox(width: DesignTokens.spaceMd),
           Expanded(
-            child: SizedBox(
-              height: 94,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 94),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    item.title,
-                    style: AppTypography.bodySmall.copyWith(
-                      fontWeight: FontWeight.w700,
-                      height: 1.35,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 7),
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 5,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ConditionBadge(
-                        condition: item.condition,
-                        isCompact: true,
+                      Text(
+                        item.title,
+                        style: AppTypography.bodySmall.copyWith(
+                          fontWeight: FontWeight.w700,
+                          height: 1.35,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceWarm,
-                          borderRadius: DesignTokens.borderRadiusFull,
-                        ),
-                        child: Text(
-                          'x${item.quantity}',
-                          style: AppTypography.caption.copyWith(
-                            color: AppColors.textMuted,
-                            fontWeight: FontWeight.w700,
+                      const SizedBox(height: 7),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 5,
+                        children: [
+                          if (item.isAuctionItem)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.pineDeep,
+                                borderRadius: DesignTokens.borderRadiusFull,
+                                border: Border.all(
+                                  color: AppColors.starGold,
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: const Text(
+                                'Thắng đấu giá',
+                                style: TextStyle(
+                                  color: AppColors.starGold,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ConditionBadge(
+                            condition: item.condition,
+                            isCompact: true,
                           ),
-                        ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceWarm,
+                              borderRadius: DesignTokens.borderRadiusFull,
+                            ),
+                            child: Text(
+                              'x${item.quantity}',
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textMuted,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                  const Spacer(),
+                  const SizedBox(height: 8),
                   Text(
                     VndFormatter.format(item.itemSubtotal),
                     style: AppTypography.priceSmall.copyWith(
@@ -641,6 +674,177 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentMethodCard(CheckoutViewModel vm) {
+    final bool isVietQr = !vm.isCodSelected;
+    final bool isCod = vm.isCodSelected;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusLg,
+        border: Border.all(color: AppColors.borderWarm),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: DesignTokens.spaceMd,
+              vertical: 12,
+            ),
+            decoration: const BoxDecoration(
+              color: AppColors.surfaceSection,
+              border: Border(bottom: BorderSide(color: AppColors.borderSubtle)),
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: AppColors.pineDeep,
+                  size: 19,
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Phương thức thanh toán',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                      color: AppColors.pineDeep,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(DesignTokens.spaceMd),
+            child: Column(
+              children: [
+                _buildPaymentMethodOptionTile(
+                  optionKey: const Key('payment_method_vietqr'),
+                  icon: Icons.qr_code_2_rounded,
+                  title: 'Chuyển khoản / VietQR',
+                  subtitle:
+                      'Quét mã QR nhanh chóng. Tiền được tạm giữ an toàn đến khi bạn nhận hàng.',
+                  isSelected: isVietQr,
+                  onTap: () => vm.selectPaymentMethod(
+                    CheckoutViewModel.paymentMethodVietQr,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _buildPaymentMethodOptionTile(
+                  optionKey: const Key('payment_method_cod'),
+                  icon: Icons.payments_outlined,
+                  title: 'Thanh toán trực tiếp bằng tiền mặt (COD)',
+                  subtitle:
+                      'Thanh toán tiền mặt khi nhận hàng. Xác nhận đơn ngay, bỏ qua bước quét QR.',
+                  isSelected: isCod,
+                  onTap: () => vm.selectPaymentMethod(
+                    CheckoutViewModel.paymentMethodCod,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentMethodOptionTile({
+    required Key optionKey,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: isSelected
+          ? AppColors.verifiedLeafBg.withValues(alpha: 0.65)
+          : AppColors.canvasParchment,
+      borderRadius: DesignTokens.borderRadiusMd,
+      child: InkWell(
+        key: optionKey,
+        borderRadius: DesignTokens.borderRadiusMd,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: DesignTokens.borderRadiusMd,
+            border: Border.all(
+              color: isSelected ? AppColors.pineDeep : AppColors.borderWarm,
+              width: isSelected ? 1.5 : 1.0,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.pineDeep
+                      : AppColors.creamBadgeSoft,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isSelected
+                        ? AppColors.pineDeep
+                        : AppColors.creamBadgeBorder,
+                  ),
+                ),
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: isSelected ? Colors.white : AppColors.pineDeep,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: AppTypography.bodySmall.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textCharcoal,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: AppTypography.caption.copyWith(
+                        color: AppColors.textMuted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  isSelected
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 21,
+                  color: isSelected ? AppColors.pineDeep : AppColors.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -816,10 +1020,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       ),
                     )
                   else
-                    const Icon(Icons.qr_code_2_rounded, size: 19),
+                    Icon(
+                      vm.isCodSelected
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.qr_code_2_rounded,
+                      size: 19,
+                    ),
                   const SizedBox(width: 8),
                   Text(
-                    isSubmitting ? 'Đang xử lý' : 'Đặt hàng',
+                    isSubmitting ? 'Đang xử lý' : 'Xác nhận đặt hàng',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 13.5,
@@ -842,12 +1051,38 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final session = await vm.placeOrder();
       if (!mounted) return;
 
-      if (session != null && session.paymentId > 0) {
+      if (session != null && (session.isCod || vm.isCodSelected)) {
         InventoryRefreshHelper.refreshAll(
           ref,
           context,
           productId: widget.productId,
         );
+        unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              backgroundColor: AppColors.pineDeep,
+              content: Text(
+                'Đặt hàng COD thành công! Đơn hàng đã được xác nhận.',
+              ),
+              duration: Duration(seconds: 3),
+            ),
+          );
+
+        if (session.orderId > 0) {
+          context.pushReplacement(AppRoutes.orderDetailPath(session.orderId));
+        } else {
+          context.go(AppRoutes.myPurchases);
+        }
+      } else if (session != null && session.paymentId > 0) {
+        InventoryRefreshHelper.refreshAll(
+          ref,
+          context,
+          productId: widget.productId,
+        );
+        unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
         context.pushReplacement(
           AppRoutes.paymentQrPath(session.paymentId),
           extra: session,
@@ -859,7 +1094,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         }
       } else {
         final errText = vm.errorMessage ??
-            'Không thể khởi tạo phiên thanh toán QR. Vui lòng thử lại.';
+            (vm.isCodSelected
+                ? 'Không thể tạo đơn hàng COD. Vui lòng thử lại.'
+                : 'Không thể khởi tạo phiên thanh toán QR. Vui lòng thử lại.');
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppColors.priceCrimson,

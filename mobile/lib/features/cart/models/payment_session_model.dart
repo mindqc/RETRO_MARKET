@@ -12,6 +12,7 @@ class PaymentSessionModel {
   final String? paymentUrl;
   final String transferContent;
   final String paymentStatus;
+  final String paymentMethod;
   final String orderStatus;
   final String escrowStatus;
   final String? failureReason;
@@ -37,6 +38,7 @@ class PaymentSessionModel {
     this.paymentUrl,
     required this.transferContent,
     this.paymentStatus = 'PENDING',
+    this.paymentMethod = 'VIETQR',
     this.orderStatus = 'PENDING_PAYMENT',
     this.escrowStatus = 'PENDING',
     this.failureReason,
@@ -49,6 +51,7 @@ class PaymentSessionModel {
     this.retrySession,
   });
 
+  bool get isCod => paymentMethod.trim().toUpperCase() == 'COD';
   bool get isPaid =>
       paymentStatus == 'PAID' ||
       paymentStatus == 'SUCCESS' ||
@@ -150,15 +153,27 @@ class PaymentSessionModel {
         ) ??
         'RETRO MARKET $oCode';
 
+    final pMethod = SafeJsonParser.toStringValue(
+      root['payment_method'] ??
+          orderMap['payment_method'] ??
+          paymentMap['payment_method'],
+      defaultValue: 'VIETQR',
+    ).toUpperCase();
+    final isCodMethod = pMethod == 'COD';
+
     final pStatus = SafeJsonParser.toStringValue(
-      paymentMap['status'] ?? root['payment_status'],
-      defaultValue: 'PENDING',
+      paymentMap['status'] ??
+          orderMap['payment_status'] ??
+          root['payment_status'],
+      defaultValue: isCodMethod ? 'UNPAID' : 'PENDING',
     ).toUpperCase();
     final oStatus = SafeJsonParser.toStringValue(
       orderMap['order_status'] ??
           root['winner_order_status'] ??
           root['order_status'],
-      defaultValue: pStatus == 'PAID' ? 'PAID' : 'PENDING_PAYMENT',
+      defaultValue: isCodMethod
+          ? 'CONFIRMED'
+          : (pStatus == 'PAID' ? 'PAID' : 'PENDING_PAYMENT'),
     ).toUpperCase();
     final eStatus = SafeJsonParser.toStringValue(
       orderMap['escrow_status'] ?? root['escrow_status'],
@@ -190,7 +205,7 @@ class PaymentSessionModel {
         ) ??
         (remPaySec != null
             ? nowLocal.add(Duration(seconds: remPaySec > 0 ? remPaySec : 0))
-            : nowLocal.add(const Duration(hours: 2)));
+            : nowLocal.add(const Duration(hours: 12)));
     final paid = SafeJsonParser.toNullableDateTime(
       paymentMap['paid_at'] ?? orderMap['paid_at'] ?? root['paid_at'],
     );
@@ -209,6 +224,7 @@ class PaymentSessionModel {
       paymentUrl: paymentUrl,
       transferContent: transfer,
       paymentStatus: pStatus,
+      paymentMethod: pMethod,
       orderStatus: oStatus,
       escrowStatus: eStatus == 'ESCROW_HELD' ? 'HELD' : eStatus,
       failureReason: SafeJsonParser.toNullableString(
@@ -248,6 +264,7 @@ class PaymentSessionModel {
         'paid_at': paidAt?.toIso8601String(),
         'created_at': createdAt?.toIso8601String(),
       },
+      'payment_method': paymentMethod,
       'payment_url': paymentUrl,
       'payment_deadline': paymentExpiresAt.toIso8601String(),
       'remaining_payment_seconds': remainingPaymentSeconds,
@@ -255,6 +272,7 @@ class PaymentSessionModel {
         'id': orderId,
         'order_code': orderCode,
         'order_source': orderSource,
+        'payment_method': paymentMethod,
         'total_amount': amount,
         'order_status': orderStatus,
         'escrow_status': escrowStatus,
@@ -274,6 +292,7 @@ class PaymentSessionModel {
     String? paymentUrl,
     String? transferContent,
     String? paymentStatus,
+    String? paymentMethod,
     String? orderStatus,
     String? escrowStatus,
     String? failureReason,
@@ -296,6 +315,7 @@ class PaymentSessionModel {
       paymentUrl: paymentUrl ?? this.paymentUrl,
       transferContent: transferContent ?? this.transferContent,
       paymentStatus: paymentStatus ?? this.paymentStatus,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
       orderStatus: orderStatus ?? this.orderStatus,
       escrowStatus: escrowStatus ?? this.escrowStatus,
       failureReason: failureReason ?? this.failureReason,
