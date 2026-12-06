@@ -9,8 +9,8 @@ use App\Services\Escrow\MockQrPaymentService;
 use App\Services\Escrow\VnPayService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 
 class PaymentController extends Controller
 {
@@ -32,7 +32,7 @@ class PaymentController extends Controller
         $orderStatus = $order?->order_status?->value ?? ($order ? (string) $order->order_status : null);
         $deadline = $order?->payment_expires_at ?? $payment->expires_at;
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $deadline !== null)
-            ? max(0, $deadline->getTimestamp() - now()->getTimestamp())
+            ? max(0, $deadline->getTimestamp() - now('Asia/Ho_Chi_Minh')->getTimestamp())
             : 0;
 
         return ApiResponse::success([
@@ -44,6 +44,27 @@ class PaymentController extends Controller
             'payment_deadline' => $deadline?->toIso8601String(),
             'remaining_payment_seconds' => $remainingPaymentSeconds,
         ], 'Lấy thông tin phiên thanh toán thành công.');
+    }
+
+    /**
+     * Generate a signed VNPay v2.1.0 payment URL for an existing unpaid order.
+     */
+    public function createVnPayUrlForOrder(Request $request, int $id): JsonResponse
+    {
+        $payment = $this->paymentService->getOrCreatePendingPaymentForOrder($request->user(), $id);
+        $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
+
+        if ($paymentUrl === null) {
+            return ApiResponse::error('Cổng thanh toán VNPay chưa được cấu hình đầy đủ.', 503);
+        }
+
+        $payment->generatedPaymentUrl = $paymentUrl;
+
+        return ApiResponse::success([
+            'payment_url' => $paymentUrl,
+            'payment' => new PaymentResource($payment),
+            'order' => new OrderResource($payment->order),
+        ], 'Tạo đường dẫn thanh toán VNPay thành công.');
     }
 
     /**
@@ -96,15 +117,14 @@ class PaymentController extends Controller
 
     /**
      * Public VNPay browser return callback (GET /api/v1/payments/vnpay/return).
-     * Verifies HMAC-SHA512 signature, confirms Payment + Order as local demo fallback,
-     * and returns a clean HTML confirmation page.
+     * Verifies HMAC-SHA512 signature, confirms Payment + Order idempotently when vnp_ResponseCode === '00',
+     * and redirects the browser back to FRONTEND_URL with result query parameters.
      */
-    public function vnpayReturn(Request $request): Response
+    public function vnpayReturn(Request $request): RedirectResponse
     {
-        $viewData = $this->vnPayService->handleReturn($request->query());
+        $returnResult = $this->vnPayService->handleReturn($request->query());
+        $redirectUrl = $this->vnPayService->buildFrontendRedirectUrl($returnResult);
 
-        return response()
-            ->view('payments.vnpay_return', $viewData, 200)
-            ->header('Content-Type', 'text/html; charset=UTF-8');
+        return redirect()->away($redirectUrl);
     }
 }

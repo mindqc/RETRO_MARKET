@@ -134,8 +134,11 @@ Route::prefix('v1')->group(function () {
         Route::post('/orders', [CheckoutController::class, 'placeOrder'])
             ->middleware('throttle:transactional');
 
-        // Mock QR Payment
+        // Mock QR & VNPay Payment
         Route::get('/payments/{id}', [PaymentController::class, 'show']);
+        Route::post('/orders/{id}/vnpay-url', [PaymentController::class, 'createVnPayUrlForOrder'])
+            ->middleware('throttle:transactional');
+        Route::get('/orders/{id}/vnpay-url', [PaymentController::class, 'createVnPayUrlForOrder']);
         Route::post('/payments/{id}/simulate-success', [PaymentController::class, 'simulateSuccess'])
             ->middleware('throttle:transactional');
         Route::post('/payments/{id}/simulate-failure', [PaymentController::class, 'simulateFailure'])

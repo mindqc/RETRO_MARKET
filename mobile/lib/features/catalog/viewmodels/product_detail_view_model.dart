@@ -330,18 +330,29 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
       notifyListeners();
 
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Đã thêm $qtyToAdd sản phẩm vào giỏ hàng!'),
-            backgroundColor: AppColors.secondaryPineGreen,
-            behavior: SnackBarBehavior.floating,
-            action: SnackBarAction(
-              label: 'Xem giỏ',
-              textColor: AppColors.surfaceCard,
-              onPressed: () => context.push(AppRoutes.cart),
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Đã thêm $qtyToAdd sản phẩm vào giỏ hàng!'),
+              backgroundColor: AppColors.secondaryPineGreen,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+              showCloseIcon: true,
+              closeIconColor: Colors.white,
+              action: SnackBarAction(
+                label: 'Xem giỏ',
+                textColor: AppColors.surfaceCard,
+                onPressed: () {
+                  messenger.hideCurrentSnackBar();
+                  if (context.mounted) {
+                    context.push(AppRoutes.cart);
+                  }
+                },
+              ),
             ),
-          ),
-        );
+          );
       }
       return true;
     } catch (e) {

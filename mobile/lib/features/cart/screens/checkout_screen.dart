@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/error/api_exception.dart';
 import '../../../core/router/app_routes.dart';
@@ -1383,6 +1385,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         } else {
           context.go(AppRoutes.myPurchases);
         }
+      } else if (session != null &&
+          selectedMethod == CheckoutViewModel.paymentMethodVnPay) {
+        InventoryRefreshHelper.refreshAll(
+          ref,
+          context,
+          productId: widget.productId,
+        );
+        unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+
+        await _launchVnPayCheckout(session);
       } else if (session != null && session.paymentId > 0) {
         InventoryRefreshHelper.refreshAll(
           ref,
@@ -1417,6 +1429,50 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (mounted) {
         setState(() => _isPlaceOrderLocked = false);
       }
+    }
+  }
+
+  /// Redirects directly to the VNPay gateway URL returned by the order creation API.
+  Future<void> _launchVnPayCheckout(PaymentSessionModel session) async {
+    final rawUrl = session.paymentUrl?.trim();
+    final uri = (rawUrl != null && rawUrl.isNotEmpty)
+        ? Uri.tryParse(rawUrl)
+        : null;
+
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.statusDanger,
+            content: Text(
+              'Không nhận được liên kết thanh toán VNPay từ máy chủ. Vui lòng thử lại sau.',
+            ),
+          ),
+        );
+      return;
+    }
+
+    final launched = await launchUrl(
+      uri,
+      mode: kIsWeb
+          ? LaunchMode.platformDefault
+          : LaunchMode.externalApplication,
+      webOnlyWindowName: kIsWeb ? '_self' : null,
+    );
+
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.statusDanger,
+            content: Text(
+              'Không thể mở trang thanh toán VNPay. Vui lòng thử lại.',
+            ),
+          ),
+        );
     }
   }
 

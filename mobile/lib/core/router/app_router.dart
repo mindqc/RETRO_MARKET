@@ -66,6 +66,17 @@ class AppRouter {
     initialLocation: AppRoutes.home,
     debugLogDiagnostics: false,
     routes: [
+      // Root redirect (handles VNPay return callbacks landing on /?vnpay_status=...)
+      GoRoute(
+        path: '/',
+        redirect: (context, state) {
+          if (state.uri.hasQuery) {
+            return '${AppRoutes.home}?${state.uri.query}';
+          }
+          return AppRoutes.home;
+        },
+      ),
+
       // Standalone Auth & Onboarding Routes
       GoRoute(
         path: AppRoutes.splash,

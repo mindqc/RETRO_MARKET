@@ -13,7 +13,7 @@ class PaymentResource extends JsonResource
         $statusVal = $this->status?->value ?? (string) $this->status;
         $expiresIso = $this->expires_at?->toIso8601String();
         $remainingSeconds = ($statusVal === 'PENDING' && $this->expires_at !== null)
-            ? max(0, $this->expires_at->getTimestamp() - now()->getTimestamp())
+            ? max(0, $this->expires_at->getTimestamp() - now('Asia/Ho_Chi_Minh')->getTimestamp())
             : 0;
 
         return [

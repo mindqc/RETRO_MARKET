@@ -8,6 +8,8 @@ use App\Enums\PaymentStatus;
 use App\Exceptions\EscrowLedgerIntegrityException;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
+use App\Models\Cart;
+use App\Models\CartItem;
 use App\Models\EscrowTransaction;
 use App\Models\Notification;
 use App\Models\Order;
@@ -46,6 +48,74 @@ class MockQrPaymentService
         }
 
         return $payment;
+    }
+
+    /**
+     * Retrieve the active PENDING payment session for a buyer's unpaid order,
+     * or create a fresh PENDING payment session if the previous attempt failed before expiration.
+     *
+     * @throws RolePermissionDeniedException
+     * @throws InvalidStateTransitionException
+     */
+    public function getOrCreatePendingPaymentForOrder(User $buyer, int $orderId): Payment
+    {
+        $locator = Order::select('id', 'buyer_id', 'order_status', 'payment_status', 'payment_expires_at')
+            ->findOrFail($orderId);
+
+        if ((int) $locator->buyer_id !== (int) $buyer->id && ! $buyer->isInternalStaff()) {
+            throw new RolePermissionDeniedException('Bạn không có quyền tạo liên kết thanh toán cho đơn hàng này.');
+        }
+
+        if ($this->isOrderOverdueForExpiration($locator)) {
+            $this->orderExpirationService->expireOrderIfOverdue($locator->id);
+            throw new InvalidStateTransitionException('Đơn hàng đã quá hạn thanh toán và đã tự động bị hủy.');
+        }
+
+        $payment = DB::transaction(function () use ($buyer, $orderId) {
+            /** @var Order $order */
+            $order = Order::where('id', $orderId)->lockForUpdate()->firstOrFail();
+
+            if ((int) $order->buyer_id !== (int) $buyer->id && ! $buyer->isInternalStaff()) {
+                throw new RolePermissionDeniedException('Bạn không có quyền tạo liên kết thanh toán cho đơn hàng này.');
+            }
+
+            $orderStatus = $order->order_status instanceof OrderStatus ? $order->order_status->value : (string) $order->order_status;
+            $paymentStatus = $order->payment_status instanceof PaymentStatus ? $order->payment_status->value : (string) $order->payment_status;
+
+            if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'UNPAID') {
+                throw new InvalidStateTransitionException("Đơn hàng ở trạng thái '{$orderStatus}' không thể tạo liên kết thanh toán VNPay.");
+            }
+
+            $now = now('Asia/Ho_Chi_Minh');
+            if ($order->payment_expires_at && $now->gte($order->payment_expires_at)) {
+                throw new InvalidStateTransitionException('Phiên thanh toán của đơn hàng đã hết hạn.');
+            }
+
+            $existingPending = Payment::where('order_id', $order->id)
+                ->where('status', PaymentStatus::PENDING)
+                ->latest('id')
+                ->first();
+
+            if ($existingPending) {
+                return $existingPending;
+            }
+
+            $prefix = strtoupper((string) $order->order_source) === 'AUCTION' ? 'PAY-AUC-' : 'PAY-2026-';
+            $paymentRef = $prefix . strtoupper(Str::random(8));
+            $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}";
+
+            return Payment::create([
+                'payment_reference' => $paymentRef,
+                'order_id' => $order->id,
+                'payer_id' => $order->buyer_id,
+                'amount' => (float) $order->total_amount,
+                'qr_payload' => $qrPayload,
+                'status' => PaymentStatus::PENDING,
+                'expires_at' => $order->payment_expires_at ?? $now->copy()->addMinutes(15),
+            ]);
+        });
+
+        return $payment->load(['order.items', 'order.seller.profile', 'order.seller.sellerProfile', 'order.buyer.profile', 'order.shipment']);
     }
 
     /**
@@ -265,18 +335,27 @@ class MockQrPaymentService
                 'note' => "Giữ tiền trung gian Escrow khi người mua thanh toán {$gatewayLabel} thành công.",
             ]);
 
-            // 4. Update Seller Profile escrow_held_balance using BCMath (with safe decimal fallback)
+            // 4. Update Seller Profile escrow_held_balance (if seller profile exists) using BCMath
             $sellerProfile = SellerProfile::where('user_id', $order->seller_id)->lockForUpdate()->first();
-            if (! $sellerProfile) {
-                throw new EscrowLedgerIntegrityException('Không tìm thấy hồ sơ người bán để ký quỹ Escrow.');
+            if ($sellerProfile) {
+                $sellerProfile->escrow_held_balance = function_exists('bcadd')
+                    ? bcadd((string) $sellerProfile->escrow_held_balance, (string) $order->item_subtotal, 2)
+                    : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
+                $sellerProfile->save();
             }
 
-            $sellerProfile->escrow_held_balance = function_exists('bcadd')
-                ? bcadd((string) $sellerProfile->escrow_held_balance, (string) $order->item_subtotal, 2)
-                : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
-            $sellerProfile->save();
+            // 5. Remove paid order products from buyer's shopping cart (if any remain)
+            $buyerCart = Cart::where('user_id', $order->buyer_id)->first();
+            if ($buyerCart) {
+                $orderedProductIds = $order->items()->pluck('product_id')->filter()->all();
+                if (! empty($orderedProductIds)) {
+                    CartItem::where('cart_id', $buyerCart->id)
+                        ->whereIn('product_id', $orderedProductIds)
+                        ->delete();
+                }
+            }
 
-            // 5. Notify Buyer & Seller
+            // 6. Notify Buyer & Seller
             $this->notifyBuyerPaymentSuccess($order);
 
             Notification::create([

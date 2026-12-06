@@ -35,6 +35,8 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
     super.initState();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ref.read(cartViewModelProvider).loadCart();
     });
   }
@@ -1044,17 +1046,17 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
 
   Widget _buildShoppingTip() {
     return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 32),
       child: Text(
         'Mỗi món đồ secondhand là một câu chuyện được viết tiếp — cảm ơn bạn đã tin dùng izithrift.',
         textAlign: TextAlign.center,
         style: TextStyle(
           fontFamily: 'Georgia',
           fontStyle: FontStyle.italic,
-          fontSize: 12.5,
-          height: 1.5,
-          fontWeight: FontWeight.w500,
-          color: Color(0xFFB8502A),
+          fontSize: 14.5,
+          height: 1.4,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF9A3412),
         ),
       ),
     );
