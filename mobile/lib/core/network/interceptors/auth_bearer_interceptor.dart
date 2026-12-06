@@ -37,13 +37,18 @@ class AuthBearerInterceptor extends Interceptor {
 
     if (!isGuestAuthEndpoint) {
       try {
-        final token = await tokenStorage.getAccessToken();
+        final token = tokenStorage.cachedAccessToken ??
+            await tokenStorage.getAccessToken();
         if (token != null && token.isNotEmpty) {
           options.headers['Authorization'] = 'Bearer $token';
+        } else {
+          options.headers.remove('Authorization');
         }
       } catch (_) {
         // Proceed without Authorization header if token storage read fails
       }
+    } else {
+      options.headers.remove('Authorization');
     }
 
     handler.next(options);

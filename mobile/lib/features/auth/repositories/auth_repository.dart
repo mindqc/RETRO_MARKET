@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/dio_client.dart';
@@ -24,7 +25,7 @@ class AuthRepository {
     return envelope.data ?? const BootstrapModel();
   }
 
-  /// Authenticates user and securely persists Sanctum Bearer token (M-AU-03)
+  /// Authenticates user and securely persists Sanctum Bearer token & user JSON (M-AU-03)
   Future<UserModel> login({
     required String email,
     required String password,
@@ -47,7 +48,9 @@ class AuthRepository {
       userId: user.id,
       role: user.role,
       email: user.email,
+      userJson: jsonEncode(user.toJson()),
     );
+    dioClient.setAuthToken(token);
 
     return user;
   }
@@ -81,12 +84,14 @@ class AuthRepository {
       userId: user.id,
       role: user.role,
       email: user.email,
+      userJson: jsonEncode(user.toJson()),
     );
+    dioClient.setAuthToken(token);
 
     return user;
   }
 
-  /// Revokes active Sanctum token and purges local secure storage
+  /// Revokes active Sanctum token and purges local storage
   Future<void> logout() async {
     try {
       await dioClient.post(ApiEndpoints.logout);
@@ -94,6 +99,7 @@ class AuthRepository {
       // Tolerate offline logout or token already revoked
     } finally {
       await tokenStorage.clearTokens();
+      dioClient.setAuthToken(null);
     }
   }
 

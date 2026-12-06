@@ -29,6 +29,15 @@ class UserProfileModel {
     );
   }
 
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'avatar_url': avatarUrl,
+      'bio': bio,
+      'seasonal_decor_enabled': seasonalDecorEnabled,
+    };
+  }
+
   UserProfileModel copyWith({
     int? id,
     String? avatarUrl,
@@ -80,6 +89,19 @@ class SellerProfileModel {
       walletBalance: SafeJsonParser.toDouble(json['wallet_balance'], defaultValue: 0.0),
       escrowHeldBalance: SafeJsonParser.toDouble(json['escrow_held_balance'], defaultValue: 0.0),
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'shop_slug': shopSlug,
+      'trust_score': trustScore,
+      'average_rating': averageRating,
+      'review_count': reviewCount,
+      'completed_orders_count': completedOrdersCount,
+      'wallet_balance': walletBalance,
+      'escrow_held_balance': escrowHeldBalance,
+    };
   }
 
   SellerProfileModel copyWith({
@@ -157,6 +179,23 @@ class UserModel {
           : (json['seller_profile'] is Map ? SellerProfileModel.fromJson(Map<String, dynamic>.from(json['seller_profile'] as Map)) : null),
       createdAt: SafeJsonParser.toDateTime(json['created_at']),
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'display_name': displayName,
+      'email': email,
+      'phone': phone,
+      'role': role,
+      'status': status,
+      'status_reason': statusReason,
+      'suspended_until': suspendedUntil?.toIso8601String(),
+      'last_login_at': lastLoginAt?.toIso8601String(),
+      'profile': profile?.toJson(),
+      'seller_profile': sellerProfile?.toJson(),
+      'created_at': createdAt?.toIso8601String(),
+    };
   }
 
   UserModel copyWith({

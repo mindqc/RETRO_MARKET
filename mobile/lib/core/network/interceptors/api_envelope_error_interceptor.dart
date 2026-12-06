@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../../error/api_exception.dart';
 import '../../error/error_code_enum.dart';
 import '../../services/secure_token_storage.dart';
+import 'auth_bearer_interceptor.dart';
 
 /// ApiEnvelopeErrorInterceptor unpacks backend error envelopes into structured ApiExceptions
 /// and triggers automatic session invalidation on 401 or 403 ACCOUNT_SUSPENDED (BR-AC-04).
@@ -29,9 +30,15 @@ class ApiEnvelopeErrorInterceptor extends Interceptor {
         data: responseData,
       );
 
-      // Handle 401 UNAUTHENTICATED or 403 ACCOUNT_SUSPENDED
-      if (apiException.errorCodeEnum == ErrorCodeEnum.unauthenticated ||
-          apiException.statusCode == 401) {
+      final path = err.requestOptions.path.toLowerCase();
+      final isGuestAuthEndpoint = AuthBearerInterceptor.guestAuthEndpoints.any(
+        (endpoint) => path.endsWith(endpoint) || path.contains('$endpoint?'),
+      );
+
+      // Handle 401 UNAUTHENTICATED or 403 ACCOUNT_SUSPENDED for authenticated requests
+      if (!isGuestAuthEndpoint &&
+          (apiException.errorCodeEnum == ErrorCodeEnum.unauthenticated ||
+              apiException.statusCode == 401)) {
         await tokenStorage.clearTokens();
         tokenStorage.notifySessionAlert(
           AuthSessionAlert(

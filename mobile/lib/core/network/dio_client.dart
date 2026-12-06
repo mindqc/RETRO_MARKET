@@ -36,7 +36,18 @@ class DioClient {
                 },
               ),
             ) {
+    setAuthToken(tokenStorage.cachedAccessToken);
     _setupInterceptors();
+  }
+
+  /// Immediately updates or clears the default Authorization Bearer header on Dio
+  void setAuthToken(String? token) {
+    final normalized = token?.trim();
+    if (normalized != null && normalized.isNotEmpty) {
+      dio.options.headers['Authorization'] = 'Bearer $normalized';
+    } else {
+      dio.options.headers.remove('Authorization');
+    }
   }
 
   void _setupInterceptors() {

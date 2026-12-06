@@ -8,6 +8,7 @@ import 'core/router/app_routes.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/retro_theme.dart';
 import 'core/widgets/seasonal_decor_overlay.dart';
+import 'features/auth/viewmodels/auth_view_model.dart';
 import 'features/cart/viewmodels/cart_view_model.dart';
 
 /// Root Application Widget for izithrift (RETRO MARKET).
@@ -29,6 +30,10 @@ class _IzithriftAppState extends ConsumerState<IzithriftApp> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final authVm = ref.read(authViewModelProvider);
+      if (!authVm.hasRestoredSession) {
+        unawaited(authVm.restoreSession());
+      }
       _handleVnPayReturnIfPresent();
     });
   }
