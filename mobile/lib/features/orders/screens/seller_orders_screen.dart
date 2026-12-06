@@ -7,6 +7,7 @@ import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/state_feedback_views.dart';
@@ -405,6 +406,46 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
     );
   }
 
+  Widget _buildItemThumbnail(String? rawImageUrl) {
+    const Widget placeholder = Center(
+      child: Icon(
+        Icons.image_not_supported_outlined,
+        color: AppColors.textMuted,
+        size: 22,
+      ),
+    );
+
+    final normalized = ProductImageResolver.normalizeImageUrl(rawImageUrl);
+    if (normalized == null ||
+        ProductImageResolver.isGenericOrBrokenUrl(normalized)) {
+      return placeholder;
+    }
+
+    if (ProductImageResolver.isLocalAsset(normalized)) {
+      return Image.asset(
+        normalized,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    }
+
+    return CachedNetworkImage(
+      imageUrl: normalized,
+      fit: BoxFit.cover,
+      placeholder: (_, _) => const Center(
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: AppColors.ctaTerracotta,
+          ),
+        ),
+      ),
+      errorWidget: (_, _, _) => placeholder,
+    );
+  }
+
   Widget _buildProductRow(dynamic item) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -416,13 +457,7 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
               width: 52,
               height: 52,
               color: AppColors.surfaceWarm,
-              child: item.primaryImageUrl != null &&
-                      item.primaryImageUrl!.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: item.primaryImageUrl!,
-                      fit: BoxFit.cover,
-                    )
-                  : const Icon(Icons.checkroom, color: AppColors.pineDeep),
+              child: _buildItemThumbnail(item.primaryImageUrl as String?),
             ),
           ),
           const SizedBox(width: 10),

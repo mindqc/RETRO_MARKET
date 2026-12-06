@@ -22,6 +22,8 @@ class PaymentSessionModel {
   final String? orderSource;
   final int? remainingPaymentSeconds;
   final DateTime? fetchedAt;
+  final List<int> orderIds;
+  final String? vnpTxnRef;
 
   /// A fresh payment session returned by the backend after a failed attempt.
   /// This is intentionally separate from the failed payment represented above.
@@ -48,6 +50,8 @@ class PaymentSessionModel {
     this.orderSource,
     this.remainingPaymentSeconds,
     this.fetchedAt,
+    this.orderIds = const [],
+    this.vnpTxnRef,
     this.retrySession,
   });
 
@@ -62,6 +66,8 @@ class PaymentSessionModel {
   bool get isExpiredOrCancelled => isExpired || isCancelled;
   bool get isAuctionOrder => orderSource?.toUpperCase() == 'AUCTION';
   bool get hasPaymentUrl => paymentUrl != null && paymentUrl!.trim().isNotEmpty;
+  int get orderCount =>
+      orderIds.isNotEmpty ? orderIds.length : (orderId > 0 ? 1 : 0);
 
   /// Clock-skew-safe countdown deadline anchored to local time when server provided remaining_payment_seconds.
   DateTime get effectivePaymentDeadline {
@@ -143,8 +149,44 @@ class PaymentSessionModel {
           root['qr_code_url'],
     );
 
-    final paymentUrl = SafeJsonParser.toNullableString(
-      paymentMap['payment_url'] ?? root['payment_url'],
+    final rootPaymentUrl = SafeJsonParser.toNullableString(
+      root['payment_url'],
+    )?.trim();
+    final nestedPaymentUrl = SafeJsonParser.toNullableString(
+      paymentMap['payment_url'],
+    )?.trim();
+    final paymentUrl = (rootPaymentUrl != null && rootPaymentUrl.isNotEmpty)
+        ? rootPaymentUrl
+        : ((nestedPaymentUrl != null && nestedPaymentUrl.isNotEmpty)
+            ? nestedPaymentUrl
+            : null);
+
+    final parsedOrderIds = <int>[];
+    final rawOrderIds = root['order_ids'];
+    if (rawOrderIds is List) {
+      for (final rawId in rawOrderIds) {
+        final id = SafeJsonParser.toInt(rawId);
+        if (id > 0 && !parsedOrderIds.contains(id)) {
+          parsedOrderIds.add(id);
+        }
+      }
+    }
+    if (parsedOrderIds.isEmpty && root['orders'] is List) {
+      for (final entry in (root['orders'] as List)) {
+        if (entry is Map) {
+          final id = SafeJsonParser.toInt(entry['id']);
+          if (id > 0 && !parsedOrderIds.contains(id)) {
+            parsedOrderIds.add(id);
+          }
+        }
+      }
+    }
+    if (parsedOrderIds.isEmpty && oId > 0) {
+      parsedOrderIds.add(oId);
+    }
+
+    final vnpTxnRef = SafeJsonParser.toNullableString(
+      root['vnp_txn_ref'] ?? paymentMap['payment_reference'],
     );
 
     final transfer =
@@ -238,6 +280,8 @@ class PaymentSessionModel {
       orderSource: oSource,
       remainingPaymentSeconds: remPaySec,
       fetchedAt: nowLocal,
+      orderIds: parsedOrderIds,
+      vnpTxnRef: vnpTxnRef,
     );
   }
 
@@ -266,6 +310,8 @@ class PaymentSessionModel {
       },
       'payment_method': paymentMethod,
       'payment_url': paymentUrl,
+      if (vnpTxnRef != null) 'vnp_txn_ref': vnpTxnRef,
+      if (orderIds.isNotEmpty) 'order_ids': orderIds,
       'payment_deadline': paymentExpiresAt.toIso8601String(),
       'remaining_payment_seconds': remainingPaymentSeconds,
       'order': {
@@ -302,6 +348,8 @@ class PaymentSessionModel {
     String? orderSource,
     int? remainingPaymentSeconds,
     DateTime? fetchedAt,
+    List<int>? orderIds,
+    String? vnpTxnRef,
     PaymentSessionModel? retrySession,
   }) {
     return PaymentSessionModel(
@@ -326,6 +374,8 @@ class PaymentSessionModel {
       remainingPaymentSeconds:
           remainingPaymentSeconds ?? this.remainingPaymentSeconds,
       fetchedAt: fetchedAt ?? this.fetchedAt,
+      orderIds: orderIds ?? this.orderIds,
+      vnpTxnRef: vnpTxnRef ?? this.vnpTxnRef,
       retrySession: retrySession ?? this.retrySession,
     );
   }

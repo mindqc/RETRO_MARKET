@@ -56,6 +56,28 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final TextEditingController _voucherController = TextEditingController();
   bool _isPlaceOrderLocked = false;
 
+  List<int>? _resolveCheckoutCartItemIds() {
+    final passedIds = widget.cartItemIds
+        ?.where((id) => id != 0)
+        .toSet()
+        .toList();
+    if (passedIds != null && passedIds.isNotEmpty) {
+      return passedIds;
+    }
+    if (widget.source.trim().toUpperCase() == 'CART') {
+      final selectedFromCart = ref
+          .read(cartViewModelProvider)
+          .selectedItemIds
+          .where((id) => id != 0)
+          .toSet()
+          .toList();
+      if (selectedFromCart.isNotEmpty) {
+        return selectedFromCart;
+      }
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -66,7 +88,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       vm.resetIdempotencyKey();
       vm.loadCheckoutPreview(
         source: widget.source,
-        cartItemIds: widget.cartItemIds,
+        cartItemIds: _resolveCheckoutCartItemIds(),
         productId: widget.productId,
         auctionId: widget.auctionId,
         quantity: widget.quantity,
@@ -91,7 +113,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         vm.resetIdempotencyKey();
         vm.loadCheckoutPreview(
           source: widget.source,
-          cartItemIds: widget.cartItemIds,
+          cartItemIds: _resolveCheckoutCartItemIds(),
           productId: widget.productId,
           auctionId: widget.auctionId,
           quantity: widget.quantity,
@@ -167,7 +189,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 .read(checkoutViewModelProvider)
                 .loadCheckoutPreview(
                   source: widget.source,
-                  cartItemIds: widget.cartItemIds,
+                  cartItemIds: _resolveCheckoutCartItemIds(),
                   productId: widget.productId,
                   auctionId: widget.auctionId,
                   quantity: widget.quantity,
@@ -1368,22 +1390,29 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         );
         unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
 
+        final bool isMultiOrderCod = session.orderCount > 1;
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
+            SnackBar(
               backgroundColor: AppColors.primary,
+              showCloseIcon: true,
+              closeIconColor: Colors.white,
               content: Text(
-                'Đặt hàng thành công! Đơn hàng COD đã được chuyển sang Chuẩn bị hàng.',
+                isMultiOrderCod
+                    ? 'Đặt hàng thành công ${session.orderCount} đơn hàng COD!'
+                    : 'Đặt hàng thành công! Đơn hàng COD đã được chuyển sang Chuẩn bị hàng.',
               ),
-              duration: Duration(seconds: 3),
+              duration: const Duration(seconds: 3),
             ),
           );
 
-        if (session.orderId > 0) {
+        if (isMultiOrderCod) {
+          context.go(AppRoutes.myPurchasesPath('PREPARING'));
+        } else if (session.orderId > 0) {
           context.pushReplacement(AppRoutes.orderDetailPath(session.orderId));
         } else {
-          context.go(AppRoutes.myPurchases);
+          context.go(AppRoutes.myPurchasesPath('PREPARING'));
         }
       } else if (session != null &&
           selectedMethod == CheckoutViewModel.paymentMethodVnPay) {

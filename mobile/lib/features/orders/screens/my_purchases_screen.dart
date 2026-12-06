@@ -9,6 +9,7 @@ import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/state_feedback_views.dart';
@@ -520,6 +521,46 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     );
   }
 
+  Widget _buildOrderItemThumbnail(String? rawImageUrl) {
+    const Widget placeholder = Center(
+      child: Icon(
+        Icons.image_not_supported_outlined,
+        color: AppColors.textMuted,
+        size: 24,
+      ),
+    );
+
+    final normalized = ProductImageResolver.normalizeImageUrl(rawImageUrl);
+    if (normalized == null ||
+        ProductImageResolver.isGenericOrBrokenUrl(normalized)) {
+      return placeholder;
+    }
+
+    if (ProductImageResolver.isLocalAsset(normalized)) {
+      return Image.asset(
+        normalized,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    }
+
+    return CachedNetworkImage(
+      imageUrl: normalized,
+      fit: BoxFit.cover,
+      placeholder: (_, _) => const Center(
+        child: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: AppColors.ctaTerracotta,
+          ),
+        ),
+      ),
+      errorWidget: (_, _, _) => placeholder,
+    );
+  }
+
   Widget _buildItemRow(dynamic item) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
@@ -536,32 +577,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
                 border: Border.all(color: AppColors.borderSubtle),
                 borderRadius: DesignTokens.borderRadiusMd,
               ),
-              child: item.primaryImageUrl != null &&
-                      item.primaryImageUrl!.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: item.primaryImageUrl!,
-                      fit: BoxFit.cover,
-                      placeholder: (_, _) => const Center(
-                        child: SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.ctaTerracotta,
-                          ),
-                        ),
-                      ),
-                      errorWidget: (_, _, _) => const Icon(
-                        Icons.checkroom_rounded,
-                        color: AppColors.pineDeep,
-                        size: 24,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.checkroom_rounded,
-                      color: AppColors.pineDeep,
-                      size: 24,
-                    ),
+              child: _buildOrderItemThumbnail(item.primaryImageUrl as String?),
             ),
           ),
           const SizedBox(width: 12),

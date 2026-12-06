@@ -283,9 +283,17 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     }
     _checkoutContextSignature = nextSignature;
 
+    final normalizedCartItemIds = cartItemIds
+        ?.where((id) => id != 0)
+        .toSet()
+        .toList();
+
     _source = source;
     _effectiveOrderSource = source.trim().toUpperCase();
-    _cartItemIds = cartItemIds;
+    _cartItemIds =
+        (normalizedCartItemIds != null && normalizedCartItemIds.isNotEmpty)
+            ? normalizedCartItemIds
+            : null;
     _productId = productId;
     _auctionId = auctionId;
     _quantity = quantity;
@@ -759,6 +767,57 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     return null;
   }
 
+  /// Resolves the complete list of selected cart item IDs (positive cart_item IDs and negative
+  /// virtual won-auction IDs) so multi-product / multi-shop cart checkout never drops items.
+  Future<List<int>?> _resolveCartItemIdsForSubmit(
+    CheckoutPreviewModel preview,
+  ) async {
+    if (_effectiveOrderSource != 'CART') {
+      return _cartItemIds;
+    }
+
+    final resolved = <int>{};
+    if (_cartItemIds != null) {
+      for (final id in _cartItemIds!) {
+        if (id != 0) resolved.add(id);
+      }
+    }
+
+    final previewItems = preview.orderGroups.expand((g) => g.items).toList();
+    for (final item in previewItems) {
+      if (item.id != 0) {
+        resolved.add(item.id);
+      } else if (item.isAuctionItem &&
+          item.auctionId != null &&
+          item.auctionId! > 0) {
+        resolved.add(-item.auctionId!);
+      }
+    }
+
+    if (resolved.isEmpty && previewItems.isNotEmpty) {
+      try {
+        final cart = await repository.fetchCart();
+        final previewProductIds = previewItems
+            .map((i) => i.productId)
+            .where((id) => id > 0)
+            .toSet();
+        for (final group in cart.sellerGroups) {
+          for (final item in group.items) {
+            if (!item.isSelectable) continue;
+            final matchesPreview = previewProductIds.contains(item.productId);
+            if ((matchesPreview || item.effectiveIsSelected) && item.id != 0) {
+              resolved.add(item.id);
+            }
+          }
+        }
+      } catch (_) {
+        // Fallback to server-side is_selected = true items if cart lookup fails
+      }
+    }
+
+    return resolved.isNotEmpty ? resolved.toList() : null;
+  }
+
   /// Places the order and returns the Payment session.
   Future<PaymentSessionModel?> placeOrder({String? idempotencyKey}) async {
     if (isSubmittingOrder) {
@@ -796,9 +855,10 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     notifyListeners();
 
     try {
+      final resolvedCartItemIds = await _resolveCartItemIdsForSubmit(preview);
       final paymentSession = await repository.placeOrder(
         source: _effectiveOrderSource,
-        cartItemIds: _cartItemIds,
+        cartItemIds: resolvedCartItemIds,
         productId: _productId,
         auctionId: _auctionId,
         quantity: _quantity,

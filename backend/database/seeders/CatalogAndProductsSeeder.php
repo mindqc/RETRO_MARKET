@@ -79,7 +79,7 @@ class CatalogAndProductsSeeder extends Seeder
         $demoSellerNam = User::where('email', '23520977@gmail.com')->first();
         $moderator = User::where('email', 'moderator@izithrift.local')->first();
 
-        // 3. 16 Products Specification
+        // 3. 21 Products Specification (100% verified, product-matched imagery)
         $productsData = [
             // Fixed-Price Approved (0001..0006)
             [
@@ -87,15 +87,19 @@ class CatalogAndProductsSeeder extends Seeder
                 'seller_id' => $sellerA->id,
                 'category_slug' => 'ao-khoac-vintage',
                 'brand_slug' => 'burberrys-archive',
-                'title' => 'Áo Măng Tô Dạ Tweed Kẻ Caro Burberrys Vintage Thập Niên 90s',
+                'title' => 'Áo Măng Tô Dáng Dài Màu Be Burberrys Vintage Thập Niên 90s',
                 'slug' => 'ao-mang-to-da-tweed-burberrys-vintage-90s',
-                'desc' => 'Mẫu áo khoác dạ tweed hai hàng khuy dáng suông, chất vải len pha dạ ấm áp, lót lụa nguyên bản họa tiết Nova Check.',
+                'desc' => 'Mẫu áo khoác măng tô dáng dài màu be cổ điển kèm đai thắt eo và khuy khóa cổ tay đặc trưng, lót lụa nguyên bản họa tiết Nova Check.',
                 'condition' => ProductCondition::GOOD,
                 'defect' => 'Có sờn nhẹ ở viền cổ tay áo trái và mất 1 khuy phụ bên trong.',
                 'type' => 'FIXED_PRICE',
                 'price' => 750000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 5,
+                'image' => 'https://images.pexels.com/photos/9968480/pexels-photo-9968480.jpeg?auto=compress&cs=tinysrgb&w=800',
+                'gallery' => [
+                    ['url' => 'https://images.pexels.com/photos/9968541/pexels-photo-9968541.jpeg?auto=compress&cs=tinysrgb&w=800', 'type' => 'DEFECT_CLOSEUP'],
+                ],
             ],
             [
                 'code' => 'PRD-2026-0002',
@@ -111,6 +115,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 550000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 5,
+                'image' => 'https://images.pexels.com/photos/36079341/pexels-photo-36079341.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0003',
@@ -126,6 +131,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 380000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 5,
+                'image' => 'https://images.pexels.com/photos/1136591/pexels-photo-1136591.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0004',
@@ -141,6 +147,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 250000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 5,
+                'image' => 'https://images.pexels.com/photos/33507108/pexels-photo-33507108.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0005',
@@ -156,6 +163,10 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 320000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 5,
+                'image' => 'https://images.pexels.com/photos/11135722/pexels-photo-11135722.jpeg?auto=compress&cs=tinysrgb&w=800',
+                'gallery' => [
+                    ['url' => 'https://images.pexels.com/photos/15240406/pexels-photo-15240406.jpeg?auto=compress&cs=tinysrgb&w=800', 'type' => 'DEFECT_CLOSEUP'],
+                ],
             ],
             [
                 'code' => 'PRD-2026-0006',
@@ -164,13 +175,17 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'handmade-archive',
                 'title' => 'Khăn Choàng Len Lông Cừu Dệt Họa Tiết Bắc Âu Cổ Điển',
                 'slug' => 'khan-choang-len-long-cuu-bac-au-co-dien',
-                'desc' => 'Khăn dệt tay sợi len dày dặn giữ ấm hoàn hảo, tông màu kem và đỏ đun ấm áp.',
+                'desc' => 'Khăn choàng cổ dệt tay sợi len dày dặn giữ ấm hoàn hảo, tông màu kem mộc ấm áp phong cách Bắc Âu.',
                 'condition' => ProductCondition::GOOD,
                 'defect' => 'Vải có xù lông nhẹ tự nhiên đặc trưng của len cừu mộc.',
                 'type' => 'FIXED_PRICE',
                 'price' => 280000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 5,
+                'image' => 'https://images.pexels.com/photos/5709928/pexels-photo-5709928.jpeg?auto=compress&cs=tinysrgb&w=800',
+                'gallery' => [
+                    ['url' => 'https://images.pexels.com/photos/5603246/pexels-photo-5603246.jpeg?auto=compress&cs=tinysrgb&w=800', 'type' => 'DEFECT_CLOSEUP'],
+                ],
             ],
 
             // Auction Products (0007..0011 + 0017..0018 -> 6 real ACTIVE auctions)
@@ -188,7 +203,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 800000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
-                'image' => 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=800',
+                'image' => 'https://images.pexels.com/photos/102108/pexels-photo-102108.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0008',
@@ -213,14 +228,14 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'coach-vintage',
                 'title' => 'Túi Da Bò Thuộc Thao Tác Thủ Công Coach Vintage Dinky Crossbody',
                 'slug' => 'tui-da-bo-coach-vintage-dinky-crossbody',
-                'desc' => 'Chất da thuộc Glove Tanned Leather dày dặn kinh điển, khóa xoay đồng vàng nguyên bản.',
+                'desc' => 'Chất da thuộc Glove Tanned Leather dày dặn kinh điển, khóa gài đồng cổ nguyên bản.',
                 'condition' => ProductCondition::VINTAGE_WORN,
                 'defect' => 'Da có vết sẫm màu tự nhiên theo thời gian (patina) và trầy nhẹ góc đáy.',
                 'type' => 'AUCTION',
                 'price' => 900000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
-                'image' => 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=800',
+                'image' => 'https://images.pexels.com/photos/29464416/pexels-photo-29464416.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0010',
@@ -229,7 +244,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'dr-martens-classic',
                 'title' => 'Đôi Bốt Da Dr. Martens 1460 8 Lỗ Made in England',
                 'slug' => 'doi-bot-da-dr-martens-1460-england',
-                'desc' => 'Dòng bốt da sản xuất thủ công tại Anh quốc, đường chỉ vàng AirWair nổi tiếng.',
+                'desc' => 'Dòng bốt da sản xuất thủ công tại Anh quốc, da sáp nâu trầm đượm màu thời gian.',
                 'condition' => ProductCondition::GOOD,
                 'defect' => 'Mũi giày có nếp gấp nhăn tự nhiên theo dáng chân, đế giày còn nguyên gai chống trượt.',
                 'type' => 'AUCTION',
@@ -245,14 +260,14 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'handmade-archive',
                 'title' => 'Áo Len Cardigan Dệt Sợi Cổ Điển Họa Tiết Mùa Đông',
                 'slug' => 'ao-len-cardigan-det-soi-co-dien-mua-dong',
-                'desc' => 'Cardigan len dày cúc gỗ thủ công, phong cách mộc mạc ấm áp phong cách Đà Lạt.',
+                'desc' => 'Cardigan len dày cúc gỗ thủ công dệt họa tiết rừng thông mùa đông Bắc Âu, phong cách mộc mạc ấm áp Đà Lạt.',
                 'condition' => ProductCondition::FAIR,
                 'defect' => 'Gấu áo có một sợi len bị sút nhẹ đã được cố định khéo léo.',
                 'type' => 'AUCTION',
                 'price' => 450000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
-                'image' => 'https://images.unsplash.com/photo-1434389677669-e08b4cac3105?w=800',
+                'image' => 'https://images.pexels.com/photos/5709867/pexels-photo-5709867.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0017',
@@ -261,7 +276,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'levis-vintage',
                 'title' => 'Áo Khoác Da Biker Vintage 80s Da Bò Nguyên Miếng Patina',
                 'slug' => 'ao-khoac-da-biker-vintage-80s-da-bo-patina',
-                'desc' => 'Áo khoác da biker dáng cổ điển thập niên 80s, khóa kéo đồng YKK nguyên bản, lớp lót chần bông giữ ấm.',
+                'desc' => 'Áo khoác da biker dáng cổ điển thập niên 80s, khóa kéo kim loại nguyên bản, lớp lót chần bông giữ ấm.',
                 'condition' => ProductCondition::GOOD,
                 'defect' => 'Mép cổ tay và vai áo lên nước da patina tự nhiên đẹp mắt, không rách lót.',
                 'type' => 'AUCTION',
@@ -277,14 +292,14 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'olympus-film',
                 'title' => 'Máy Nghe Nhạc Sony Walkman Cassette WM-EX Cổ Điển 90s',
                 'slug' => 'may-nghe-nhac-sony-walkman-cassette-wm-ex-90s',
-                'desc' => 'Walkman vỏ kim loại bạc siêu mỏng thập niên 90s, đã thay dây curoa mới, chất âm analog mộc mạc.',
+                'desc' => 'Walkman vỏ đen nhám FM/AM cổ điển thập niên 90s kèm tai nghe, đã thay dây curoa mới, chất âm analog mộc mạc.',
                 'condition' => ProductCondition::LIKE_NEW,
                 'defect' => 'Mặt lưng có vết xước mảnh nhẹ, bộ cơ tua băng và phát nhạc hoạt động mượt mà.',
                 'type' => 'AUCTION',
                 'price' => 750000.00,
                 'status' => ProductStatus::APPROVED,
                 'qty' => 1,
-                'image' => 'https://images.unsplash.com/photo-1594623930572-300a3011d9ae?w=800',
+                'image' => 'https://images.pexels.com/photos/17941536/pexels-photo-17941536.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
 
             // Other Lifecycle States (0012..0016)
@@ -295,13 +310,14 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'levis-vintage',
                 'title' => 'Bản Nháp: Áo Khoác Gió Retro Thể Thao 90s',
                 'slug' => 'ban-nhap-ao-khoac-gio-retro-the-thao-90s',
-                'desc' => 'Nội dung bản nháp của người bán đang soạn dở.',
+                'desc' => 'Nội dung bản nháp của người bán đang soạn dở cho mẫu áo khoác gió thể thao phối màu xanh cổ vịt 90s.',
                 'condition' => ProductCondition::GOOD,
                 'defect' => 'Chưa hoàn tất mô tả vết xước chi tiết.',
                 'type' => 'FIXED_PRICE',
                 'price' => 300000.00,
                 'status' => ProductStatus::DRAFT,
                 'qty' => 1,
+                'image' => 'https://images.pexels.com/photos/41416156/pexels-photo-41416156.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0013',
@@ -317,6 +333,10 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 650000.00,
                 'status' => ProductStatus::PENDING_REVIEW,
                 'qty' => 1,
+                'image' => 'https://images.pexels.com/photos/3959994/pexels-photo-3959994.jpeg?auto=compress&cs=tinysrgb&w=800',
+                'gallery' => [
+                    ['url' => 'https://images.pexels.com/photos/5764281/pexels-photo-5764281.jpeg?auto=compress&cs=tinysrgb&w=800', 'type' => 'DEFECT_CLOSEUP'],
+                ],
             ],
             [
                 'code' => 'PRD-2026-0014',
@@ -325,7 +345,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'burberrys-archive',
                 'title' => 'Áo Dạ Ngắn Cổ Sen Vintage Thập Niên 80s (Bị Từ Chối Duyệt)',
                 'slug' => 'ao-da-ngan-co-sen-vintage-80s-rejected',
-                'desc' => 'Mẫu áo dạ ngắn vintage màu nâu hạt dẻ cổ trang nhã.',
+                'desc' => 'Mẫu áo dạ vintage màu nâu hạt dẻ cổ trang nhã.',
                 'condition' => ProductCondition::FAIR,
                 'defect' => 'Rách nhẹ mép trong nách áo chưa chụp rõ.',
                 'type' => 'FIXED_PRICE',
@@ -333,6 +353,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'status' => ProductStatus::REJECTED,
                 'rejection_reason' => 'Hình ảnh sản phẩm bị mờ và thiếu ảnh chụp cận cảnh vết sờn rách ở cổ áo',
                 'qty' => 1,
+                'image' => 'https://images.pexels.com/photos/15957810/pexels-photo-15957810.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0015',
@@ -348,6 +369,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'price' => 180000.00,
                 'status' => ProductStatus::HIDDEN,
                 'qty' => 1,
+                'image' => 'https://images.pexels.com/photos/2085247/pexels-photo-2085247.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
             [
                 'code' => 'PRD-2026-0016',
@@ -356,7 +378,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'brand_slug' => 'coach-vintage',
                 'title' => 'Ví Da Cầm Tay Vintage Dáng Dài Khóa Bấm Đồng Cổ (Đã Bán)',
                 'slug' => 'vi-da-cam-tay-vintage-dang-dai-sold',
-                'desc' => 'Ví da thuộc dáng dài nhiều ngăn đựng tiện lợi, đã giao dịch thành công.',
+                'desc' => 'Ví da thuộc dáng gập cổ điển khóa bấm đồng, đã giao dịch thành công.',
                 'condition' => ProductCondition::GOOD,
                 'defect' => 'Góc gập ví hơi ngả màu đậm do ma sát cầm nắm.',
                 'type' => 'FIXED_PRICE',
@@ -364,6 +386,7 @@ class CatalogAndProductsSeeder extends Seeder
                 'status' => ProductStatus::SOLD,
                 'qty' => 1,
                 'avail' => 0,
+                'image' => 'https://images.pexels.com/photos/12444594/pexels-photo-12444594.jpeg?auto=compress&cs=tinysrgb&w=800',
             ],
         ];
 
@@ -375,9 +398,9 @@ class CatalogAndProductsSeeder extends Seeder
                     'seller_id' => $demoSellerNam->id,
                     'category_slug' => 'ao-khoac-vintage',
                     'brand_slug' => 'levis-vintage',
-                    'title' => 'Áo Khoác Nhung Tăm Corduroy Cổ Lông Cừu Vintage 90s',
+                    'title' => 'Áo Khoác Nhung Tăm Corduroy Nâu Đất Phom Boxy Vintage 90s',
                     'slug' => 'ao-khoac-nhung-tam-corduroy-co-long-cuu-vintage-90s',
-                    'desc' => 'Áo khoác nhung tăm nâu đất phom boxy cổ điển thập niên 90s, lớp lót lông cừu nhân tạo mềm ấm, nút bấm kim loại đồng nguyên bản.',
+                    'desc' => 'Áo khoác nhung tăm nâu đất phom boxy cổ điển thập niên 90s, vải gân nhung dày dặn ấm áp, khóa kéo kim loại nguyên bản.',
                     'condition' => ProductCondition::LIKE_NEW,
                     'defect' => 'Nhung tăm đều màu, chỉ hơi mềm nhẹ ở mép cổ tay do sử dụng giữ gìn.',
                     'type' => 'FIXED_PRICE',
@@ -385,16 +408,16 @@ class CatalogAndProductsSeeder extends Seeder
                     'status' => ProductStatus::APPROVED,
                     'qty' => 3,
                     'avail' => 3,
-                    'image' => 'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=800',
+                    'image' => 'https://images.pexels.com/photos/32314682/pexels-photo-32314682.jpeg?auto=compress&cs=tinysrgb&w=800',
                 ],
                 [
                     'code' => 'PRD-2026-0020',
                     'seller_id' => $demoSellerNam->id,
                     'category_slug' => 'dong-ho-trang-suc-co',
                     'brand_slug' => 'seiko-automatic',
-                    'title' => 'Đồng Hồ Cơ Seiko 5 Vintage Mặt Xanh Rêu Dây Thép Nguyên Bản',
+                    'title' => 'Đồng Hồ Cơ Seiko 5 Vintage Mặt Đen Sunburst Dây Thép Nguyên Bản',
                     'slug' => 'dong-ho-co-seiko-5-vintage-mat-xanh-reu-day-thep',
-                    'desc' => 'Đồng hồ cơ tự động Seiko 5 sản xuất tại Nhật Bản, mặt số xanh rêu chải tia sunburst sang trọng, lịch thứ ngày hoạt động chuẩn xác.',
+                    'desc' => 'Đồng hồ cơ tự động Seiko 5 21 chân kính sản xuất tại Nhật Bản, mặt số đen chải tia sunburst sang trọng, lịch thứ ngày hoạt động chuẩn xác.',
                     'condition' => ProductCondition::GOOD,
                     'defect' => 'Dây thép không gỉ có vài vết xước lông mèo nhẹ, máy đã lau dầu bảo dưỡng.',
                     'type' => 'FIXED_PRICE',
@@ -402,7 +425,7 @@ class CatalogAndProductsSeeder extends Seeder
                     'status' => ProductStatus::APPROVED,
                     'qty' => 2,
                     'avail' => 2,
-                    'image' => 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?w=800',
+                    'image' => 'https://images.pexels.com/photos/29325644/pexels-photo-29325644.jpeg?auto=compress&cs=tinysrgb&w=800',
                 ],
                 [
                     'code' => 'PRD-2026-0021',
@@ -411,7 +434,7 @@ class CatalogAndProductsSeeder extends Seeder
                     'brand_slug' => 'olympus-film',
                     'title' => 'Máy Ảnh Film Olympus Trip 35 Đen Nhám Ống Kính Zuiko 40mm',
                     'slug' => 'may-anh-film-olympus-trip-35-den-nham-zuiko-40mm',
-                    'desc' => 'Máy ảnh film compact huyền thoại Olympus Trip 35 dùng tế bào quang điện Selenium không cần pin, ống kính D.Zuiko 40mm f/2.8 sắc nét, kèm dây đeo da vintage.',
+                    'desc' => 'Máy ảnh film compact huyền thoại Olympus Trip 35 dùng tế bào quang điện Selenium không cần pin, ống kính D.Zuiko 40mm f/2.8 sắc nét, kèm dây đeo cổ tay vintage.',
                     'condition' => ProductCondition::LIKE_NEW,
                     'defect' => 'Thân máy sạch đẹp, cờ đỏ đo sáng hoạt động nhạy, buồng film kín sáng.',
                     'type' => 'AUCTION',
@@ -419,7 +442,7 @@ class CatalogAndProductsSeeder extends Seeder
                     'status' => ProductStatus::APPROVED,
                     'qty' => 1,
                     'avail' => 1,
-                    'image' => 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=800',
+                    'image' => 'https://images.pexels.com/photos/11049097/pexels-photo-11049097.jpeg?auto=compress&cs=tinysrgb&w=800',
                 ],
             ]);
         }
@@ -452,13 +475,24 @@ class CatalogAndProductsSeeder extends Seeder
                 ]
             );
 
-            // Seed Product Images
-            $primaryUrl = $pd['image'] ?? 'https://images.unsplash.com/photo-1544441893-675973e31985?w=600';
+            // Seed Product Images (100% matched to this exact product; never generic fallback)
             $images = [
-                ['url' => $primaryUrl, 'type' => 'GALLERY', 'primary' => true, 'sort' => 1],
-                ['url' => 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?w=600', 'type' => 'DEFECT_CLOSEUP', 'primary' => false, 'sort' => 2],
-                ['url' => 'https://images.unsplash.com/photo-1512436991641-6745cdb1723f?w=600', 'type' => 'AUTHENTICITY_EVIDENCE', 'primary' => false, 'sort' => 3],
+                [
+                    'url' => $pd['image'],
+                    'type' => 'GALLERY',
+                    'primary' => true,
+                    'sort' => 1,
+                ],
             ];
+
+            foreach ($pd['gallery'] ?? [] as $idx => $extra) {
+                $images[] = [
+                    'url' => $extra['url'],
+                    'type' => $extra['type'] ?? 'GALLERY',
+                    'primary' => false,
+                    'sort' => $idx + 2,
+                ];
+            }
 
             foreach ($images as $img) {
                 ProductImage::updateOrCreate(
@@ -474,6 +508,11 @@ class CatalogAndProductsSeeder extends Seeder
                     ]
                 );
             }
+
+            // Clean up any stale legacy generic gallery rows from previous seeds
+            ProductImage::where('product_id', $product->id)
+                ->where('sort_order', '>', count($images))
+                ->delete();
 
             // If REJECTED or HIDDEN, seed product moderation log
             if ($pd['status'] === ProductStatus::REJECTED) {

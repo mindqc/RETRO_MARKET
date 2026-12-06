@@ -1,3 +1,4 @@
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/safe_json_parser.dart';
 
 /// Immutable snapshot of an order item at checkout time (Order Snapshot Pattern).
@@ -26,6 +27,39 @@ class OrderItemSnapshotModel {
     required this.subtotal,
   });
 
+  static String? _resolveImageUrl(Map<String, dynamic> json) {
+    final Map<String, dynamic>? productMap = json['product'] is Map
+        ? Map<String, dynamic>.from(json['product'] as Map)
+        : null;
+    final Map<String, dynamic>? nestedPrimaryImage =
+        productMap != null && productMap['primary_image'] is Map
+            ? Map<String, dynamic>.from(productMap['primary_image'] as Map)
+            : null;
+
+    final List<dynamic> candidates = [
+      json['product_image'],
+      json['image_url'],
+      json['thumbnail_url'],
+      productMap?['image_url'],
+      productMap?['primary_image_url'],
+      productMap?['thumbnail_url'],
+      nestedPrimaryImage?['image_url'],
+      json['primary_image_url'],
+      json['primary_image_snapshot'],
+    ];
+
+    for (final raw in candidates) {
+      final candidate = SafeJsonParser.toNullableString(raw);
+      if (candidate == null) continue;
+      final normalized = ProductImageResolver.normalizeImageUrl(candidate);
+      if (normalized != null &&
+          !ProductImageResolver.isGenericOrBrokenUrl(normalized)) {
+        return normalized;
+      }
+    }
+    return null;
+  }
+
   factory OrderItemSnapshotModel.fromJson(Map<String, dynamic> json) {
     final double price = SafeJsonParser.toDouble(
       json['unit_price'] ?? json['unit_price_snapshot'] ?? json['price'],
@@ -47,9 +81,7 @@ class OrderItemSnapshotModel {
         json['product_title_snapshot'] ?? json['product_title'] ?? json['title'],
         defaultValue: 'Sản phẩm vintage',
       ),
-      primaryImageUrl: SafeJsonParser.toNullableString(
-        json['primary_image_snapshot'] ?? json['primary_image_url'] ?? json['image_url'],
-      ),
+      primaryImageUrl: _resolveImageUrl(json),
       condition: SafeJsonParser.toStringValue(
         json['condition_snapshot'] ?? json['condition'],
         defaultValue: 'GOOD',
@@ -69,6 +101,8 @@ class OrderItemSnapshotModel {
       'product_id': productId,
       'product_code': productCode,
       'product_title': productTitle,
+      'product_image': primaryImageUrl,
+      'image_url': primaryImageUrl,
       'primary_image_url': primaryImageUrl,
       'condition': condition,
       'defect_info': defectInfo,

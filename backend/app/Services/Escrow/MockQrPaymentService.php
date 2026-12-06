@@ -378,6 +378,164 @@ class MockQrPaymentService
     }
 
     /**
+     * Atomically confirm one or more payments belonging to the same VNPay checkout batch.
+     * Updates every order to PAID / ESCROW_HELD / PREPARING, records append-only Escrow HOLD ledger entries,
+     * credits each seller's escrow_held_balance, removes purchased items from the buyer's cart,
+     * and enforces idempotent replays without double-crediting.
+     *
+     * @param  int[]  $paymentIds
+     * @return array{orders: Order[], order_count: int, idempotent_replay: bool}
+     *
+     * @throws InvalidStateTransitionException
+     * @throws EscrowLedgerIntegrityException
+     */
+    public function completeBatchPaymentsByGateway(array $paymentIds, string $gatewayLabel = 'VNPay'): array
+    {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $paymentIds), static fn (int $id): bool => $id > 0)));
+        if (empty($cleanIds)) {
+            throw new InvalidStateTransitionException('Không tìm thấy phiên thanh toán hợp lệ.');
+        }
+
+        if (count($cleanIds) === 1) {
+            $single = $this->completePaymentByGateway($cleanIds[0], $gatewayLabel);
+
+            return [
+                'orders' => [$single['order']],
+                'order_count' => 1,
+                'idempotent_replay' => (bool) $single['idempotent_replay'],
+            ];
+        }
+
+        return DB::transaction(function () use ($cleanIds, $gatewayLabel) {
+            $now = now('Asia/Ho_Chi_Minh');
+
+            // Deterministic lock ordering by order_id ASC to avoid deadlocks across multi-shop batches
+            $payments = Payment::whereIn('id', $cleanIds)
+                ->orderBy('order_id')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($payments->isEmpty()) {
+                throw new InvalidStateTransitionException('Không tìm thấy phiên thanh toán hợp lệ.');
+            }
+
+            $completedOrders = [];
+            $allWereAlreadyPaid = true;
+            $purchasedProductIdsByBuyer = [];
+
+            foreach ($payments as $payment) {
+                /** @var Order $order */
+                $order = Order::where('id', $payment->order_id)->lockForUpdate()->firstOrFail();
+
+                $orderStatus = $order->order_status instanceof OrderStatus ? $order->order_status->value : (string) $order->order_status;
+                $paymentStatus = $payment->status instanceof PaymentStatus ? $payment->status->value : (string) $payment->status;
+
+                if ($paymentStatus === 'PAID' && in_array($orderStatus, ['PAID', 'PREPARING', 'SHIPPING', 'SHIPPED', 'DELIVERED', 'COMPLETED'], true)) {
+                    $completedOrders[] = $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']);
+                    continue;
+                }
+
+                $allWereAlreadyPaid = false;
+
+                if ($orderStatus !== 'PENDING_PAYMENT' || $paymentStatus !== 'PENDING') {
+                    throw new InvalidStateTransitionException("Không thể xác nhận thanh toán cho đơn hàng #{$order->order_code} ở trạng thái '{$orderStatus}'.");
+                }
+
+                if ($order->payment_expires_at && $now->gte($order->payment_expires_at)) {
+                    throw new InvalidStateTransitionException("Phiên thanh toán cho đơn hàng #{$order->order_code} đã hết hạn.");
+                }
+
+                // 1. Mark Payment PAID
+                $payment->update([
+                    'status' => PaymentStatus::PAID,
+                    'paid_at' => $now,
+                ]);
+
+                // 2. Mark Order PREPARING & Escrow HELD
+                $order->update([
+                    'order_status' => OrderStatus::PREPARING,
+                    'payment_status' => PaymentStatus::PAID,
+                    'escrow_status' => EscrowStatus::HELD,
+                    'paid_at' => $now,
+                    'preparing_at' => $now,
+                ]);
+
+                // 3. Record Immutable Append-Only Escrow HOLD Ledger Record
+                $escCode = 'ESC-HOLD-' . strtoupper(Str::random(8));
+                EscrowTransaction::create([
+                    'transaction_code' => $escCode,
+                    'order_id' => $order->id,
+                    'payment_id' => $payment->id,
+                    'buyer_id' => $order->buyer_id,
+                    'seller_id' => $order->seller_id,
+                    'transaction_type' => 'HOLD',
+                    'gross_amount' => (float) $order->total_amount,
+                    'item_subtotal_amount' => (float) $order->item_subtotal,
+                    'buyer_protection_fee_amount' => (float) $order->buyer_protection_fee,
+                    'seller_released_amount' => 0.00,
+                    'buyer_refunded_amount' => 0.00,
+                    'platform_fee_retained' => 0.00,
+                    'triggered_by_user_id' => $order->buyer_id,
+                    'note' => "Giữ tiền trung gian Escrow khi người mua thanh toán {$gatewayLabel} thành công.",
+                ]);
+
+                // 4. Credit Seller Profile escrow_held_balance (if seller profile exists)
+                $sellerProfile = SellerProfile::where('user_id', $order->seller_id)->lockForUpdate()->first();
+                if ($sellerProfile) {
+                    $sellerProfile->escrow_held_balance = function_exists('bcadd')
+                        ? bcadd((string) $sellerProfile->escrow_held_balance, (string) $order->item_subtotal, 2)
+                        : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
+                    $sellerProfile->save();
+                }
+
+                // 5. Collect purchased products for buyer cart cleanup
+                $orderedProductIds = $order->items()->pluck('product_id')->filter()->map(static fn ($pid): int => (int) $pid)->all();
+                if (! empty($orderedProductIds)) {
+                    $buyerId = (int) $order->buyer_id;
+                    $purchasedProductIdsByBuyer[$buyerId] = array_merge(
+                        $purchasedProductIdsByBuyer[$buyerId] ?? [],
+                        $orderedProductIds
+                    );
+                }
+
+                // 6. Notify Buyer & Seller
+                $this->notifyBuyerPaymentSuccess($order);
+
+                Notification::create([
+                    'user_id' => $order->seller_id,
+                    'type' => 'ORDER_PAID',
+                    'title' => 'Đơn hàng mới đã được thanh toán',
+                    'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua {$gatewayLabel}. Vui lòng chuẩn bị hàng.",
+                    'target_type' => 'order',
+                    'target_id' => $order->id,
+                    'deep_link_route' => "/seller/orders/{$order->id}",
+                    'is_read' => false,
+                ]);
+
+                $completedOrders[] = $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']);
+            }
+
+            // 7. Remove all purchased products across all batch orders from buyer's cart
+            foreach ($purchasedProductIdsByBuyer as $buyerId => $productIds) {
+                $uniqueIds = array_values(array_unique($productIds));
+                $buyerCart = Cart::where('user_id', $buyerId)->first();
+                if ($buyerCart && ! empty($uniqueIds)) {
+                    CartItem::where('cart_id', $buyerCart->id)
+                        ->whereIn('product_id', $uniqueIds)
+                        ->delete();
+                }
+            }
+
+            return [
+                'orders' => $completedOrders,
+                'order_count' => count($completedOrders),
+                'idempotent_replay' => $allWereAlreadyPaid,
+            ];
+        });
+    }
+
+    /**
      * Mark a pending payment as failed when gateway reports non-success status.
      */
     public function markPaymentFailedByGateway(int $paymentId, string $reason): void

@@ -240,7 +240,10 @@ class CartCheckoutRepository {
         payload['quantity'] = (quantity != null && quantity > 0) ? quantity : 1;
       }
     } else {
-      final validIds = cartItemIds?.where((id) => id != 0).toList();
+      final validIds = cartItemIds
+          ?.where((id) => id != 0)
+          .toSet()
+          .toList();
       if (validIds != null && validIds.isNotEmpty) {
         payload['cart_item_ids'] = validIds;
       }

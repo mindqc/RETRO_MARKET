@@ -10,6 +10,7 @@ import '../../../core/services/server_time_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/price_breakdown_card.dart';
@@ -816,6 +817,52 @@ class _PurchaseOrderDetailScreenState
     );
   }
 
+  Widget _buildOrderItemImage(String? rawImageUrl) {
+    const Widget placeholder = ColoredBox(
+      color: AppColors.surfaceWarm,
+      child: Center(
+        child: Icon(
+          Icons.image_not_supported_outlined,
+          color: AppColors.textMuted,
+          size: 28,
+        ),
+      ),
+    );
+
+    final normalized = ProductImageResolver.normalizeImageUrl(rawImageUrl);
+    if (normalized == null ||
+        ProductImageResolver.isGenericOrBrokenUrl(normalized)) {
+      return placeholder;
+    }
+
+    if (ProductImageResolver.isLocalAsset(normalized)) {
+      return Image.asset(
+        normalized,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => placeholder,
+      );
+    }
+
+    return CachedNetworkImage(
+      imageUrl: normalized,
+      fit: BoxFit.cover,
+      placeholder: (_, _) => const ColoredBox(
+        color: AppColors.surfaceWarm,
+        child: Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.ctaTerracotta,
+            ),
+          ),
+        ),
+      ),
+      errorWidget: (_, _, _) => placeholder,
+    );
+  }
+
   Widget _buildItemsSnapshotCard(OrderModel order) {
     return _sectionCard(
       child: Column(
@@ -840,33 +887,7 @@ class _PurchaseOrderDetailScreenState
                     child: SizedBox(
                       width: 82,
                       height: 98,
-                      child: item.primaryImageUrl != null &&
-                              item.primaryImageUrl!.isNotEmpty
-                          ? CachedNetworkImage(
-                              imageUrl: item.primaryImageUrl!,
-                              fit: BoxFit.cover,
-                              placeholder: (_, _) => const ColoredBox(
-                                color: AppColors.surfaceWarm,
-                                child: Icon(
-                                  Icons.checkroom_outlined,
-                                  color: AppColors.pineDeep,
-                                ),
-                              ),
-                              errorWidget: (_, _, _) => const ColoredBox(
-                                color: AppColors.surfaceWarm,
-                                child: Icon(
-                                  Icons.checkroom_outlined,
-                                  color: AppColors.pineDeep,
-                                ),
-                              ),
-                            )
-                          : const ColoredBox(
-                              color: AppColors.surfaceWarm,
-                              child: Icon(
-                                Icons.checkroom_outlined,
-                                color: AppColors.pineDeep,
-                              ),
-                            ),
+                      child: _buildOrderItemImage(item.primaryImageUrl),
                     ),
                   ),
                   const SizedBox(width: 12),

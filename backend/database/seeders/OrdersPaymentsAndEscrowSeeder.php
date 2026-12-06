@@ -818,7 +818,12 @@ class OrdersPaymentsAndEscrowSeeder extends Seeder
      */
     private function seedOrderItem(Order $order, Product $product, float $price): OrderItem
     {
-        return OrderItem::firstOrCreate(
+        $product->loadMissing(['primaryImage', 'images']);
+        $resolvedImage = $product->primaryImage?->image_url
+            ?? $product->images->sortBy('sort_order')->first()?->image_url
+            ?? '';
+
+        return OrderItem::updateOrCreate(
             [
                 'order_id' => $order->id,
                 'product_id' => $product->id,
@@ -828,7 +833,7 @@ class OrdersPaymentsAndEscrowSeeder extends Seeder
                 'product_title_snapshot' => $product->title,
                 'condition_snapshot' => $product->condition,
                 'defect_info_snapshot' => $product->defect_info ?? 'Không có lỗi',
-                'primary_image_snapshot' => $product->primaryImage?->image_url ?? $product->images()->first()?->image_url ?? '/assets/images/placeholder.jpg',
+                'primary_image_snapshot' => $resolvedImage,
                 'unit_price_snapshot' => $price,
                 'quantity' => 1,
                 'line_total' => $price,

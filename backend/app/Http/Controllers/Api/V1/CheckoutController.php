@@ -47,27 +47,52 @@ class CheckoutController extends Controller
         );
 
         $payment = $result['payment'] ?? null;
+        $createdOrders = $result['orders'] ?? [$result['order']];
+        $createdPayments = $result['payments'] ?? ($payment !== null ? [$payment] : []);
+        $sharedTxnRef = $result['vnp_txn_ref'] ?? ($payment?->payment_reference);
         $paymentMethod = strtoupper((string) ($result['payment_method'] ?? ($result['order']->payment_method ?? 'VIETQR')));
         $isCod = ($paymentMethod === 'COD');
         $paymentUrl = null;
 
-        if (! $isCod && $payment !== null) {
-            $payment->setRelation('order', $result['order']);
-            $paymentUrl = $this->vnPayService->createPaymentUrl($payment, $request->ip());
-            $payment->generatedPaymentUrl = $paymentUrl;
+        if (! $isCod && ! empty($createdPayments)) {
+            $ordersById = [];
+            foreach ($createdOrders as $createdOrder) {
+                $ordersById[(int) $createdOrder->id] = $createdOrder;
+            }
+            foreach ($createdPayments as $batchPayment) {
+                if (isset($ordersById[(int) $batchPayment->order_id])) {
+                    $batchPayment->setRelation('order', $ordersById[(int) $batchPayment->order_id]);
+                }
+            }
+
+            $paymentUrl = $this->vnPayService->createBatchPaymentUrl(
+                $createdPayments,
+                $request->ip(),
+                is_string($sharedTxnRef) ? $sharedTxnRef : null
+            );
+
+            foreach ($createdPayments as $batchPayment) {
+                $batchPayment->generatedPaymentUrl = $paymentUrl;
+            }
+            if ($payment !== null) {
+                $payment->generatedPaymentUrl = $paymentUrl;
+            }
         }
 
         $isIdempotentReplay = (bool) ($result['idempotent_replay'] ?? false);
-        $createdOrders = $result['orders'] ?? [$result['order']];
         $subtotalSum = 0.0;
         $shippingFeeSum = 0.0;
         $discountAmountSum = 0.0;
         $totalAmountSum = 0.0;
+        $appliedVoucherCode = null;
         foreach ($createdOrders as $createdOrder) {
             $subtotalSum = round($subtotalSum + (float) $createdOrder->item_subtotal, 2);
             $shippingFeeSum = round($shippingFeeSum + (float) $createdOrder->shipping_fee, 2);
             $discountAmountSum = round($discountAmountSum + (float) ($createdOrder->discount_amount ?? 0.0), 2);
             $totalAmountSum = round($totalAmountSum + (float) $createdOrder->total_amount, 2);
+            if ($appliedVoucherCode === null && ! empty($createdOrder->voucher_code)) {
+                $appliedVoucherCode = $createdOrder->voucher_code;
+            }
         }
 
         $primaryOrder = $result['order'];
@@ -75,9 +100,11 @@ class CheckoutController extends Controller
             'order' => new OrderResource($primaryOrder),
             'payment' => $payment ? new PaymentResource($payment) : null,
             'payment_url' => $paymentUrl,
+            'vnp_txn_ref' => $sharedTxnRef,
+            'order_ids' => array_values(array_map(static fn ($o): int => (int) $o->id, $createdOrders)),
             'payment_method' => $paymentMethod,
             'shipping_method' => $primaryOrder->shipping_method ?? 'FAST',
-            'voucher_code' => $primaryOrder->voucher_code,
+            'voucher_code' => $appliedVoucherCode ?? $primaryOrder->voucher_code,
             'subtotal' => $subtotalSum,
             'shipping_fee' => $shippingFeeSum,
             'discount_amount' => $discountAmountSum,

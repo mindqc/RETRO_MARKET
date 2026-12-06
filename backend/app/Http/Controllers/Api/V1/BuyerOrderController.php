@@ -51,7 +51,17 @@ class BuyerOrderController extends Controller
 
         $query = Order::query()
             ->where('buyer_id', $buyerId)
-            ->with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute', 'review'])
+            ->with([
+                'items.product.primaryImage',
+                'items.product.images',
+                'seller.profile',
+                'seller.sellerProfile',
+                'buyer.profile',
+                'payments',
+                'shipment',
+                'dispute',
+                'review',
+            ])
             ->latest('id');
 
         if (! empty($status)) {
@@ -105,8 +115,17 @@ class BuyerOrderController extends Controller
             $this->orderExpirationService->expireOrderIfOverdue($rawOrder->id);
         }
 
-        $order = Order::with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute', 'review'])
-            ->findOrFail($id);
+        $order = Order::with([
+            'items.product.primaryImage',
+            'items.product.images',
+            'seller.profile',
+            'seller.sellerProfile',
+            'buyer.profile',
+            'payments',
+            'shipment',
+            'dispute',
+            'review',
+        ])->findOrFail($id);
 
         return ApiResponse::success(
             new OrderResource($order),
@@ -131,6 +150,7 @@ class BuyerOrderController extends Controller
         $reopenedInCart = (bool) ($cancelledOrder->getAttribute('reopened_in_cart') ?? false);
         $originalDeadline = $cancelledOrder->getAttribute('original_payment_deadline');
 
+        $cancelledOrder->loadMissing(['items.product.primaryImage', 'items.product.images']);
         $payload = (new OrderResource($cancelledOrder))->resolve($request);
         $payload['refund_initiated'] = $refundInitiated;
         $payload['refund_message'] = $refundMessage;
@@ -166,6 +186,8 @@ class BuyerOrderController extends Controller
             $order
         );
 
+        $updatedOrder->loadMissing(['items.product.primaryImage', 'items.product.images']);
+
         return ApiResponse::success(
             new OrderResource($updatedOrder),
             'Đã rút lại yêu cầu hủy đơn hàng thành công.'
@@ -190,6 +212,8 @@ class BuyerOrderController extends Controller
             ? 'Đã chấp thuận yêu cầu hủy đơn hàng. Tiền đã được hoàn lại 100% cho người mua.'
             : 'Đã từ chối yêu cầu hủy đơn hàng. Tiếp tục chuẩn bị đóng gói sản phẩm.';
 
+        $updatedOrder->loadMissing(['items.product.primaryImage', 'items.product.images']);
+
         return ApiResponse::success(
             new OrderResource($updatedOrder),
             $msg
@@ -212,6 +236,8 @@ class BuyerOrderController extends Controller
         $message = $isCod
             ? 'Xác nhận nhận hàng thành công. Đơn hàng COD đã hoàn tất và doanh số đã được ghi nhận cho người bán.'
             : 'Xác nhận nhận hàng thành công. Tiền hàng đã được giải ngân vào số dư khả dụng của người bán.';
+
+        $completedOrder->loadMissing(['items.product.primaryImage', 'items.product.images']);
 
         return ApiResponse::success(
             new OrderResource($completedOrder),

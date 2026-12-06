@@ -65,38 +65,53 @@ class _IzithriftAppState extends ConsumerState<IzithriftApp> {
     if (status != 'success' && status != 'failed') return;
 
     _hasHandledVnPayReturn = true;
-    final orderId = int.tryParse(params['order_id']?.trim() ?? '');
+    final int? orderId = int.tryParse(params['order_id']?.trim() ?? '');
+    final int? parsedOrderCount =
+        int.tryParse(params['order_count']?.trim() ?? '');
+    final int orderCount = (parsedOrderCount != null && parsedOrderCount > 0)
+        ? parsedOrderCount
+        : ((orderId != null && orderId > 0) ? 1 : 0);
 
     if (status == 'success') {
-      unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+      final bool isMultiOrder = orderCount > 1;
+      final String successMessage = isMultiOrder
+          ? 'Thanh toán thành công $orderCount đơn hàng!'
+          : 'Thanh toán VNPay thành công! Đơn hàng đã chuyển sang Chuẩn bị hàng.';
 
       AppRouter.router.go(AppRoutes.home);
-      if (orderId != null && orderId > 0) {
+      if (isMultiOrder) {
+        AppRouter.router.push(AppRoutes.myPurchasesPath('PREPARING'));
+      } else if (orderId != null && orderId > 0) {
         AppRouter.router.push(AppRoutes.orderDetailPath(orderId));
       } else {
-        AppRouter.router.push(AppRoutes.myPurchases);
+        AppRouter.router.push(AppRoutes.myPurchasesPath('PREPARING'));
       }
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
         IzithriftApp.scaffoldMessengerKey.currentState
           ?..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
+            SnackBar(
               backgroundColor: AppColors.primary,
-              content: Text(
-                'Thanh toán VNPay thành công! Đơn hàng đã chuyển sang Chuẩn bị hàng.',
-              ),
-              duration: Duration(seconds: 4),
+              showCloseIcon: true,
+              closeIconColor: Colors.white,
+              content: Text(successMessage),
+              duration: const Duration(seconds: 4),
             ),
           );
       });
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         IzithriftApp.scaffoldMessengerKey.currentState
           ?..hideCurrentSnackBar()
           ..showSnackBar(
             const SnackBar(
               backgroundColor: AppColors.statusDanger,
+              showCloseIcon: true,
+              closeIconColor: Colors.white,
               content: Text(
                 'Thanh toán VNPay thất bại hoặc đã bị hủy. Vui lòng kiểm tra lại đơn hàng.',
               ),

@@ -679,6 +679,7 @@ class CheckoutService
             $createdOrders = [];
             $createdPayments = [];
             $allCheckedOutProductIds = $productIds;
+            $sharedTxnRef = ! $isCod ? ('PAY-2026-' . strtoupper(Str::random(8))) : null;
 
             // 3. Process Regular Fixed-Price Products with Pessimistic Row Lock Ordered by Product ID ASC
             if (! empty($productIds)) {
@@ -689,7 +690,7 @@ class CheckoutService
                     ->get()
                     ->keyBy('id');
 
-                $products->load('primaryImage');
+                $products->load(['primaryImage', 'images']);
 
                 $auctionLockedProductIds = Auction::whereIn('product_id', $productIds)
                     ->whereIn('status', [AuctionStatus::SCHEDULED, AuctionStatus::LIVE, AuctionStatus::ACTIVE])
@@ -803,7 +804,7 @@ class CheckoutService
                         'shipping_method' => $shippingMethod,
                         'item_subtotal' => $financials['item_subtotal'],
                         'shipping_fee' => $financials['shipping_fee'],
-                        'voucher_code' => $voucherCode,
+                        'voucher_code' => $financials['discount_amount'] > 0 ? $voucherCode : null,
                         'discount_amount' => $financials['discount_amount'],
                         'protection_fee_rate_applied' => $financials['protection_fee_rate'],
                         'protection_fixed_fee_applied' => $financials['protection_fixed_fee'],
@@ -825,6 +826,10 @@ class CheckoutService
                         $qty = $si['quantity'];
                         $lineTotal = round((float) $p->price * $qty, 2);
 
+                        $snapshotImageUrl = $p->primaryImage?->image_url
+                            ?? $p->images->sortBy('sort_order')->first()?->image_url
+                            ?? '';
+
                         OrderItem::create([
                             'order_id' => $order->id,
                             'product_id' => $p->id,
@@ -832,16 +837,19 @@ class CheckoutService
                             'product_title_snapshot' => $p->title,
                             'condition_snapshot' => $p->condition?->value ?? (string) $p->condition,
                             'defect_info_snapshot' => $p->defect_info,
-                            'primary_image_snapshot' => $p->primaryImage?->image_url ?? '',
+                            'primary_image_snapshot' => $snapshotImageUrl,
                             'unit_price_snapshot' => (float) $p->price,
                             'quantity' => $qty,
                             'line_total' => $lineTotal,
                         ]);
                     }
 
-                    if (! $isCod) {
-                        $paymentRef = 'PAY-2026-' . strtoupper(Str::random(8));
-                        $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}";
+                    if (! $isCod && $sharedTxnRef !== null) {
+                        $paymentIndex = count($createdPayments) + 1;
+                        $paymentRef = $paymentIndex === 1
+                            ? $sharedTxnRef
+                            : "{$sharedTxnRef}-{$paymentIndex}";
+                        $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}|TXN:{$sharedTxnRef}";
 
                         $payment = Payment::create([
                             'payment_reference' => $paymentRef,
@@ -881,7 +889,15 @@ class CheckoutService
                         ]);
                     }
 
-                    $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
+                    $createdOrders[] = $order->load([
+                        'items.product.primaryImage',
+                        'items.product.images',
+                        'seller.profile',
+                        'seller.sellerProfile',
+                        'buyer.profile',
+                        'payments',
+                        'shipment',
+                    ]);
                 }
             }
 
@@ -965,7 +981,7 @@ class CheckoutService
                         'auction_id' => $auction->id,
                         'item_subtotal' => $financials['item_subtotal'],
                         'shipping_fee' => $financials['shipping_fee'],
-                        'voucher_code' => $voucherCode,
+                        'voucher_code' => $financials['discount_amount'] > 0 ? $voucherCode : null,
                         'discount_amount' => $financials['discount_amount'],
                         'protection_fee_rate_applied' => $financials['protection_fee_rate'],
                         'protection_fixed_fee_applied' => $financials['protection_fixed_fee'],
@@ -983,7 +999,7 @@ class CheckoutService
                     ]);
 
                     $primaryImageUrl = $product->primaryImage?->image_url
-                        ?? $product->images?->first()?->image_url
+                        ?? $product->images?->sortBy('sort_order')->first()?->image_url
                         ?? '';
 
                     OrderItem::create([
@@ -999,9 +1015,12 @@ class CheckoutService
                         'line_total' => $financials['item_subtotal'],
                     ]);
 
-                    if (! $isCod) {
-                        $paymentRef = 'PAY-AUC-' . strtoupper(Str::random(10));
-                        $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}";
+                    if (! $isCod && $sharedTxnRef !== null) {
+                        $paymentIndex = count($createdPayments) + 1;
+                        $paymentRef = $paymentIndex === 1
+                            ? $sharedTxnRef
+                            : "{$sharedTxnRef}-{$paymentIndex}";
+                        $qrPayload = "IZITHRIFT_QR|{$order->order_code}|{$order->total_amount}|TXN:{$sharedTxnRef}";
 
                         $payment = Payment::create([
                             'payment_reference' => $paymentRef,
@@ -1041,7 +1060,15 @@ class CheckoutService
                         ]);
                     }
 
-                    $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
+                    $createdOrders[] = $order->load([
+                        'items.product.primaryImage',
+                        'items.product.images',
+                        'seller.profile',
+                        'seller.sellerProfile',
+                        'buyer.profile',
+                        'payments',
+                        'shipment',
+                    ]);
                 }
             }
 
@@ -1054,9 +1081,19 @@ class CheckoutService
                     ->delete();
             }
 
+            if (! $isCod && $sharedTxnRef !== null && ! empty($createdOrders)) {
+                $batchOrderIds = array_values(array_map(static fn (Order $o): int => (int) $o->id, $createdOrders));
+                $batchPaymentIds = array_values(array_map(static fn (Payment $p): int => (int) $p->id, $createdPayments));
+                $cacheExpiry = now(AuctionLifecycleService::AUCTION_TIMEZONE)->addHours(24);
+                Cache::put("vnpay_orders:{$sharedTxnRef}", $batchOrderIds, $cacheExpiry);
+                Cache::put("vnpay_payments:{$sharedTxnRef}", $batchPaymentIds, $cacheExpiry);
+            }
+
             return [
                 'order' => $createdOrders[0],
                 'payment' => $createdPayments[0] ?? null,
+                'payments' => $createdPayments,
+                'vnp_txn_ref' => $sharedTxnRef,
                 'payment_method' => $paymentMethod,
                 'orders' => $createdOrders,
             ];
@@ -1101,10 +1138,14 @@ class CheckoutService
      */
     protected function storeIdempotentResult(User $buyer, string $cacheKey, array $result): void
     {
+        $payments = $result['payments'] ?? (! empty($result['payment']) ? [$result['payment']] : []);
+
         Cache::put($cacheKey, [
             'buyer_id' => (int) $buyer->id,
             'primary_order_id' => (int) $result['order']->id,
             'primary_payment_id' => ! empty($result['payment']) ? (int) $result['payment']->id : null,
+            'payment_ids' => array_values(array_map(static fn (Payment $p): int => (int) $p->id, $payments)),
+            'vnp_txn_ref' => $result['vnp_txn_ref'] ?? ($result['payment']?->payment_reference),
             'payment_method' => (string) ($result['payment_method'] ?? ($result['order']->payment_method ?? 'VIETQR')),
             'order_ids' => array_values(array_map(static fn (Order $order): int => (int) $order->id, $result['orders'])),
         ], now(AuctionLifecycleService::AUCTION_TIMEZONE)->addMinutes(self::IDEMPOTENCY_TTL_MINUTES));
@@ -1123,6 +1164,7 @@ class CheckoutService
         $orderIds = array_values(array_filter(array_map('intval', (array) ($cached['order_ids'] ?? []))));
         $primaryOrderId = (int) ($cached['primary_order_id'] ?? 0);
         $primaryPaymentId = isset($cached['primary_payment_id']) ? (int) $cached['primary_payment_id'] : null;
+        $paymentIds = array_values(array_filter(array_map('intval', (array) ($cached['payment_ids'] ?? []))));
 
         if (empty($orderIds) || $primaryOrderId <= 0) {
             return null;
@@ -1130,7 +1172,15 @@ class CheckoutService
 
         $orders = Order::whereIn('id', $orderIds)
             ->where('buyer_id', $buyer->id)
-            ->with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment'])
+            ->with([
+                'items.product.primaryImage',
+                'items.product.images',
+                'seller.profile',
+                'seller.sellerProfile',
+                'buyer.profile',
+                'payments',
+                'shipment',
+            ])
             ->orderBy('id')
             ->get();
 
@@ -1140,18 +1190,29 @@ class CheckoutService
         }
 
         $primaryPayment = null;
-        if ($primaryPaymentId !== null && $primaryPaymentId > 0) {
+        $payments = [];
+        if (! empty($paymentIds)) {
+            $loadedPayments = Payment::whereIn('id', $paymentIds)
+                ->where('payer_id', $buyer->id)
+                ->orderBy('id')
+                ->get();
+            $payments = $loadedPayments->all();
+            $primaryPayment = $loadedPayments->firstWhere('id', $primaryPaymentId) ?? $loadedPayments->first();
+        } elseif ($primaryPaymentId !== null && $primaryPaymentId > 0) {
             $primaryPayment = Payment::where('id', $primaryPaymentId)
                 ->where('payer_id', $buyer->id)
                 ->first();
             if (! $primaryPayment) {
                 return null;
             }
+            $payments = [$primaryPayment];
         }
 
         return [
             'order' => $primaryOrder,
             'payment' => $primaryPayment,
+            'payments' => $payments,
+            'vnp_txn_ref' => isset($cached['vnp_txn_ref']) ? (string) $cached['vnp_txn_ref'] : $primaryPayment?->payment_reference,
             'payment_method' => (string) ($cached['payment_method'] ?? ($primaryOrder->payment_method ?? 'VIETQR')),
             'orders' => $orders->all(),
             'idempotent_replay' => true,
