@@ -79,13 +79,31 @@ class _ShipmentTrackingScreenState
     _pollingTimer = null;
   }
 
+  bool _isTerminalTrackingStatus(OrderModel order) {
+    final upper = order.orderStatus.trim().toUpperCase();
+    return order.isDelivered ||
+        order.isCompleted ||
+        order.isCancelled ||
+        order.isRefundPending ||
+        upper == 'REFUNDED';
+  }
+
+  bool _shouldPollOrder(OrderModel? order) {
+    if (order == null) return false;
+    if (_isTerminalTrackingStatus(order)) return false;
+    return order.isPreparing ||
+        order.isShipping ||
+        order.isPaid ||
+        order.isConfirmed;
+  }
+
   void _syncPollingTimer(OrderModel? order) {
     if (!mounted) {
       _stopPollingTimer();
       return;
     }
 
-    if (order == null || !order.isShipping) {
+    if (!_shouldPollOrder(order)) {
       _stopPollingTimer();
       return;
     }
@@ -94,7 +112,7 @@ class _ShipmentTrackingScreenState
       return;
     }
 
-    _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (!mounted) {
         _stopPollingTimer();
         return;
@@ -109,7 +127,7 @@ class _ShipmentTrackingScreenState
           _stopPollingTimer();
           return;
         }
-        if (latest != null && !latest.isShipping) {
+        if (latest != null && !_shouldPollOrder(latest)) {
           _stopPollingTimer();
         }
       } finally {
@@ -209,9 +227,10 @@ class _ShipmentTrackingScreenState
                 : null);
 
     if (order != null) {
-      if (order.isShipping && (_pollingTimer == null || !_pollingTimer!.isActive)) {
+      if (_shouldPollOrder(order) &&
+          (_pollingTimer == null || !_pollingTimer!.isActive)) {
         _syncPollingTimer(order);
-      } else if (!order.isShipping && _pollingTimer != null) {
+      } else if (!_shouldPollOrder(order) && _pollingTimer != null) {
         _stopPollingTimer();
       }
     }

@@ -179,6 +179,8 @@ class OrderCancellationService
 
                         $reopenMeta = $this->reopenOrExpireAuctionAfterCancel($lockedOrder, $buyer, $now);
 
+                        $this->pruneOlderDuplicateCancelledOrders($lockedOrder);
+
                         $freshOrder = $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
                         $freshOrder->setAttribute('refund_initiated', false);
                         $freshOrder->setAttribute('refund_message', null);
@@ -217,6 +219,8 @@ class OrderCancellationService
 
                 // Restore stock once for FIXED_PRICE products (guarded by prior non-CANCELLED status)
                 $this->restoreFixedPriceStock($lockedOrder, $status);
+
+                $this->pruneOlderDuplicateCancelledOrders($lockedOrder);
 
                 $freshOrder = $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
                 $freshOrder->setAttribute('refund_initiated', false);
@@ -483,6 +487,8 @@ class OrderCancellationService
                     'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
                     'is_read' => false,
                 ]);
+
+                $this->pruneOlderDuplicateCancelledOrders($lockedOrder);
             } else {
                 // Decision is REJECT
                 $lockedOrder->update([
@@ -570,6 +576,8 @@ class OrderCancellationService
                     'is_read' => false,
                 ]);
 
+                $this->pruneOlderDuplicateCancelledOrders($lockedOrder);
+
                 return $lockedOrder->fresh(['items', 'buyer.profile', 'seller.sellerProfile', 'shipment', 'payments']);
             }
 
@@ -632,8 +640,108 @@ class OrderCancellationService
                 'is_read' => false,
             ]);
 
+            $this->pruneOlderDuplicateCancelledOrders($lockedOrder);
+
             return $lockedOrder->fresh(['items', 'buyer.profile', 'seller.sellerProfile', 'shipment', 'payments']);
         });
+    }
+
+    /**
+     * Delete older CANCELLED orders belonging to the same buyer_id that contain the same product_id(s),
+     * keeping only the latest CANCELLED order per (buyer_id, product_id).
+     *
+     * Strictly preserves append-only financial ledgers (escrow_transactions, wallet_transactions),
+     * PAID payments, disputes, reviews, and multi-item orders containing unrelated products.
+     */
+    public function pruneOlderDuplicateCancelledOrders(Order $latestCancelledOrder): int
+    {
+        $latestStatus = $latestCancelledOrder->order_status instanceof OrderStatus
+            ? $latestCancelledOrder->order_status->value
+            : (string) $latestCancelledOrder->order_status;
+
+        if ($latestStatus !== OrderStatus::CANCELLED->value || ! $latestCancelledOrder->buyer_id) {
+            return 0;
+        }
+
+        $productIds = OrderItem::where('order_id', $latestCancelledOrder->id)
+            ->pluck('product_id')
+            ->filter()
+            ->map(static fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($productIds)) {
+            return 0;
+        }
+
+        $candidateOrders = Order::where('buyer_id', $latestCancelledOrder->buyer_id)
+            ->where('order_status', OrderStatus::CANCELLED)
+            ->where('id', '!=', $latestCancelledOrder->id)
+            ->whereHas('items', static function ($query) use ($productIds): void {
+                $query->whereIn('product_id', $productIds);
+            })
+            ->orderBy('id', 'asc')
+            ->lockForUpdate()
+            ->get();
+
+        if ($candidateOrders->isEmpty()) {
+            return 0;
+        }
+
+        $latestCancelledTs = $latestCancelledOrder->cancelled_at?->getTimestamp();
+        $deletedCount = 0;
+
+        foreach ($candidateOrders as $oldOrder) {
+            // Only prune orders that are strictly older than $latestCancelledOrder
+            $oldCancelledTs = $oldOrder->cancelled_at?->getTimestamp();
+            $isStrictlyOlder = false;
+            if ($oldCancelledTs === null && $latestCancelledTs !== null) {
+                $isStrictlyOlder = true;
+            } elseif ($oldCancelledTs !== null && $latestCancelledTs !== null) {
+                if ($oldCancelledTs < $latestCancelledTs) {
+                    $isStrictlyOlder = true;
+                } elseif ($oldCancelledTs === $latestCancelledTs && (int) $oldOrder->id < (int) $latestCancelledOrder->id) {
+                    $isStrictlyOlder = true;
+                }
+            } elseif ((int) $oldOrder->id < (int) $latestCancelledOrder->id) {
+                $isStrictlyOlder = true;
+            }
+
+            if (! $isStrictlyOlder) {
+                continue;
+            }
+
+            // Never delete a multi-item order that also contains another unrelated product
+            $hasUnrelatedProduct = OrderItem::where('order_id', $oldOrder->id)
+                ->whereNotIn('product_id', $productIds)
+                ->exists();
+            if ($hasUnrelatedProduct) {
+                continue;
+            }
+
+            // Preserve append-only financial ledgers, PAID payments, disputes, and reviews
+            $hasProtectedRecords = EscrowTransaction::where('order_id', $oldOrder->id)->exists()
+                || DB::table('wallet_transactions')->where('order_id', $oldOrder->id)->exists()
+                || Payment::where('order_id', $oldOrder->id)->where('status', PaymentStatus::PAID)->exists()
+                || $oldOrder->dispute()->exists()
+                || $oldOrder->review()->exists();
+
+            if ($hasProtectedRecords) {
+                continue;
+            }
+
+            // Remove unpaid/failed/expired payment rows first to satisfy payments.order_id RESTRICT ON DELETE
+            Payment::where('order_id', $oldOrder->id)
+                ->where('status', '!=', PaymentStatus::PAID)
+                ->delete();
+
+            // Cascade deletes order_items and shipments via PostgreSQL FK ON DELETE CASCADE
+            $oldOrder->delete();
+            $deletedCount++;
+        }
+
+        return $deletedCount;
     }
 
     /**

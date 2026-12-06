@@ -11,11 +11,12 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
   final OrderFulfillmentRepository repository;
   final VoidCallback? onSellerMetricsChanged;
 
-  String currentTab = 'PREPARING,PAID,CONFIRMED';
+  String currentTab = 'PREPARING';
   OrderModel? selectedOrder;
   bool isActionLoading = false;
   String? actionErrorMessage;
 
+  int _loadRequestSeq = 0;
   final Set<int> _observedCompletedOrderIds = <int>{};
 
   SellerOrderViewModel({
@@ -24,11 +25,38 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
   });
 
   bool _isPreparingTab(String tab) {
-    final upper = tab.toUpperCase();
+    final upper = tab.trim().toUpperCase();
     return upper == 'PREPARING' ||
         upper == 'PAID' ||
         upper == 'CONFIRMED' ||
         upper == 'PREPARING,PAID,CONFIRMED';
+  }
+
+  /// Strict client-side filter ensuring orders never appear in the wrong status tab.
+  bool matchesTab(OrderModel order, String tab) {
+    final upper = tab.trim().toUpperCase();
+    if (upper == 'ALL' || upper.isEmpty) return true;
+
+    if (_isPreparingTab(upper)) {
+      // Strictly only PREPARING orders (never SHIPPING/SHIPPED/DELIVERED/COMPLETED/CANCELLED)
+      return order.isPreparing && !order.isShipping;
+    }
+    if (upper == 'SHIPPING' || upper == 'SHIPPED') {
+      return order.isShipping;
+    }
+    if (upper == 'DELIVERED') {
+      return order.isDelivered;
+    }
+    if (upper == 'COMPLETED') {
+      return order.isCompleted;
+    }
+    if (upper.contains('CANCELLED') || upper.contains('REFUND')) {
+      return order.isCancelled ||
+          order.isRefundPending ||
+          order.orderStatus == 'REFUNDED';
+    }
+
+    return order.orderStatus == upper;
   }
 
   void _syncCompletedOrdersSignal(Iterable<OrderModel> orders) {
@@ -43,31 +71,60 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     }
   }
 
-  /// Loads seller store orders according to tab filter
-  Future<void> loadSellerOrders({String? tab, bool refresh = false}) async {
+  /// Loads seller store orders according to tab filter with stale-response protection
+  Future<void> loadSellerOrders({
+    String? tab,
+    bool refresh = false,
+    bool silent = false,
+  }) async {
     if (tab != null) {
       currentTab = tab;
     }
 
-    await runCatching(
-      () async {
-        final statusFilter = currentTab == 'ALL' ? null : currentTab;
-        final result =
-            await repository.fetchSellerOrders(status: statusFilter, page: 1);
-        _syncCompletedOrdersSignal(result.items);
-        return result;
-      },
-      isEmpty: (res) => res.items.isEmpty,
-      emptyMessage: 'Tiệm của bạn chưa có đơn bán nào trong mục này.',
-    );
+    final int requestSeq = ++_loadRequestSeq;
+    final String requestedTab = currentTab;
+
+    if (!silent) {
+      setLoading();
+    }
+
+    try {
+      final statusFilter = requestedTab == 'ALL' ? null : requestedTab;
+      final result =
+          await repository.fetchSellerOrders(status: statusFilter, page: 1);
+
+      // Ignore stale responses if the user switched tabs or triggered a newer reload
+      if (isDisposed || requestSeq != _loadRequestSeq) return;
+
+      _syncCompletedOrdersSignal(result.items);
+
+      final filteredItems =
+          result.items.where((o) => matchesTab(o, requestedTab)).toList();
+
+      if (filteredItems.isEmpty) {
+        setEmpty('Tiệm của bạn chưa có đơn bán nào trong mục này.');
+      } else {
+        setSuccess(
+          PaginatedResponse(
+            items: filteredItems,
+            meta: result.meta,
+          ),
+        );
+      }
+    } catch (e) {
+      if (isDisposed || requestSeq != _loadRequestSeq) return;
+      if (!silent) {
+        setError('Không thể tải danh sách đơn bán: $e');
+      }
+    }
   }
 
-  /// Switches active tab in seller orders
-  void switchTab(String newTab) {
-    if (currentTab == newTab) return;
+  /// Switches active tab in seller orders and always fetches fresh server data
+  void switchTab(String newTab, {bool forceRefresh = true}) {
+    if (currentTab == newTab && !forceRefresh) return;
     currentTab = newTab;
     notifyListeners();
-    loadSellerOrders(tab: newTab);
+    loadSellerOrders(tab: newTab, refresh: true);
   }
 
   /// Loads full details of a specific seller order
@@ -113,7 +170,8 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     }
   }
 
-  /// Transitions order from PREPARING (or legacy PAID/CONFIRMED) -> SHIPPING (M-SL-07)
+  /// Transitions order from PREPARING -> SHIPPING (M-SL-07).
+  /// Immediately removes the order from the PREPARING tab list and refreshes fresh server state.
   Future<OrderModel?> shipOrder(
     int orderId, {
     String? carrierName,
@@ -133,7 +191,7 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
         shippingNote: shippingNote,
       );
       selectedOrder = updated;
-      if (_isPreparingTab(currentTab)) {
+      if (!matchesTab(updated, currentTab)) {
         _removeOrderFromList(orderId);
       } else {
         _updateOrderInList(updated);
@@ -141,6 +199,9 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
       onSellerMetricsChanged?.call();
       isActionLoading = false;
       notifyListeners();
+
+      // Re-sync active tab cleanly with backend after immediate local removal
+      await loadSellerOrders(tab: currentTab, refresh: true, silent: true);
       return updated;
     } catch (e) {
       isActionLoading = false;
@@ -161,7 +222,11 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
       if (selectedOrder != null && selectedOrder!.id == orderId) {
         selectedOrder = updated;
       }
-      _updateOrderInList(updated);
+      if (!matchesTab(updated, currentTab)) {
+        _removeOrderFromList(orderId);
+      } else {
+        _updateOrderInList(updated);
+      }
       if (updated.isDelivered) {
         onSellerMetricsChanged?.call();
       }
@@ -183,7 +248,7 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     try {
       final updated = await repository.markOrderDelivered(orderId);
       selectedOrder = updated;
-      if (currentTab == 'SHIPPING' || currentTab == 'SHIPPED') {
+      if (!matchesTab(updated, currentTab)) {
         _removeOrderFromList(orderId);
       } else {
         _updateOrderInList(updated);
@@ -215,7 +280,7 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
         cancelReason: cancelReason,
       );
       selectedOrder = updated;
-      if (_isPreparingTab(currentTab)) {
+      if (!matchesTab(updated, currentTab)) {
         _removeOrderFromList(orderId);
       } else {
         _updateOrderInList(updated);
@@ -249,7 +314,11 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
         reason: reason,
       );
       selectedOrder = updated;
-      _updateOrderInList(updated);
+      if (!matchesTab(updated, currentTab)) {
+        _removeOrderFromList(orderId);
+      } else {
+        _updateOrderInList(updated);
+      }
       onSellerMetricsChanged?.call();
       isActionLoading = false;
       notifyListeners();
@@ -263,6 +332,11 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
   }
 
   void _updateOrderInList(OrderModel updated) {
+    if (!matchesTab(updated, currentTab)) {
+      _removeOrderFromList(updated.id);
+      return;
+    }
+
     final current = state.data;
     if (current == null) return;
 

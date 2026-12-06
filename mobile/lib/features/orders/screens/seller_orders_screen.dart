@@ -39,7 +39,7 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
   bool _isDisposed = false;
 
   static const List<Map<String, String>> _sellerTabs = [
-    {'key': 'PREPARING,PAID,CONFIRMED', 'label': 'Chuẩn bị hàng'},
+    {'key': 'PREPARING', 'label': 'Chuẩn bị hàng'},
     {'key': 'SHIPPING', 'label': 'Đang giao'},
     {'key': 'DELIVERED', 'label': 'Đã giao'},
     {'key': 'COMPLETED', 'label': 'Hoàn thành'},
@@ -58,7 +58,7 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
         upper == 'CANCELLED,REFUNDED,REFUND_PENDING') {
       return 'CANCELLED,REFUNDED,REFUND_PENDING';
     }
-    return 'PREPARING,PAID,CONFIRMED';
+    return 'PREPARING';
   }
 
   @override
@@ -78,7 +78,9 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) {
         final key = _sellerTabs[_tabController.index]['key']!;
-        ref.read(sellerOrderViewModelProvider).switchTab(key);
+        ref
+            .read(sellerOrderViewModelProvider)
+            .switchTab(key, forceRefresh: true);
       }
     });
 
@@ -253,24 +255,28 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
   }
 
   Widget _buildOrdersList(List<OrderModel> orders, SellerOrderViewModel vm) {
-    if (orders.isEmpty) {
+    final activeTabKey = _sellerTabs[_tabController.index]['key']!;
+    final visibleOrders =
+        orders.where((o) => vm.matchesTab(o, activeTabKey)).toList();
+
+    if (visibleOrders.isEmpty) {
       return RetroEmptyStateView(
         title: 'Không có đơn bán',
         message: 'Tiệm của bạn chưa có đơn bán nào trong mục này.',
         actionLabel: 'Làm mới',
         onAction: () => ref
             .read(sellerOrderViewModelProvider)
-            .loadSellerOrders(refresh: true),
+            .loadSellerOrders(tab: activeTabKey, refresh: true),
       );
     }
 
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(DesignTokens.spaceMd),
-      itemCount: orders.length,
+      itemCount: visibleOrders.length,
       separatorBuilder: (_, _) => const SizedBox(height: DesignTokens.spaceMd),
       itemBuilder: (context, index) {
-        final order = orders[index];
+        final order = visibleOrders[index];
         return _buildSellerOrderCard(order, vm);
       },
     );
@@ -724,7 +730,9 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
                   : () async {
                       final updated = await vm.shipOrder(order.id);
                       if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      final messenger = ScaffoldMessenger.of(context);
+                      messenger.hideCurrentSnackBar();
+                      messenger.showSnackBar(
                         SnackBar(
                           content: Text(
                             updated != null
@@ -732,6 +740,9 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
                                 : (vm.actionErrorMessage ??
                                     'Không thể cập nhật trạng thái vận chuyển.'),
                           ),
+                          showCloseIcon: true,
+                          closeIconColor: Colors.white,
+                          duration: const Duration(seconds: 3),
                         ),
                       );
                     },

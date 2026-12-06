@@ -22,6 +22,7 @@ use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
 use App\Services\Auction\AuctionLifecycleService;
+use App\Services\Order\OrderCancellationService;
 use App\Services\Order\OrderExpirationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -636,6 +637,7 @@ class MockQrPaymentService
                 ->get();
 
             $cancelledOrderIds = [];
+            $cancelledOrders = [];
             $fixedPriceRestoreQtyByProduct = [];
             $cartRestoreEntries = [];
             $auctionOrdersToReopen = [];
@@ -677,6 +679,7 @@ class MockQrPaymentService
                 ]);
 
                 $cancelledOrderIds[] = (int) $order->id;
+                $cancelledOrders[] = $order;
 
                 $isAuctionOrder = ($order->auction_id !== null || strtoupper((string) $order->order_source) === 'AUCTION');
 
@@ -806,6 +809,14 @@ class MockQrPaymentService
                             'is_selected' => true,
                         ]);
                     }
+                }
+            }
+
+            // 5. Prune older duplicate CANCELLED orders for the same buyer_id + product_id, keeping only the latest
+            if (! empty($cancelledOrders)) {
+                $cancellationService = app(OrderCancellationService::class);
+                foreach ($cancelledOrders as $cancelledOrder) {
+                    $cancellationService->pruneOlderDuplicateCancelledOrders($cancelledOrder);
                 }
             }
 

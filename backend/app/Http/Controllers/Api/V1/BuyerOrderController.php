@@ -17,6 +17,7 @@ use App\Services\Order\OrderExpirationService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class BuyerOrderController extends Controller
 {
@@ -46,8 +47,9 @@ class BuyerOrderController extends Controller
             $this->orderExpirationService->expireOrderIfOverdue((int) $overdueOrderId);
         }
 
-        $perPage = (int) $request->query('per_page', 10);
+        $perPage = max(1, min(100, (int) $request->query('per_page', 10)));
         $status = $request->query('status');
+        $normalizedStatus = ! empty($status) ? strtoupper(trim((string) $status)) : null;
 
         $query = Order::query()
             ->where('buyer_id', $buyerId)
@@ -64,14 +66,25 @@ class BuyerOrderController extends Controller
             ])
             ->latest('id');
 
-        if (! empty($status)) {
-            $normalizedStatus = strtoupper(trim((string) $status));
+        if ($normalizedStatus !== null) {
             if ($normalizedStatus === 'DISPUTED') {
                 $query->where('dispute_status', '!=', DisputeStatus::NONE);
             } elseif (in_array($normalizedStatus, ['SHIPPING', 'SHIPPED'], true)) {
                 $query->whereIn('order_status', [OrderStatus::SHIPPING->value, OrderStatus::SHIPPED->value]);
             } elseif ($normalizedStatus !== 'ALL') {
                 $query->where('order_status', $normalizedStatus);
+            }
+        }
+
+        // Deduplicate CANCELLED orders by product_id (keep only the newest by created_at / id per product).
+        // Active statuses (PREPARING, SHIPPING, DELIVERED, COMPLETED, PENDING_PAYMENT, etc.) are never deduplicated.
+        if (
+            $normalizedStatus === null
+            || in_array($normalizedStatus, ['ALL', OrderStatus::CANCELLED->value, 'DISPUTED'], true)
+        ) {
+            $duplicateCancelledOrderIds = $this->findDuplicateCancelledOrderIdsForBuyer((int) $buyerId);
+            if (! empty($duplicateCancelledOrderIds)) {
+                $query->whereNotIn('id', $duplicateCancelledOrderIds);
             }
         }
 
@@ -82,6 +95,61 @@ class BuyerOrderController extends Controller
             OrderResource::collection($orders->items()),
             'Lấy danh sách đơn mua thành công.'
         );
+    }
+
+    /**
+     * Find older duplicate CANCELLED order IDs for a buyer that share the same product_id(s),
+     * keeping only the latest CANCELLED order (ordered by created_at DESC, id DESC) per product.
+     *
+     * @return int[]
+     */
+    protected function findDuplicateCancelledOrderIdsForBuyer(int $buyerId): array
+    {
+        $rows = DB::table('orders')
+            ->join('order_items', 'order_items.order_id', '=', 'orders.id')
+            ->where('orders.buyer_id', $buyerId)
+            ->where('orders.order_status', OrderStatus::CANCELLED->value)
+            ->orderByDesc('orders.created_at')
+            ->orderByDesc('orders.id')
+            ->select(['orders.id as order_id', 'order_items.product_id'])
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $productsByOrderId = [];
+        foreach ($rows as $row) {
+            $orderId = (int) $row->order_id;
+            $productId = (int) $row->product_id;
+            if ($productId <= 0) {
+                continue;
+            }
+            $productsByOrderId[$orderId][$productId] = $productId;
+        }
+
+        $seenProductIds = [];
+        $duplicateOrderIds = [];
+
+        foreach ($productsByOrderId as $orderId => $productIdMap) {
+            $hasUnseenProduct = false;
+            foreach ($productIdMap as $productId) {
+                if (! isset($seenProductIds[$productId])) {
+                    $hasUnseenProduct = true;
+                    break;
+                }
+            }
+
+            if (! $hasUnseenProduct) {
+                $duplicateOrderIds[] = $orderId;
+            } else {
+                foreach ($productIdMap as $productId) {
+                    $seenProductIds[$productId] = true;
+                }
+            }
+        }
+
+        return $duplicateOrderIds;
     }
 
     /**

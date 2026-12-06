@@ -80,6 +80,8 @@ class OrderExpirationService
 
             $this->restoreFixedPriceStock($order, $orderStatus);
 
+            app(OrderCancellationService::class)->pruneOlderDuplicateCancelledOrders($order);
+
             return $order->fresh(['items', 'seller.sellerProfile', 'payments']);
         });
     }
@@ -186,6 +188,8 @@ class OrderExpirationService
 
                     // FIXED_PRICE: Restore stock once with sorted product IDs
                     $this->restoreFixedPriceStock($order, $orderStatus);
+
+                    app(OrderCancellationService::class)->pruneOlderDuplicateCancelledOrders($order);
                 }
 
                 $expiredOrderIds[] = $order->id;
@@ -320,6 +324,8 @@ class OrderExpirationService
             'deep_link_route' => "/seller/products/{$auction->product_id}",
             'is_read' => false,
         ]);
+
+        app(OrderCancellationService::class)->pruneOlderDuplicateCancelledOrders($lockedOrder);
 
         return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'payments']);
     }
