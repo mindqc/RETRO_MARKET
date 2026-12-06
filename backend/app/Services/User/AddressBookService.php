@@ -26,6 +26,8 @@ class AddressBookService
      */
     public function createAddress(User $user, array $data): UserAddress
     {
+        $data = UserAddress::sanitizeAddressParts($data);
+
         return DB::transaction(function () use ($user, $data) {
             User::where('id', $user->id)->lockForUpdate()->first();
 
@@ -69,6 +71,17 @@ class AddressBookService
                     $next->update(['is_default' => true]);
                 } else {
                     $data['is_default'] = true; // Cannot unset default on sole address
+                }
+            }
+
+            $sanitized = UserAddress::sanitizeAddressParts([
+                'province_city' => $data['province_city'] ?? $address->province_city,
+                'district_ward' => $data['district_ward'] ?? $address->district_ward,
+                'street_address' => $data['street_address'] ?? $address->street_address,
+            ]);
+            foreach (['province_city', 'district_ward', 'street_address'] as $field) {
+                if (array_key_exists($field, $data)) {
+                    $data[$field] = $sanitized[$field];
                 }
             }
 

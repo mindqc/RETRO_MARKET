@@ -756,7 +756,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
       await context.push(
         AppRoutes.checkout,
         extra: <String, dynamic>{
-          'source': 'CART',
+          'source': 'AUCTION',
           'productId': auction.productId,
           'quantity': 1,
           'auctionId': auction.id,

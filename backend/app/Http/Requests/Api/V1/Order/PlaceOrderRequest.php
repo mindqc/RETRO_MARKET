@@ -15,7 +15,9 @@ class PlaceOrderRequest extends FormRequest
     {
         return [
             'source' => ['required', 'string', 'in:CART,BUY_NOW,AUCTION,cart,buy_now,auction'],
-            'payment_method' => ['nullable', 'string', 'in:COD,VIETQR,VNPAY,cod,vietqr,vnpay'],
+            'shipping_method' => ['nullable', 'string', 'in:FAST,EXPRESS,fast,express'],
+            'payment_method' => ['nullable', 'string', 'in:COD,VIETQR,BANK_TRANSFER,VNPAY,cod,vietqr,bank_transfer,vnpay'],
+            'voucher_code' => ['nullable', 'string', 'max:50'],
             'product_id' => ['required_if:source,BUY_NOW,buy_now', 'nullable', 'integer', 'exists:products,id'],
             'auction_id' => ['required_if:source,AUCTION,auction', 'nullable', 'integer', 'exists:auctions,id'],
             'quantity' => ['nullable', 'integer', 'min:1'],
@@ -33,7 +35,8 @@ class PlaceOrderRequest extends FormRequest
         return [
             'source.required' => 'Vui lòng xác định nguồn mua hàng (CART, BUY_NOW hoặc AUCTION).',
             'source.in' => 'Nguồn mua hàng không hợp lệ (chỉ chấp nhận CART, BUY_NOW hoặc AUCTION).',
-            'payment_method.in' => 'Phương thức thanh toán không hợp lệ (chỉ chấp nhận COD, VIETQR hoặc VNPAY).',
+            'shipping_method.in' => 'Phương thức vận chuyển không hợp lệ (chỉ chấp nhận FAST hoặc EXPRESS).',
+            'payment_method.in' => 'Phương thức thanh toán không hợp lệ (chỉ chấp nhận VNPAY, BANK_TRANSFER, VIETQR hoặc COD).',
             'product_id.required_if' => 'Vui lòng chọn sản phẩm khi mua ngay.',
             'product_id.exists' => 'Sản phẩm đã chọn không tồn tại.',
             'auction_id.required_if' => 'Vui lòng chọn phiên đấu giá để tạo đơn hàng.',

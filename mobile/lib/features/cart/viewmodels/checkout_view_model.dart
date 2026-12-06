@@ -24,16 +24,32 @@ class _OutOfStockConflictPayload {
   });
 }
 
-/// ViewModel managing Order Checkout preview, address resolution, payment method (VIETQR/COD), and order creation (DEC-04 / M-OR-01).
+/// ViewModel managing Order Checkout preview, address resolution, shipping method (FAST/EXPRESS),
+/// Izi Voucher (IZI30K/FREESHIP), payment method (VNPAY/BANK_TRANSFER/COD), and order creation.
 class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
-  static const String paymentMethodVietQr = 'VIETQR';
+  static const String shippingMethodFast = 'FAST';
+  static const String shippingMethodExpress = 'EXPRESS';
+  static const double shippingFeeFast = 25000.0;
+  static const double shippingFeeExpress = 55000.0;
+
+  static const String paymentMethodVnPay = 'VNPAY';
+  static const String paymentMethodBankTransfer = 'BANK_TRANSFER';
   static const String paymentMethodCod = 'COD';
+  // Legacy alias kept for compatibility
+  static const String paymentMethodVietQr = 'BANK_TRANSFER';
+
+  static const String voucherIzi30k = 'IZI30K';
+  static const String voucherFreeShip = 'FREESHIP';
+  static const double voucherIzi30kAmount = 30000.0;
 
   final CartCheckoutRepository repository;
 
   UserAddressModel? selectedAddress;
   String? orderNote;
-  String _selectedPaymentMethod = paymentMethodVietQr;
+  String _selectedShippingMethod = shippingMethodFast;
+  String _selectedPaymentMethod = paymentMethodVnPay;
+  String? _appliedVoucherCode;
+  String? _voucherErrorMessage;
   bool isSubmittingOrder = false;
   String? _submitErrorMessage;
 
@@ -60,20 +76,143 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
   String? get errorMessage => _submitErrorMessage ?? super.errorMessage;
 
   String get idempotencyKey => _idempotencyKey;
+  String get selectedShippingMethod => _selectedShippingMethod;
   String get selectedPaymentMethod => _selectedPaymentMethod;
+  String? get appliedVoucherCode => _appliedVoucherCode;
+  String? get voucherErrorMessage => _voucherErrorMessage;
   bool get isCodSelected => _selectedPaymentMethod == paymentMethodCod;
   bool get isOutOfStockConflict => _isOutOfStockConflict;
   String? get outOfStockConflictMessage => _outOfStockConflictMessage;
   List<int> get outOfStockProductIds => _outOfStockProductIds;
 
+  double get shippingFeePerOrder =>
+      _selectedShippingMethod == shippingMethodExpress
+          ? shippingFeeExpress
+          : shippingFeeFast;
+
+  int get _activeOrderGroupCount {
+    final groupsCount = state.data?.orderGroups.length ?? 0;
+    return groupsCount > 0 ? groupsCount : 1;
+  }
+
+  /// Dynamic shipping fee across all seller groups.
+  double get effectiveShippingFee {
+    final preview = state.data;
+    if (preview == null) return shippingFeePerOrder;
+    return shippingFeePerOrder * _activeOrderGroupCount;
+  }
+
+  /// Dynamic voucher discount amount matching backend CheckoutService::calculateOrderFinancials.
+  double get effectiveDiscountAmount {
+    final preview = state.data;
+    if (preview == null || _appliedVoucherCode == null) return 0.0;
+    final grossBeforeDiscount =
+        preview.totalItemSubtotal +
+        effectiveShippingFee +
+        preview.totalBuyerProtectionFee;
+    if (grossBeforeDiscount <= 0) return 0.0;
+
+    if (_appliedVoucherCode == voucherFreeShip) {
+      return effectiveShippingFee.clamp(0.0, grossBeforeDiscount);
+    }
+    if (_appliedVoucherCode == voucherIzi30k) {
+      return voucherIzi30kAmount.clamp(0.0, grossBeforeDiscount);
+    }
+    return 0.0;
+  }
+
+  /// Dynamic grand total always aligned with shipping selection & applied voucher.
+  double get effectiveGrandTotal {
+    final preview = state.data;
+    if (preview == null) return 0.0;
+    final gross =
+        preview.totalItemSubtotal +
+        effectiveShippingFee +
+        preview.totalBuyerProtectionFee;
+    final total = gross - effectiveDiscountAmount;
+    return total > 0 ? total : 0.0;
+  }
+
+  void selectShippingMethod(String method) {
+    final normalized = method.trim().toUpperCase() == shippingMethodExpress
+        ? shippingMethodExpress
+        : shippingMethodFast;
+    if (_selectedShippingMethod == normalized) return;
+    _selectedShippingMethod = normalized;
+    resetIdempotencyKey();
+    _syncPreviewFinancialsLocally();
+    notifyListeners();
+  }
+
   void selectPaymentMethod(String method) {
-    final normalized = method.trim().toUpperCase() == paymentMethodCod
-        ? paymentMethodCod
-        : paymentMethodVietQr;
+    final upper = method.trim().toUpperCase();
+    final String normalized;
+    if (upper == paymentMethodCod) {
+      normalized = paymentMethodCod;
+    } else if (upper == paymentMethodBankTransfer || upper == 'VIETQR') {
+      normalized = paymentMethodBankTransfer;
+    } else {
+      normalized = paymentMethodVnPay;
+    }
     if (_selectedPaymentMethod == normalized) return;
     _selectedPaymentMethod = normalized;
     resetIdempotencyKey();
     notifyListeners();
+  }
+
+  /// Validates and applies demo Izi Voucher (case-insensitive: IZI30K or FREESHIP).
+  bool applyVoucher(String rawCode) {
+    final normalized = rawCode.trim().toUpperCase();
+    if (normalized.isEmpty) {
+      _appliedVoucherCode = null;
+      _voucherErrorMessage = 'Vui lòng nhập mã Izi Voucher.';
+      _syncPreviewFinancialsLocally();
+      notifyListeners();
+      return false;
+    }
+
+    if (normalized != voucherIzi30k && normalized != voucherFreeShip) {
+      _voucherErrorMessage =
+          'Mã "$normalized" không hợp lệ. Thử IZI30K hoặc FREESHIP.';
+      notifyListeners();
+      return false;
+    }
+
+    _appliedVoucherCode = normalized;
+    _voucherErrorMessage = null;
+    resetIdempotencyKey();
+    _syncPreviewFinancialsLocally();
+    notifyListeners();
+    return true;
+  }
+
+  void clearVoucher() {
+    if (_appliedVoucherCode == null && _voucherErrorMessage == null) return;
+    _appliedVoucherCode = null;
+    _voucherErrorMessage = null;
+    resetIdempotencyKey();
+    _syncPreviewFinancialsLocally();
+    notifyListeners();
+  }
+
+  void clearVoucherError() {
+    if (_voucherErrorMessage == null) return;
+    _voucherErrorMessage = null;
+    notifyListeners();
+  }
+
+  void _syncPreviewFinancialsLocally() {
+    final preview = state.data;
+    if (preview == null) return;
+    final updated = preview.copyWith(
+      shippingMethod: _selectedShippingMethod,
+      voucherCode: _appliedVoucherCode,
+      clearVoucherCode: _appliedVoucherCode == null,
+      totalShippingFee: effectiveShippingFee,
+      totalDiscountAmount: effectiveDiscountAmount,
+      grandTotalAmount: effectiveGrandTotal,
+    );
+    setSuccess(updated);
   }
 
   static String _generateIdempotencyKey() {
@@ -100,22 +239,22 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     required String source,
     List<int>? cartItemIds,
     int? productId,
+    int? auctionId,
     int? quantity,
   }) {
     final normalizedSource = source.trim().toUpperCase();
     final sortedIds = List<int>.from(cartItemIds ?? const [])..sort();
-    return '$normalizedSource|${sortedIds.join(",")}|${productId ?? ""}|${quantity ?? ""}';
+    return '$normalizedSource|${sortedIds.join(",")}|${productId ?? ""}|${auctionId ?? ""}|${quantity ?? ""}';
   }
 
-  /// Checks whether the checkout preview has valid order groups, items, and grand total.
+  /// Checks whether the checkout preview has valid order groups and items.
   bool get isCheckoutValid {
     final preview = state.data;
     if (preview == null) return false;
     if (preview.orderGroups.isEmpty) return false;
     if (preview.itemsCount <= 0) return false;
     if (preview.orderGroups.every((g) => g.items.isEmpty)) return false;
-    if (preview.grandTotalAmount <= 0) return false;
-    return true;
+    return effectiveGrandTotal >= 0;
   }
 
   /// Loads checkout breakdown from POST /api/v1/checkout/preview
@@ -123,6 +262,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     required String source,
     List<int>? cartItemIds,
     int? productId,
+    int? auctionId,
     int? quantity,
     int? addressId,
     bool refreshAddressFromServer = false,
@@ -134,6 +274,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       source: source,
       cartItemIds: cartItemIds,
       productId: productId,
+      auctionId: auctionId,
       quantity: quantity,
     );
     if (_checkoutContextSignature != null &&
@@ -146,7 +287,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     _effectiveOrderSource = source.trim().toUpperCase();
     _cartItemIds = cartItemIds;
     _productId = productId;
-    _auctionId = null;
+    _auctionId = auctionId;
     _quantity = quantity;
 
     final int? effectiveAddressId = refreshAddressFromServer
@@ -159,6 +300,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
           source: source,
           cartItemIds: cartItemIds,
           productId: productId,
+          auctionId: auctionId,
           quantity: quantity,
           addressId: effectiveAddressId,
           refreshAddressFromServer: refreshAddressFromServer,
@@ -180,17 +322,88 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
           preview.orderGroups.every((group) => group.items.isEmpty),
       emptyMessage: 'Không có sản phẩm nào để thanh toán.',
     );
+
+    if (state.data != null) {
+      _syncPreviewFinancialsLocally();
+    }
   }
 
   Future<CheckoutPreviewModel> _resolveCheckoutPreview({
     required String source,
     List<int>? cartItemIds,
     int? productId,
+    int? auctionId,
     int? quantity,
     int? addressId,
     required bool refreshAddressFromServer,
   }) async {
     final normalizedSource = source.trim().toUpperCase();
+
+    // Direct won-auction checkout with explicit auctionId
+    if ((normalizedSource == 'AUCTION' ||
+            (auctionId != null && auctionId > 0)) &&
+        (cartItemIds == null || cartItemIds.isEmpty)) {
+      if (auctionId != null && auctionId > 0) {
+        try {
+          _effectiveOrderSource = 'AUCTION';
+          _auctionId = auctionId;
+          final auctionPreview = await repository.previewCheckout(
+            source: 'AUCTION',
+            auctionId: auctionId,
+            addressId: addressId,
+            shippingMethod: _selectedShippingMethod,
+            paymentMethod: _selectedPaymentMethod,
+            voucherCode: _appliedVoucherCode,
+            note: orderNote,
+          );
+          // Mark items as won-auction items for consistent badge rendering
+          final taggedGroups = auctionPreview.orderGroups
+              .map(
+                (group) => CheckoutOrderGroupPreviewModel(
+                  sellerId: group.sellerId,
+                  shopName: group.shopName,
+                  shopSlug: group.shopSlug,
+                  avatarUrl: group.avatarUrl,
+                  trustScore: group.trustScore,
+                  items: group.items
+                      .map(
+                        (item) => item.copyWith(
+                          isAuctionItem: true,
+                          auctionId: item.auctionId ?? auctionId,
+                        ),
+                      )
+                      .toList(),
+                  itemSubtotal: group.itemSubtotal,
+                  shippingMethod: group.shippingMethod,
+                  shippingFee: group.shippingFee,
+                  voucherCode: group.voucherCode,
+                  discountAmount: group.discountAmount,
+                  protectionFeeRate: group.protectionFeeRate,
+                  protectionFixedFee: group.protectionFixedFee,
+                  buyerProtectionFee: group.buyerProtectionFee,
+                  totalAmount: group.totalAmount,
+                  sellerNetAmount: group.sellerNetAmount,
+                ),
+              )
+              .toList();
+          return auctionPreview.copyWith(orderGroups: taggedGroups);
+        } catch (_) {
+          // Fallback to cart lookup below
+          final cart = await repository.fetchCart();
+          final fallback = await _buildAuctionPreviewFromCart(
+            cart: cart,
+            targetProductId: productId,
+            targetAuctionId: auctionId,
+            addressId: addressId,
+            refreshAddressFromServer: refreshAddressFromServer,
+          );
+          if (fallback != null) {
+            return fallback;
+          }
+          rethrow;
+        }
+      }
+    }
 
     if (normalizedSource == 'BUY_NOW') {
       _effectiveOrderSource = 'BUY_NOW';
@@ -200,6 +413,10 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
         productId: productId,
         quantity: quantity,
         addressId: addressId,
+        shippingMethod: _selectedShippingMethod,
+        paymentMethod: _selectedPaymentMethod,
+        voucherCode: _appliedVoucherCode,
+        note: orderNote,
       );
     }
 
@@ -214,6 +431,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       final auctionPreview = await _buildAuctionPreviewFromCart(
         cart: cart,
         targetProductId: productId,
+        targetAuctionId: auctionId,
         addressId: addressId,
         refreshAddressFromServer: refreshAddressFromServer,
       );
@@ -241,6 +459,10 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
         source: 'CART',
         cartItemIds: positiveIds.isNotEmpty ? positiveIds : null,
         addressId: addressId,
+        shippingMethod: _selectedShippingMethod,
+        paymentMethod: _selectedPaymentMethod,
+        voucherCode: _appliedVoucherCode,
+        note: orderNote,
       );
 
       if (negativeIds.isNotEmpty) {
@@ -265,6 +487,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       final auctionPreview = await _buildAuctionPreviewFromCart(
         cart: cart,
         targetProductId: productId,
+        targetAuctionId: auctionId,
         targetNegativeCartIds: negativeIds.isNotEmpty ? negativeIds : null,
         addressId: addressId,
         refreshAddressFromServer: refreshAddressFromServer,
@@ -279,6 +502,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
   List<CheckoutOrderGroupPreviewModel> _extractAuctionOrderGroups({
     required CartModel cart,
     int? targetProductId,
+    int? targetAuctionId,
     List<int>? targetNegativeCartIds,
   }) {
     final Set<int>? negativeIdSet =
@@ -290,6 +514,9 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     for (final CartSellerGroupModel group in cart.sellerGroups) {
       final matchedItems = group.items.where((CartItemModel item) {
         if (!item.isAuctionItem || item.isSoldOut) return false;
+        if (targetAuctionId != null && targetAuctionId > 0) {
+          return item.auctionId == targetAuctionId;
+        }
         if (targetProductId != null && targetProductId > 0) {
           return item.productId == targetProductId;
         }
@@ -311,7 +538,8 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       const double fixedFee = 7000.0;
       final double protectionFee =
           (itemSubtotal * feeRate + fixedFee).roundToDouble();
-      final double groupTotal = itemSubtotal + protectionFee;
+      final double shipFee = shippingFeePerOrder;
+      final double groupTotal = itemSubtotal + shipFee + protectionFee;
 
       groups.add(
         CheckoutOrderGroupPreviewModel(
@@ -322,7 +550,8 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
           trustScore: group.trustScore,
           items: matchedItems,
           itemSubtotal: itemSubtotal,
-          shippingFee: 0.0,
+          shippingMethod: _selectedShippingMethod,
+          shippingFee: shipFee,
           protectionFeeRate: feeRate,
           protectionFixedFee: fixedFee,
           buyerProtectionFee: protectionFee,
@@ -338,6 +567,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
   Future<CheckoutPreviewModel?> _buildAuctionPreviewFromCart({
     required CartModel cart,
     int? targetProductId,
+    int? targetAuctionId,
     List<int>? targetNegativeCartIds,
     int? addressId,
     required bool refreshAddressFromServer,
@@ -345,6 +575,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     final groups = _extractAuctionOrderGroups(
       cart: cart,
       targetProductId: targetProductId,
+      targetAuctionId: targetAuctionId,
       targetNegativeCartIds: targetNegativeCartIds,
     );
     if (groups.isEmpty) return null;
@@ -357,7 +588,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       _auctionId = allItems.first.auctionId;
     } else {
       _effectiveOrderSource = 'CART';
-      _auctionId = null;
+      _auctionId = targetAuctionId;
     }
 
     final UserAddressModel? resolvedAddress =
@@ -390,6 +621,8 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
 
     return CheckoutPreviewModel(
       source: _effectiveOrderSource,
+      shippingMethod: _selectedShippingMethod,
+      voucherCode: _appliedVoucherCode,
       shippingAddress: resolvedAddress,
       orderGroups: groups,
       sellersCount: groups.length,
@@ -397,6 +630,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       totalItemSubtotal: totalSubtotal,
       totalShippingFee: totalShipping,
       totalBuyerProtectionFee: totalProtectionFee,
+      totalDiscountAmount: 0.0,
       grandTotalAmount: grandTotal,
     );
   }
@@ -441,17 +675,16 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     );
   }
 
-  /// Updates delivery address and refreshes cost preview
+  /// Updates delivery address immediately on UI and resets idempotency key.
   void updateShippingAddress(UserAddressModel address) {
     selectedAddress = address;
-    notifyListeners();
-    loadCheckoutPreview(
-      source: _source,
-      cartItemIds: _cartItemIds,
-      productId: _productId,
-      quantity: _quantity,
-      addressId: address.id,
-    );
+    resetIdempotencyKey();
+    final preview = state.data;
+    if (preview != null) {
+      setSuccess(preview.copyWith(shippingAddress: address));
+    } else {
+      notifyListeners();
+    }
   }
 
   String _extractErrorMessage(Object error) {
@@ -526,7 +759,7 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
     return null;
   }
 
-  /// Places the order and returns the Payment session (M-PM-01)
+  /// Places the order and returns the Payment session.
   Future<PaymentSessionModel?> placeOrder({String? idempotencyKey}) async {
     if (isSubmittingOrder) {
       return null;
@@ -541,12 +774,6 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
         preview.itemsCount <= 0 ||
         preview.orderGroups.every((group) => group.items.isEmpty)) {
       _submitErrorMessage = 'Không có sản phẩm hợp lệ để đặt hàng.';
-      notifyListeners();
-      return null;
-    }
-
-    if (preview.grandTotalAmount <= 0) {
-      _submitErrorMessage = 'Tổng thanh toán không hợp lệ.';
       notifyListeners();
       return null;
     }
@@ -576,7 +803,9 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
         auctionId: _auctionId,
         quantity: _quantity,
         shippingAddressId: selectedAddress!.id,
+        shippingMethod: _selectedShippingMethod,
         paymentMethod: _selectedPaymentMethod,
+        voucherCode: _appliedVoucherCode,
         note: orderNote,
         idempotencyKey: effectiveIdempotencyKey,
       );
@@ -595,6 +824,18 @@ class CheckoutViewModel extends BaseViewModel<CheckoutPreviewModel> {
       } else {
         _submitErrorMessage = 'Lỗi khi đặt hàng: ${_extractErrorMessage(e)}';
       }
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Confirms simulated VN-Pay / Bank Transfer payment from the quick-pay BottomSheet.
+  Future<PaymentSessionModel?> confirmQuickPayment(int paymentId) async {
+    try {
+      return await repository.simulatePaymentSuccess(paymentId);
+    } catch (e) {
+      _submitErrorMessage =
+          'Không thể xác nhận thanh toán: ${_extractErrorMessage(e)}';
       notifyListeners();
       return null;
     }

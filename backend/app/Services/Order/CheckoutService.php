@@ -36,12 +36,130 @@ use Illuminate\Validation\ValidationException;
 
 class CheckoutService
 {
+    public const SHIPPING_METHOD_FAST = 'FAST';
+
+    public const SHIPPING_METHOD_EXPRESS = 'EXPRESS';
+
+    public const SHIPPING_FEE_FAST = 25000.00;
+
+    public const SHIPPING_FEE_EXPRESS = 55000.00;
+
+    public const VOUCHER_IZI30K = 'IZI30K';
+
+    public const VOUCHER_FREESHIP = 'FREESHIP';
+
+    public const VOUCHER_IZI30K_AMOUNT = 30000.00;
+
     public function __construct(
         protected PlatformConfigService $platformConfig
     ) {}
 
     /**
-     * Preview checkout breakdown enforcing DEC-04 Buyer Protection Fee calculation (M-OR-01).
+     * Resolve and normalize shipping method (defaults to FAST).
+     */
+    protected function resolveShippingMethod(?string $raw): string
+    {
+        $normalized = strtoupper(trim((string) ($raw ?? '')));
+
+        return $normalized === self::SHIPPING_METHOD_EXPRESS
+            ? self::SHIPPING_METHOD_EXPRESS
+            : self::SHIPPING_METHOD_FAST;
+    }
+
+    /**
+     * Resolve fixed shipping fee by shipping method.
+     */
+    protected function resolveShippingFee(string $shippingMethod): float
+    {
+        return $shippingMethod === self::SHIPPING_METHOD_EXPRESS
+            ? self::SHIPPING_FEE_EXPRESS
+            : self::SHIPPING_FEE_FAST;
+    }
+
+    /**
+     * Resolve and normalize payment method (VNPAY, BANK_TRANSFER, VIETQR, COD).
+     */
+    protected function resolvePaymentMethod(?string $raw): string
+    {
+        $normalized = strtoupper(trim((string) ($raw ?? 'VIETQR')));
+        if (! in_array($normalized, ['COD', 'VIETQR', 'BANK_TRANSFER', 'VNPAY'], true)) {
+            return 'VIETQR';
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Resolve and validate optional demo voucher code (case-insensitive: IZI30K, FREESHIP).
+     *
+     * @throws ValidationException
+     */
+    protected function resolveVoucherCode(?string $raw): ?string
+    {
+        $normalized = strtoupper(trim((string) ($raw ?? '')));
+        if ($normalized === '') {
+            return null;
+        }
+
+        if (! in_array($normalized, [self::VOUCHER_IZI30K, self::VOUCHER_FREESHIP], true)) {
+            throw ValidationException::withMessages([
+                'voucher_code' => ['Mã ưu đãi không hợp lệ. Vui lòng thử mã IZI30K hoặc FREESHIP.'],
+            ]);
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Compute order-level shipping fee, discount amount, and final total amount.
+     *
+     * @return array{
+     *     item_subtotal: float,
+     *     shipping_fee: float,
+     *     protection_fee_rate: float,
+     *     protection_fixed_fee: float,
+     *     buyer_protection_fee: float,
+     *     discount_amount: float,
+     *     total_amount: float,
+     *     seller_net_amount: float
+     * }
+     */
+    protected function calculateOrderFinancials(
+        float $itemSubtotal,
+        float $shippingFee,
+        ?string $voucherCode,
+        float &$remainingOrderVoucherBudget
+    ): array {
+        $fees = $this->platformConfig->calculateBuyerProtectionFee($itemSubtotal);
+        $subtotal = round((float) $fees['item_subtotal'], 2);
+        $protectionFee = round((float) $fees['buyer_protection_fee'], 2);
+        $cleanShippingFee = round(max(0.0, $shippingFee), 2);
+        $grossBeforeDiscount = round($subtotal + $cleanShippingFee + $protectionFee, 2);
+
+        $discountAmount = 0.0;
+        if ($voucherCode === self::VOUCHER_FREESHIP) {
+            $discountAmount = round(min($cleanShippingFee, $grossBeforeDiscount), 2);
+        } elseif ($voucherCode === self::VOUCHER_IZI30K) {
+            $discountAmount = round(min($remainingOrderVoucherBudget, $grossBeforeDiscount), 2);
+            $remainingOrderVoucherBudget = round(max(0.0, $remainingOrderVoucherBudget - $discountAmount), 2);
+        }
+
+        $totalAmount = round(max(0.0, $grossBeforeDiscount - $discountAmount), 2);
+
+        return [
+            'item_subtotal' => $subtotal,
+            'shipping_fee' => $cleanShippingFee,
+            'protection_fee_rate' => (float) $fees['protection_fee_rate'],
+            'protection_fixed_fee' => (float) $fees['protection_fixed_fee'],
+            'buyer_protection_fee' => $protectionFee,
+            'discount_amount' => $discountAmount,
+            'total_amount' => $totalAmount,
+            'seller_net_amount' => round((float) $fees['seller_net_amount'], 2),
+        ];
+    }
+
+    /**
+     * Preview checkout breakdown enforcing DEC-04 Buyer Protection Fee, shipping fee, and demo voucher calculation (M-OR-01).
      * Never trusts client-provided prices or fee totals (NFR-SEC-03).
      *
      * @throws ValidationException
@@ -52,6 +170,13 @@ class CheckoutService
     public function previewCheckout(User $buyer, array $payload): array
     {
         $source = strtoupper($payload['source'] ?? 'CART');
+        $shippingMethod = $this->resolveShippingMethod($payload['shipping_method'] ?? null);
+        $shippingFeePerOrder = $this->resolveShippingFee($shippingMethod);
+        $paymentMethod = $this->resolvePaymentMethod($payload['payment_method'] ?? null);
+        $voucherCode = $this->resolveVoucherCode($payload['voucher_code'] ?? null);
+        $note = isset($payload['note']) && trim((string) $payload['note']) !== ''
+            ? trim((string) $payload['note'])
+            : null;
 
         // 1. Resolve Address (supports both address_id and shipping_address_id)
         $addressId = $payload['address_id'] ?? $payload['shipping_address_id'] ?? null;
@@ -68,7 +193,34 @@ class CheckoutService
 
         // 2. Resolve Items
         $itemsToCheckout = [];
-        if ($source === 'BUY_NOW') {
+        if ($source === 'AUCTION') {
+            $auctionId = (int) ($payload['auction_id'] ?? 0);
+            $auction = Auction::with(['product.primaryImage', 'product.seller.profile', 'product.seller.sellerProfile'])
+                ->findOrFail($auctionId);
+
+            if ((int) $auction->seller_id === (int) $buyer->id) {
+                throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
+            }
+            if ((int) $auction->winner_id !== (int) $buyer->id) {
+                throw new RolePermissionDeniedException('Bạn không phải người thắng của phiên đấu giá này.');
+            }
+            $product = $auction->product;
+            if (! $product) {
+                throw new ProductOutOfStockException('Sản phẩm đấu giá không còn tồn tại.');
+            }
+
+            $winningPrice = round(
+                (float) ((float) $auction->current_highest_bid > 0 ? $auction->current_highest_bid : $auction->starting_price),
+                2
+            );
+
+            $itemsToCheckout[] = [
+                'product' => $product,
+                'quantity' => 1,
+                'unit_price' => $winningPrice,
+                'seller_id' => $auction->seller_id,
+            ];
+        } elseif ($source === 'BUY_NOW') {
             $productId = (int) ($payload['product_id'] ?? 0);
             $qty = max(1, (int) ($payload['quantity'] ?? 1));
 
@@ -96,6 +248,7 @@ class CheckoutService
             $itemsToCheckout[] = [
                 'product' => $product,
                 'quantity' => $qty,
+                'unit_price' => (float) $product->price,
                 'seller_id' => $product->seller_id,
             ];
         } else {
@@ -105,7 +258,10 @@ class CheckoutService
                 ->with(['product.primaryImage', 'product.seller.profile', 'product.seller.sellerProfile']);
 
             if (! empty($payload['cart_item_ids']) && is_array($payload['cart_item_ids'])) {
-                $cartQuery->whereIn('id', $payload['cart_item_ids']);
+                $positiveIds = array_values(array_filter(array_map('intval', $payload['cart_item_ids']), static fn (int $id): bool => $id > 0));
+                if (! empty($positiveIds)) {
+                    $cartQuery->whereIn('id', $positiveIds);
+                }
             } else {
                 $cartQuery->where('is_selected', true);
             }
@@ -145,17 +301,21 @@ class CheckoutService
                 $itemsToCheckout[] = [
                     'product' => $p,
                     'quantity' => $ci->quantity,
+                    'unit_price' => (float) $p->price,
                     'seller_id' => $p->seller_id,
                 ];
             }
         }
 
-        // 3. Group by Seller (BR-OR-01) & Calculate DEC-04 Fees
+        // 3. Group by Seller (BR-OR-01) & Calculate Shipping + DEC-04 Fees + Voucher Discounts
         $sellerGroups = [];
         $grandSubtotal = 0.0;
+        $grandShippingFee = 0.0;
         $grandProtectionFee = 0.0;
+        $grandDiscountAmount = 0.0;
         $grandTotal = 0.0;
         $totalItemsCount = 0;
+        $remainingVoucherBudget = $voucherCode === self::VOUCHER_IZI30K ? self::VOUCHER_IZI30K_AMOUNT : 0.0;
 
         $bySeller = [];
         foreach ($itemsToCheckout as $item) {
@@ -170,7 +330,8 @@ class CheckoutService
             foreach ($sellerItems as $si) {
                 $p = $si['product'];
                 $qty = $si['quantity'];
-                $lineTotal = round((float) $p->price * $qty, 2);
+                $unitPrice = (float) ($si['unit_price'] ?? $p->price);
+                $lineTotal = round($unitPrice * $qty, 2);
                 $itemSubtotal = round($itemSubtotal + $lineTotal, 2);
                 $totalItemsCount += $qty;
 
@@ -179,16 +340,19 @@ class CheckoutService
                     'product_code' => $p->product_code,
                     'title' => $p->title,
                     'condition' => $p->condition?->value ?? (string) $p->condition,
-                    'unit_price' => (float) $p->price,
+                    'unit_price' => $unitPrice,
                     'quantity' => $qty,
                     'line_total' => $lineTotal,
                     'primary_image_url' => $p->primaryImage?->image_url,
                 ];
             }
 
-            $feeBreakdown = $this->platformConfig->calculateBuyerProtectionFee($itemSubtotal);
-            $groupTotal = (float) $feeBreakdown['total_amount'];
-            $groupFee = (float) $feeBreakdown['buyer_protection_fee'];
+            $financials = $this->calculateOrderFinancials(
+                $itemSubtotal,
+                $shippingFeePerOrder,
+                $voucherCode,
+                $remainingVoucherBudget
+            );
 
             $sellerGroups[] = [
                 'seller' => [
@@ -199,22 +363,32 @@ class CheckoutService
                     'trust_score' => (float) ($seller->sellerProfile?->trust_score ?? 100.0),
                 ],
                 'items' => $formattedItems,
-                'item_subtotal' => (float) $feeBreakdown['item_subtotal'],
-                'shipping_fee' => (float) $feeBreakdown['shipping_fee'],
-                'protection_fee_rate' => (float) $feeBreakdown['protection_fee_rate'],
-                'protection_fixed_fee' => (float) $feeBreakdown['protection_fixed_fee'],
-                'buyer_protection_fee' => $groupFee,
-                'total_amount' => $groupTotal,
-                'seller_net_amount' => (float) $feeBreakdown['seller_net_amount'],
+                'subtotal' => $financials['item_subtotal'],
+                'item_subtotal' => $financials['item_subtotal'],
+                'shipping_method' => $shippingMethod,
+                'shipping_fee' => $financials['shipping_fee'],
+                'voucher_code' => $voucherCode,
+                'discount_amount' => $financials['discount_amount'],
+                'protection_fee_rate' => $financials['protection_fee_rate'],
+                'protection_fixed_fee' => $financials['protection_fixed_fee'],
+                'buyer_protection_fee' => $financials['buyer_protection_fee'],
+                'total_amount' => $financials['total_amount'],
+                'seller_net_amount' => $financials['seller_net_amount'],
             ];
 
-            $grandSubtotal = round($grandSubtotal + $itemSubtotal, 2);
-            $grandProtectionFee = round($grandProtectionFee + $groupFee, 2);
-            $grandTotal = round($grandTotal + $groupTotal, 2);
+            $grandSubtotal = round($grandSubtotal + $financials['item_subtotal'], 2);
+            $grandShippingFee = round($grandShippingFee + $financials['shipping_fee'], 2);
+            $grandProtectionFee = round($grandProtectionFee + $financials['buyer_protection_fee'], 2);
+            $grandDiscountAmount = round($grandDiscountAmount + $financials['discount_amount'], 2);
+            $grandTotal = round($grandTotal + $financials['total_amount'], 2);
         }
 
         return [
             'source' => $source,
+            'shipping_method' => $shippingMethod,
+            'payment_method' => $paymentMethod,
+            'voucher_code' => $voucherCode,
+            'note' => $note,
             'shipping_address' => $address ? [
                 'id' => $address->id,
                 'recipient_name' => $address->recipient_name,
@@ -222,15 +396,46 @@ class CheckoutService
                 'province_city' => $address->province_city,
                 'district_ward' => $address->district_ward,
                 'street_address' => $address->street_address,
-                'full_address' => trim("{$address->street_address}, {$address->district_ward}, {$address->province_city}"),
+                'full_address' => $address->full_address,
             ] : null,
+            'shipping_options' => [
+                [
+                    'code' => self::SHIPPING_METHOD_FAST,
+                    'label' => 'Nhanh',
+                    'fee' => self::SHIPPING_FEE_FAST,
+                ],
+                [
+                    'code' => self::SHIPPING_METHOD_EXPRESS,
+                    'label' => 'Hỏa tốc',
+                    'fee' => self::SHIPPING_FEE_EXPRESS,
+                ],
+            ],
+            'available_vouchers' => [
+                [
+                    'code' => self::VOUCHER_IZI30K,
+                    'title' => 'Giảm 30.000đ trực tiếp vào đơn hàng',
+                    'discount_amount' => self::VOUCHER_IZI30K_AMOUNT,
+                ],
+                [
+                    'code' => self::VOUCHER_FREESHIP,
+                    'title' => 'Miễn phí vận chuyển (giảm 100% phí ship)',
+                    'discount_amount' => $shippingFeePerOrder,
+                ],
+            ],
             'seller_groups' => $sellerGroups,
+            'subtotal' => $grandSubtotal,
+            'shipping_fee' => $grandShippingFee,
+            'discount_amount' => $grandDiscountAmount,
+            'total_amount' => $grandTotal,
             'summary' => [
                 'sellers_count' => count($sellerGroups),
                 'items_count' => $totalItemsCount,
+                'subtotal' => $grandSubtotal,
                 'item_subtotal' => $grandSubtotal,
-                'shipping_fee' => 0.0,
+                'shipping_fee' => $grandShippingFee,
                 'buyer_protection_fee' => $grandProtectionFee,
+                'discount_amount' => $grandDiscountAmount,
+                'total_amount' => $grandTotal,
                 'grand_total' => $grandTotal,
             ],
         ];
@@ -326,11 +531,15 @@ class CheckoutService
         return DB::transaction(function () use ($buyer, $payload) {
             $now = now(AuctionLifecycleService::AUCTION_TIMEZONE);
             $source = strtoupper((string) ($payload['source'] ?? 'CART'));
-            $paymentMethod = strtoupper(trim((string) ($payload['payment_method'] ?? 'VIETQR')));
-            if (! in_array($paymentMethod, ['COD', 'VIETQR', 'VNPAY'], true)) {
-                $paymentMethod = 'VIETQR';
-            }
+            $shippingMethod = $this->resolveShippingMethod($payload['shipping_method'] ?? null);
+            $shippingFeePerOrder = $this->resolveShippingFee($shippingMethod);
+            $paymentMethod = $this->resolvePaymentMethod($payload['payment_method'] ?? null);
+            $voucherCode = $this->resolveVoucherCode($payload['voucher_code'] ?? null);
+            $note = isset($payload['note']) && trim((string) $payload['note']) !== ''
+                ? trim((string) $payload['note'])
+                : null;
             $isCod = ($paymentMethod === 'COD');
+            $remainingVoucherBudget = $voucherCode === self::VOUCHER_IZI30K ? self::VOUCHER_IZI30K_AMOUNT : 0.0;
 
             // 1. Validate & Snapshot Shipping Address (BR-OR-02, supports both address_id and shipping_address_id)
             $addressId = $payload['address_id'] ?? $payload['shipping_address_id'] ?? null;
@@ -361,7 +570,7 @@ class CheckoutService
                 'province_city' => $address->province_city,
                 'district_ward' => $address->district_ward,
                 'street_address' => $address->street_address,
-                'full_address' => trim("{$address->street_address}, {$address->district_ward}, {$address->province_city}"),
+                'full_address' => $address->full_address,
             ];
 
             // 2. Gather Requested Items (Fixed-Price products and/or won Auctions)
@@ -577,7 +786,12 @@ class CheckoutService
                         $itemSubtotal = round($itemSubtotal + ((float) $si['product']->price * $si['quantity']), 2);
                     }
 
-                    $fees = $this->platformConfig->calculateBuyerProtectionFee($itemSubtotal);
+                    $financials = $this->calculateOrderFinancials(
+                        $itemSubtotal,
+                        $shippingFeePerOrder,
+                        $voucherCode,
+                        $remainingVoucherBudget
+                    );
                     $orderCode = 'ORD-2026-' . strtoupper(Str::random(8));
 
                     $order = Order::create([
@@ -586,14 +800,18 @@ class CheckoutService
                         'seller_id' => $sellerId,
                         'order_source' => 'FIXED_PRICE',
                         'payment_method' => $paymentMethod,
-                        'item_subtotal' => (float) $fees['item_subtotal'],
-                        'shipping_fee' => 0.00,
-                        'protection_fee_rate_applied' => (float) $fees['protection_fee_rate'],
-                        'protection_fixed_fee_applied' => (float) $fees['protection_fixed_fee'],
-                        'buyer_protection_fee' => (float) $fees['buyer_protection_fee'],
-                        'total_amount' => (float) $fees['total_amount'],
-                        'seller_net_amount' => (float) $fees['seller_net_amount'],
+                        'shipping_method' => $shippingMethod,
+                        'item_subtotal' => $financials['item_subtotal'],
+                        'shipping_fee' => $financials['shipping_fee'],
+                        'voucher_code' => $voucherCode,
+                        'discount_amount' => $financials['discount_amount'],
+                        'protection_fee_rate_applied' => $financials['protection_fee_rate'],
+                        'protection_fixed_fee_applied' => $financials['protection_fixed_fee'],
+                        'buyer_protection_fee' => $financials['buyer_protection_fee'],
+                        'total_amount' => $financials['total_amount'],
+                        'seller_net_amount' => $financials['seller_net_amount'],
                         'shipping_address_snapshot' => $shippingSnapshot,
+                        'note' => $note,
                         'order_status' => $isCod ? OrderStatus::PREPARING : OrderStatus::PENDING_PAYMENT,
                         'payment_status' => PaymentStatus::UNPAID,
                         'escrow_status' => EscrowStatus::NONE,
@@ -729,7 +947,12 @@ class CheckoutService
                         (float) ((float) $auction->current_highest_bid > 0 ? $auction->current_highest_bid : $auction->starting_price),
                         2
                     );
-                    $fees = $this->platformConfig->calculateBuyerProtectionFee($winningPrice);
+                    $financials = $this->calculateOrderFinancials(
+                        $winningPrice,
+                        $shippingFeePerOrder,
+                        $voucherCode,
+                        $remainingVoucherBudget
+                    );
                     $orderCode = 'ORD-AUC-' . strtoupper(Str::random(10));
 
                     $order = Order::create([
@@ -738,15 +961,19 @@ class CheckoutService
                         'seller_id' => $auction->seller_id,
                         'order_source' => 'AUCTION',
                         'payment_method' => $paymentMethod,
+                        'shipping_method' => $shippingMethod,
                         'auction_id' => $auction->id,
-                        'item_subtotal' => (float) $fees['item_subtotal'],
-                        'shipping_fee' => 0.00,
-                        'protection_fee_rate_applied' => (float) $fees['protection_fee_rate'],
-                        'protection_fixed_fee_applied' => (float) $fees['protection_fixed_fee'],
-                        'buyer_protection_fee' => (float) $fees['buyer_protection_fee'],
-                        'total_amount' => (float) $fees['total_amount'],
-                        'seller_net_amount' => (float) $fees['seller_net_amount'],
+                        'item_subtotal' => $financials['item_subtotal'],
+                        'shipping_fee' => $financials['shipping_fee'],
+                        'voucher_code' => $voucherCode,
+                        'discount_amount' => $financials['discount_amount'],
+                        'protection_fee_rate_applied' => $financials['protection_fee_rate'],
+                        'protection_fixed_fee_applied' => $financials['protection_fixed_fee'],
+                        'buyer_protection_fee' => $financials['buyer_protection_fee'],
+                        'total_amount' => $financials['total_amount'],
+                        'seller_net_amount' => $financials['seller_net_amount'],
                         'shipping_address_snapshot' => $shippingSnapshot,
+                        'note' => $note,
                         'order_status' => $isCod ? OrderStatus::PREPARING : OrderStatus::PENDING_PAYMENT,
                         'payment_status' => PaymentStatus::UNPAID,
                         'escrow_status' => EscrowStatus::NONE,
@@ -767,9 +994,9 @@ class CheckoutService
                         'condition_snapshot' => $product->condition?->value ?? (string) $product->condition,
                         'defect_info_snapshot' => $product->defect_info ?: 'Không có lỗi',
                         'primary_image_snapshot' => $primaryImageUrl,
-                        'unit_price_snapshot' => (float) $fees['item_subtotal'],
+                        'unit_price_snapshot' => $financials['item_subtotal'],
                         'quantity' => 1,
-                        'line_total' => (float) $fees['item_subtotal'],
+                        'line_total' => $financials['item_subtotal'],
                     ]);
 
                     if (! $isCod) {

@@ -85,14 +85,14 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
 
   Future<void> _openAuctionItemCheckout(CartItemModel item) async {
     if (!mounted) return;
+    final hasAuctionId = item.auctionId != null && item.auctionId! > 0;
     final result = await context.push(
       AppRoutes.checkout,
       extra: <String, dynamic>{
-        'source': 'CART',
+        'source': hasAuctionId ? 'AUCTION' : 'CART',
         'productId': item.productId,
         'quantity': 1,
-        if (item.auctionId != null && item.auctionId! > 0)
-          'auctionId': item.auctionId,
+        if (hasAuctionId) 'auctionId': item.auctionId,
       },
     );
     if (mounted && result != 'OUT_OF_STOCK_REFRESHED') {
@@ -1203,7 +1203,7 @@ class _ShoppingCartScreenState extends ConsumerState<ShoppingCartScreen> {
                       }
                     : null,
                 child: Text(
-                  syncing ? 'Đang xử lý' : 'Mua ($selectedCount)',
+                  syncing ? 'Đang xử lý' : 'Mua hàng ($selectedCount)',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,

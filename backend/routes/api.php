@@ -78,6 +78,17 @@ Route::prefix('v1')->group(function () {
         Route::delete('/addresses/{id}', [AddressController::class, 'destroy']);
     });
 
+    // Direct Shipping Addresses Endpoints (/api/v1/addresses) for Checkout
+    Route::middleware(['auth:sanctum', 'active.user'])->prefix('addresses')->group(function () {
+        Route::get('/', [AddressController::class, 'index']);
+        Route::post('/', [AddressController::class, 'store']);
+        Route::put('/{id}', [AddressController::class, 'update']);
+        Route::patch('/{id}', [AddressController::class, 'update']);
+        Route::post('/{id}/default', [AddressController::class, 'setDefault']);
+        Route::patch('/{id}/default', [AddressController::class, 'setDefault']);
+        Route::delete('/{id}', [AddressController::class, 'destroy']);
+    });
+
     // 4. Public Product Discovery Routes (P6-04)
     Route::middleware(['optional.sanctum', 'active.user'])->group(function () {
         Route::get('/products', [ProductController::class, 'index']);

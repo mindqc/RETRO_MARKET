@@ -11,6 +11,45 @@ class StoreAddressRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $recipientName = $this->input('recipient_name')
+            ?? $this->input('full_name')
+            ?? $this->input('name');
+
+        $rawPhone = $this->input('recipient_phone') ?? $this->input('phone');
+        $recipientPhone = is_string($rawPhone)
+            ? preg_replace('/[\s\-\.]+/', '', trim($rawPhone))
+            : $rawPhone;
+
+        $provinceCity = $this->input('province_city')
+            ?? $this->input('province')
+            ?? $this->input('city');
+
+        $districtWard = $this->input('district_ward');
+        if (empty($districtWard)) {
+            $ward = trim((string) ($this->input('ward') ?? ''));
+            $district = trim((string) ($this->input('district') ?? ''));
+            $combined = array_values(array_filter([$ward, $district], static fn (string $v): bool => $v !== ''));
+            if (! empty($combined)) {
+                $districtWard = implode(', ', $combined);
+            }
+        }
+
+        $streetAddress = $this->input('street_address')
+            ?? $this->input('detail_address')
+            ?? $this->input('address_line')
+            ?? $this->input('address');
+
+        $this->merge(array_filter([
+            'recipient_name' => is_string($recipientName) ? trim($recipientName) : $recipientName,
+            'recipient_phone' => $recipientPhone,
+            'province_city' => is_string($provinceCity) ? trim($provinceCity) : $provinceCity,
+            'district_ward' => is_string($districtWard) ? trim($districtWard) : $districtWard,
+            'street_address' => is_string($streetAddress) ? trim($streetAddress) : $streetAddress,
+        ], static fn ($value): bool => $value !== null));
+    }
+
     public function rules(): array
     {
         return [

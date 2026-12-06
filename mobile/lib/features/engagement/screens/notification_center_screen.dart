@@ -133,11 +133,12 @@ class _NotificationCenterScreenState
     if (!context.mounted) return;
 
     final int? targetId = item.targetId;
+    final hasValidAuctionId = targetId != null && targetId > 0;
     await context.push(
       AppRoutes.checkout,
       extra: <String, dynamic>{
-        'source': 'CART',
-        if (targetId != null && targetId > 0) 'auctionId': targetId,
+        'source': hasValidAuctionId ? 'AUCTION' : 'CART',
+        if (hasValidAuctionId) 'auctionId': targetId,
       },
     );
   }

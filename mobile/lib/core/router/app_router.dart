@@ -227,11 +227,11 @@ class AppRouter {
           final rawCartItemIds = extraMap['cartItemIds'];
 
           final parsedCartItemIds = rawCartItemIds is List<int>
-              ? rawCartItemIds.where((id) => id > 0).toList()
+              ? rawCartItemIds.where((id) => id != 0).toList()
               : (rawCartItemIds is List
                     ? rawCartItemIds
                           .map((e) => int.tryParse(e.toString()) ?? 0)
-                          .where((id) => id > 0)
+                          .where((id) => id != 0)
                           .toList()
                     : null);
           final cartItemIds =
@@ -241,6 +241,10 @@ class AppRouter {
 
           final productId = int.tryParse(
             extraMap['productId']?.toString() ?? queryParams['productId'] ?? '',
+          );
+
+          final auctionId = int.tryParse(
+            extraMap['auctionId']?.toString() ?? queryParams['auctionId'] ?? '',
           );
 
           final rawQuantity = int.tryParse(
@@ -253,6 +257,7 @@ class AppRouter {
             source: source,
             cartItemIds: cartItemIds,
             productId: productId,
+            auctionId: auctionId,
             quantity: quantity,
           );
         },

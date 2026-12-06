@@ -8,6 +8,7 @@ class UserAddressModel {
   final String provinceCity;
   final String districtWard;
   final String streetAddress;
+  final String? serverFullAddress;
   final bool isDefault;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -19,18 +20,51 @@ class UserAddressModel {
     required this.provinceCity,
     required this.districtWard,
     required this.streetAddress,
+    this.serverFullAddress,
     this.isDefault = false,
     this.createdAt,
     this.updatedAt,
   });
 
-  /// Formatted full delivery address
+  /// Formatted full delivery address without duplicating repeated ward/district/city segments.
   String get fullAddress {
-    final parts = [streetAddress, districtWard, provinceCity]
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-    return parts.join(', ');
+    final rawServer = serverFullAddress?.trim();
+    if (rawServer != null && rawServer.isNotEmpty) {
+      return deduplicateAddressSegments([rawServer]);
+    }
+    return deduplicateAddressSegments([
+      streetAddress,
+      districtWard,
+      provinceCity,
+    ]);
+  }
+
+  static String deduplicateAddressSegments(List<String?> rawFields) {
+    final kept = <String>[];
+    final seen = <String>{};
+
+    for (final field in rawFields) {
+      if (field == null || field.trim().isEmpty) continue;
+      final parts = field.split(',');
+      for (final rawPart in parts) {
+        final clean = rawPart.trim().replaceAll(RegExp(r'^[,\s]+|[,\s]+$'), '');
+        if (clean.isEmpty) continue;
+        final normalized = _normalizeSegment(clean);
+        if (normalized.isEmpty || seen.contains(normalized)) continue;
+        seen.add(normalized);
+        kept.add(clean);
+      }
+    }
+
+    return kept.join(', ');
+  }
+
+  static String _normalizeSegment(String value) {
+    return value
+        .trim()
+        .replaceAll(RegExp(r'^[\s,\.]+|[\s,\.]+$'), '')
+        .replaceAll(RegExp(r'[\s\.]+'), ' ')
+        .toLowerCase();
   }
 
   factory UserAddressModel.fromJson(Map<String, dynamic> json) {
@@ -51,6 +85,7 @@ class UserAddressModel {
           ? rawDistrictWard
           : fallbackDistrictWard,
       streetAddress: json['street_address']?.toString() ?? '',
+      serverFullAddress: SafeJsonParser.toNullableString(json['full_address']),
       isDefault: SafeJsonParser.toBool(json['is_default'], defaultValue: false),
       createdAt: SafeJsonParser.toDateTime(json['created_at']),
       updatedAt: SafeJsonParser.toDateTime(json['updated_at']),
@@ -64,6 +99,7 @@ class UserAddressModel {
       'province_city': provinceCity,
       'district_ward': districtWard,
       'street_address': streetAddress,
+      'full_address': fullAddress,
       'is_default': isDefault,
     };
   }
@@ -75,6 +111,7 @@ class UserAddressModel {
     String? provinceCity,
     String? districtWard,
     String? streetAddress,
+    String? serverFullAddress,
     bool? isDefault,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -86,6 +123,7 @@ class UserAddressModel {
       provinceCity: provinceCity ?? this.provinceCity,
       districtWard: districtWard ?? this.districtWard,
       streetAddress: streetAddress ?? this.streetAddress,
+      serverFullAddress: serverFullAddress ?? this.serverFullAddress,
       isDefault: isDefault ?? this.isDefault,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

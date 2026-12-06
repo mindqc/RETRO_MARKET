@@ -100,18 +100,30 @@ class CartCheckoutRepository {
     return true;
   }
 
-  /// Previews checkout breakdown with Buyer Protection Fee (DEC-04 / M-OR-01).
+  /// Previews checkout breakdown with shipping, Buyer Protection Fee, and demo voucher (DEC-04 / M-OR-01).
   /// POST /api/v1/checkout/preview
   Future<CheckoutPreviewModel> previewCheckout({
-    required String source, // 'CART' or 'BUY_NOW'
+    required String source, // 'CART', 'BUY_NOW', or 'AUCTION'
     List<int>? cartItemIds,
     int? productId,
+    int? auctionId,
     int? quantity,
     int? addressId,
+    String shippingMethod = 'FAST',
+    String? paymentMethod,
+    String? voucherCode,
+    String? note,
   }) async {
-    final normalizedSource = source.toUpperCase();
-    final payload = <String, dynamic>{'source': normalizedSource};
-    if (normalizedSource == 'BUY_NOW') {
+    final normalizedSource = source.trim().toUpperCase();
+    final payload = <String, dynamic>{
+      'source': normalizedSource,
+      'shipping_method': shippingMethod.trim().toUpperCase(),
+    };
+    if (normalizedSource == 'AUCTION') {
+      if (auctionId != null && auctionId > 0) {
+        payload['auction_id'] = auctionId;
+      }
+    } else if (normalizedSource == 'BUY_NOW') {
       if (productId != null && productId > 0) {
         payload['product_id'] = productId;
         payload['quantity'] = (quantity != null && quantity > 0) ? quantity : 1;
@@ -125,6 +137,18 @@ class CartCheckoutRepository {
     if (addressId != null && addressId > 0) {
       payload['address_id'] = addressId;
       payload['shipping_address_id'] = addressId;
+    }
+    final cleanPayment = paymentMethod?.trim().toUpperCase();
+    if (cleanPayment != null && cleanPayment.isNotEmpty) {
+      payload['payment_method'] = cleanPayment;
+    }
+    final cleanVoucher = voucherCode?.trim().toUpperCase();
+    if (cleanVoucher != null && cleanVoucher.isNotEmpty) {
+      payload['voucher_code'] = cleanVoucher;
+    }
+    final cleanNote = note?.trim();
+    if (cleanNote != null && cleanNote.isNotEmpty) {
+      payload['note'] = cleanNote;
     }
 
     final response = await dioClient.post<Map<String, dynamic>>(
@@ -179,7 +203,7 @@ class CartCheckoutRepository {
   }
 
   /// Places order and creates initial payment session (M-OR-01 / OF-02).
-  /// Supports both VIETQR and COD (`payment_method = 'COD' | 'VIETQR'`).
+  /// Supports VNPAY, BANK_TRANSFER (or VIETQR), and COD, plus shipping_method and voucher_code.
   /// POST /api/v1/orders
   Future<PaymentSessionModel> placeOrder({
     required String source, // 'CART', 'BUY_NOW', or 'AUCTION'
@@ -188,16 +212,21 @@ class CartCheckoutRepository {
     int? auctionId,
     int? quantity,
     required int shippingAddressId,
-    String paymentMethod = 'VIETQR',
+    String shippingMethod = 'FAST',
+    String paymentMethod = 'VNPAY',
+    String? voucherCode,
     String? note,
     String? idempotencyKey,
   }) async {
     final normalizedSource = source.trim().toUpperCase();
     final normalizedPaymentMethod = paymentMethod.trim().toUpperCase();
+    final normalizedShippingMethod = shippingMethod.trim().toUpperCase() == 'EXPRESS'
+        ? 'EXPRESS'
+        : 'FAST';
     final payload = <String, dynamic>{
       'source': normalizedSource,
-      'payment_method':
-          normalizedPaymentMethod == 'COD' ? 'COD' : normalizedPaymentMethod,
+      'shipping_method': normalizedShippingMethod,
+      'payment_method': normalizedPaymentMethod,
       'address_id': shippingAddressId,
       'shipping_address_id': shippingAddressId,
     };
@@ -218,6 +247,10 @@ class CartCheckoutRepository {
       if (auctionId != null && auctionId > 0) {
         payload['auction_id'] = auctionId;
       }
+    }
+    final trimmedVoucher = voucherCode?.trim().toUpperCase();
+    if (trimmedVoucher != null && trimmedVoucher.isNotEmpty) {
+      payload['voucher_code'] = trimmedVoucher;
     }
     final trimmedNote = note?.trim();
     if (trimmedNote != null && trimmedNote.isNotEmpty) {

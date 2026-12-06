@@ -16,6 +16,7 @@ class UserAddressResource extends JsonResource
             'province_city' => $this->province_city,
             'district_ward' => $this->district_ward,
             'street_address' => $this->street_address,
+            'full_address' => $this->full_address,
             'is_default' => (bool) $this->is_default,
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),

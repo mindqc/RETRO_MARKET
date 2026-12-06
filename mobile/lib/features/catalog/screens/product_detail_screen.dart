@@ -952,16 +952,31 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                                       context,
                                       featureTitle: 'Đăng nhập để mua ngay',
                                       description:
-                                          'Đăng nhập tài khoản izithrift để chọn số lượng, áp dụng bảo vệ người mua và thanh toán nhanh chóng.',
+                                          'Đăng nhập tài khoản izithrift để chọn phương thức thanh toán và hoàn tất đơn hàng nhanh chóng.',
                                       icon: Icons.shopping_cart_checkout_rounded,
                                     );
                                     return;
                                   }
-                                  _showBuyNowQuantitySheet(
-                                    context,
-                                    product,
-                                    viewModel,
-                                  );
+                                  this.context
+                                      .push(
+                                        AppRoutes.checkout,
+                                        extra: <String, dynamic>{
+                                          'source': 'BUY_NOW',
+                                          'productId': product.id,
+                                          'quantity': 1,
+                                        },
+                                      )
+                                      .then((result) {
+                                        if (mounted &&
+                                            result !=
+                                                'OUT_OF_STOCK_REFRESHED') {
+                                          ref
+                                              .read(
+                                                productDetailViewModelProvider,
+                                              )
+                                              .loadProductDetail(product.id);
+                                        }
+                                      });
                                 },
                           child: Text(
                             product.availableQuantity > 0
@@ -977,144 +992,6 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                     ],
                   ),
       ),
-    );
-  }
-
-  void _showBuyNowQuantitySheet(
-    BuildContext context,
-    ProductDetailModel product,
-    ProductDetailViewModel viewModel,
-  ) {
-    int selectedQty = 1;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.surfaceCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(DesignTokens.radius2xl),
-        ),
-      ),
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (sheetBodyContext, setSheetState) {
-            return SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Chọn số lượng mua ngay',
-                          style: AppTypography.headingSmall.copyWith(
-                            fontSize: 17,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded),
-                          onPressed: () => Navigator.of(sheetContext).pop(),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        IconButton(
-                          onPressed: selectedQty > 1
-                              ? () => setSheetState(() => selectedQty--)
-                              : null,
-                          icon: const Icon(Icons.remove_circle_outline_rounded),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.creamBadgeSoft,
-                            border: Border.all(color: AppColors.creamBadgeBorder),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '$selectedQty',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: selectedQty < product.availableQuantity
-                              ? () => setSheetState(() => selectedQty++)
-                              : null,
-                          icon: const Icon(Icons.add_circle_outline_rounded),
-                        ),
-                        const Spacer(),
-                        Text(
-                          'Còn lại: ${product.availableQuantity}',
-                          style: AppTypography.caption.copyWith(
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.ctaTerracotta,
-                          foregroundColor: Colors.white,
-                          shape: const StadiumBorder(),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                        ),
-                        onPressed: () {
-                          final safeQty = selectedQty.clamp(
-                            1,
-                            product.availableQuantity > 0
-                                ? product.availableQuantity
-                                : 1,
-                          );
-                          Navigator.of(sheetContext).pop();
-                          if (!mounted) return;
-                          this.context
-                              .push(
-                                AppRoutes.checkout,
-                                extra: {
-                                  'source': 'BUY_NOW',
-                                  'productId': product.id,
-                                  'quantity': safeQty,
-                                },
-                              )
-                              .then((result) {
-                                if (mounted &&
-                                    result != 'OUT_OF_STOCK_REFRESHED') {
-                                  ref
-                                      .read(productDetailViewModelProvider)
-                                      .loadProductDetail(product.id);
-                                }
-                              });
-                        },
-                        child: Text(
-                          'Tiến hành thanh toán (${VndFormatter.format(product.price * selectedQty)})',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
     );
   }
 
