@@ -594,11 +594,12 @@ class CheckoutService
                         'total_amount' => (float) $fees['total_amount'],
                         'seller_net_amount' => (float) $fees['seller_net_amount'],
                         'shipping_address_snapshot' => $shippingSnapshot,
-                        'order_status' => $isCod ? OrderStatus::CONFIRMED : OrderStatus::PENDING_PAYMENT,
+                        'order_status' => $isCod ? OrderStatus::PREPARING : OrderStatus::PENDING_PAYMENT,
                         'payment_status' => PaymentStatus::UNPAID,
                         'escrow_status' => EscrowStatus::NONE,
                         'dispute_status' => DisputeStatus::NONE,
                         'payment_expires_at' => $paymentExpiresAt,
+                        'preparing_at' => $isCod ? $now : null,
                     ]);
 
                     foreach ($sellerItems as $si) {
@@ -641,13 +642,26 @@ class CheckoutService
                         'type' => 'ORDER_CREATED',
                         'title' => $isCod ? 'Đặt hàng COD thành công' : 'Đặt hàng thành công',
                         'body' => $isCod
-                            ? "Đơn hàng COD {$order->order_code} đã được xác nhận."
+                            ? "Đơn hàng COD {$order->order_code} đã được xác nhận và chuyển sang trạng thái chuẩn bị hàng."
                             : "Đặt hàng thành công đơn {$order->order_code}.",
                         'target_type' => 'order',
                         'target_id' => $order->id,
                         'deep_link_route' => "/buyer/orders/{$order->id}",
                         'is_read' => false,
                     ]);
+
+                    if ($isCod) {
+                        Notification::create([
+                            'user_id' => $sellerId,
+                            'type' => 'ORDER_PREPARING',
+                            'title' => 'Đơn hàng COD mới cần chuẩn bị',
+                            'body' => "Đơn hàng COD #{$order->order_code} đã được người mua xác nhận. Vui lòng chuẩn bị hàng để bàn giao vận chuyển.",
+                            'target_type' => 'order',
+                            'target_id' => $order->id,
+                            'deep_link_route' => "/seller/orders/{$order->id}",
+                            'is_read' => false,
+                        ]);
+                    }
 
                     $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
                 }
@@ -733,11 +747,12 @@ class CheckoutService
                         'total_amount' => (float) $fees['total_amount'],
                         'seller_net_amount' => (float) $fees['seller_net_amount'],
                         'shipping_address_snapshot' => $shippingSnapshot,
-                        'order_status' => $isCod ? OrderStatus::CONFIRMED : OrderStatus::PENDING_PAYMENT,
+                        'order_status' => $isCod ? OrderStatus::PREPARING : OrderStatus::PENDING_PAYMENT,
                         'payment_status' => PaymentStatus::UNPAID,
                         'escrow_status' => EscrowStatus::NONE,
                         'dispute_status' => DisputeStatus::NONE,
                         'payment_expires_at' => $originalDeadline,
+                        'preparing_at' => $isCod ? $now : null,
                     ]);
 
                     $primaryImageUrl = $product->primaryImage?->image_url
@@ -778,13 +793,26 @@ class CheckoutService
                         'type' => 'ORDER_CREATED',
                         'title' => $isCod ? 'Đặt hàng đấu giá COD thành công' : 'Tạo đơn hàng đấu giá thành công',
                         'body' => $isCod
-                            ? "Đơn hàng đấu giá COD {$order->order_code} đã được xác nhận."
+                            ? "Đơn hàng đấu giá COD {$order->order_code} đã được xác nhận và chuyển sang trạng thái chuẩn bị hàng."
                             : "Đơn hàng đấu giá {$order->order_code} đã được tạo. Vui lòng hoàn tất thanh toán trước hạn.",
                         'target_type' => 'order',
                         'target_id' => $order->id,
                         'deep_link_route' => "/buyer/orders/{$order->id}",
                         'is_read' => false,
                     ]);
+
+                    if ($isCod) {
+                        Notification::create([
+                            'user_id' => $auction->seller_id,
+                            'type' => 'ORDER_PREPARING',
+                            'title' => 'Đơn hàng đấu giá COD mới cần chuẩn bị',
+                            'body' => "Đơn hàng đấu giá COD #{$order->order_code} đã được người thắng xác nhận. Vui lòng chuẩn bị hàng để bàn giao vận chuyển.",
+                            'target_type' => 'order',
+                            'target_id' => $order->id,
+                            'deep_link_route' => "/seller/orders/{$order->id}",
+                            'is_read' => false,
+                        ]);
+                    }
 
                     $createdOrders[] = $order->load(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment']);
                 }
@@ -852,7 +880,7 @@ class CheckoutService
             'primary_payment_id' => ! empty($result['payment']) ? (int) $result['payment']->id : null,
             'payment_method' => (string) ($result['payment_method'] ?? ($result['order']->payment_method ?? 'VIETQR')),
             'order_ids' => array_values(array_map(static fn (Order $order): int => (int) $order->id, $result['orders'])),
-        ], now()->addMinutes(self::IDEMPOTENCY_TTL_MINUTES));
+        ], now(AuctionLifecycleService::AUCTION_TIMEZONE)->addMinutes(self::IDEMPOTENCY_TTL_MINUTES));
     }
 
     /**

@@ -6,22 +6,24 @@ import 'design_tokens.dart';
 
 /// Material 3 theme for RETRO MARKET (izithrift).
 ///
-/// Built from the approved Cozy Vintage Editorial reference:
-/// - Clean soft white canvas (#FAFAFA)
-/// - Crisp white elevated cards with subtle hairline borders
-/// - Deep Pine Green primary actions & burnt terracotta editorial CTAs
-/// - Crimson price & active-navigation accents
+/// Visual system:
+/// - Overall scaffold canvas (#FDFCFB)
+/// - Crisp white cards (#FFFFFF) with light subtle borders (#E6ECE9)
+/// - Fresh Emerald Green primary (#148F68, soft #E6F7F1) & Vibrant Coral CTA (#F45D22, soft #FFF1EB)
+/// - High-contrast text (#1A2421 on light surfaces, #FFFFFF on primary/CTA buttons)
 class RetroTheme {
   RetroTheme._();
 
   static ThemeData get lightTheme {
     final colorScheme = ColorScheme.light(
-      primary: AppColors.pineBanner,
+      primary: AppColors.primary,
       onPrimary: AppColors.textLight,
-      primaryContainer: AppColors.primaryForestGreenLight,
-      onPrimaryContainer: AppColors.pineDeep,
-      secondary: AppColors.ctaTerracotta,
+      primaryContainer: AppColors.primarySoft,
+      onPrimaryContainer: AppColors.textCharcoal,
+      secondary: AppColors.secondary,
       onSecondary: AppColors.textLight,
+      secondaryContainer: AppColors.secondarySoft,
+      onSecondaryContainer: AppColors.textCharcoal,
       tertiary: AppColors.starGold,
       onTertiary: AppColors.textCharcoal,
       surface: AppColors.surfaceCard,
@@ -313,9 +315,9 @@ class RetroTheme {
       ),
 
       textSelectionTheme: const TextSelectionThemeData(
-        cursorColor: AppColors.pineBanner,
-        selectionColor: Color(0x3324412E),
-        selectionHandleColor: AppColors.pineBanner,
+        cursorColor: AppColors.primary,
+        selectionColor: Color(0x33148F68),
+        selectionHandleColor: AppColors.primary,
       ),
     );
   }

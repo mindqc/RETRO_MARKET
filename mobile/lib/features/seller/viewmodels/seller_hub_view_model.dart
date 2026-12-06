@@ -40,7 +40,7 @@ class SellerHubViewModel extends BaseViewModel<SellerDashboardModel> {
     }
   }
 
-  /// Pull to refresh dashboard
+  /// Pull to refresh dashboard & wallet overview
   Future<void> refresh() async {
     try {
       final res = await repository.fetchDashboard();
@@ -53,8 +53,20 @@ class SellerHubViewModel extends BaseViewModel<SellerDashboardModel> {
   }
 }
 
+/// Signal incremented whenever an order transitions to COMPLETED or seller order metrics change.
+final sellerHubRefreshTickProvider = StateProvider<int>((ref) => 0);
+
 /// Riverpod provider for SellerHubViewModel
-final sellerHubViewModelProvider = ChangeNotifierProvider.autoDispose<SellerHubViewModel>((ref) {
+final sellerHubViewModelProvider =
+    ChangeNotifierProvider.autoDispose<SellerHubViewModel>((ref) {
   final repo = ref.watch(sellerChannelRepositoryProvider);
-  return SellerHubViewModel(repository: repo);
+  final vm = SellerHubViewModel(repository: repo);
+
+  ref.listen<int>(sellerHubRefreshTickProvider, (previous, next) {
+    if (previous != null && previous != next) {
+      vm.refresh();
+    }
+  });
+
+  return vm;
 });

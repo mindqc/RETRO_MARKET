@@ -171,33 +171,48 @@ class StatusPillBadge extends StatelessWidget {
           AppColors.pineDeep,
           Color(0xFFB7DEC4),
         );
+      case 'CONFIRMED':
+        return const _StatusConfig(
+          'Đã xác nhận (COD)',
+          AppColors.verifiedLeafBg,
+          AppColors.pineDeep,
+          Color(0xFFB7DEC4),
+        );
       case 'PREPARING':
         return const _StatusConfig(
-          'Đang chuẩn bị',
+          'Chuẩn bị hàng',
           AppColors.creamBadgeSoft,
           AppColors.primaryVintageBrown,
           AppColors.creamBadgeBorder,
         );
+      case 'SHIPPING':
       case 'SHIPPED':
         return const _StatusConfig(
-          'Đang giao hàng',
+          'Đang giao',
           Color(0xFFE7F2F8),
           Color(0xFF0E6390),
           Color(0xFFB5D8EB),
         );
       case 'DELIVERED':
         return const _StatusConfig(
-          'Đã giao hàng',
+          'Đã giao',
           AppColors.verifiedLeafBg,
           AppColors.verifiedLeaf,
           Color(0xFFB7DEC4),
         );
       case 'COMPLETED':
         return const _StatusConfig(
-          'Đã hoàn thành',
+          'Hoàn thành',
           AppColors.verifiedLeafBg,
           AppColors.verifiedLeaf,
           Color(0xFFB7DEC4),
+        );
+      case 'REFUND_PENDING':
+        return const _StatusConfig(
+          'Chờ hoàn tiền',
+          AppColors.creamBadgeSoft,
+          AppColors.creamBadgeText,
+          AppColors.creamBadgeBorder,
         );
       case 'CANCELLED':
         return const _StatusConfig(

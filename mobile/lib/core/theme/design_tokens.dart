@@ -60,10 +60,10 @@ class DesignTokens {
       BorderRadius.all(Radius.circular(radiusFull));
   static const BorderRadius borderRadiusRound = borderRadiusFull;
 
-  // Warm ambient shadows (soft espresso tint, never harsh grey)
+  // Clean ambient shadows (soft emerald-charcoal tint)
   static const List<BoxShadow> cardElevation = [
     BoxShadow(
-      color: Color(0x112B2118),
+      color: Color(0x0D1A2421),
       offset: Offset(0, 3),
       blurRadius: 12,
       spreadRadius: 0,
@@ -72,7 +72,7 @@ class DesignTokens {
 
   static const List<BoxShadow> sectionContainerShadow = [
     BoxShadow(
-      color: Color(0x0E2B2118),
+      color: Color(0x0A1A2421),
       offset: Offset(0, 4),
       blurRadius: 16,
       spreadRadius: 0,
@@ -81,7 +81,7 @@ class DesignTokens {
 
   static const List<BoxShadow> bannerElevation = [
     BoxShadow(
-      color: Color(0x221E1610),
+      color: Color(0x1E148F68),
       offset: Offset(0, 6),
       blurRadius: 18,
       spreadRadius: -2,
@@ -90,7 +90,7 @@ class DesignTokens {
 
   static const List<BoxShadow> bottomNavElevation = [
     BoxShadow(
-      color: Color(0x14231F20),
+      color: Color(0x121A2421),
       offset: Offset(0, -4),
       blurRadius: 18,
       spreadRadius: 0,
@@ -99,7 +99,7 @@ class DesignTokens {
 
   static const List<BoxShadow> modalElevation = [
     BoxShadow(
-      color: Color(0x1F231F20),
+      color: Color(0x1C1A2421),
       offset: Offset(0, 6),
       blurRadius: 20,
       spreadRadius: 0,
@@ -108,7 +108,7 @@ class DesignTokens {
 
   static const List<BoxShadow> floatingButtonElevation = [
     BoxShadow(
-      color: Color(0x28203A29),
+      color: Color(0x2E148F68),
       offset: Offset(0, 4),
       blurRadius: 14,
       spreadRadius: 0,

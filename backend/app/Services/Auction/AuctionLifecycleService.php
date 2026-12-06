@@ -230,9 +230,9 @@ class AuctionLifecycleService
                 : (AuctionSession::where('status', 'ACTIVE')->latest('id')->first()
                     ?? AuctionSession::latest('id')->first());
 
-            $auctionCode = 'AUC-' . date('Y') . '-' . strtoupper(Str::random(6));
-            while (Auction::where('auction_code', $auctionCode)->exists()) {
-                $auctionCode = 'AUC-' . date('Y') . '-' . strtoupper(Str::random(6));
+            $auctionCode = 'AUC-' . now(self::AUCTION_TIMEZONE)->format('Y') . '-' . strtoupper(Str::random(6));
+            while (Auction::withTrashed()->where('auction_code', $auctionCode)->exists()) {
+                $auctionCode = 'AUC-' . now(self::AUCTION_TIMEZONE)->format('Y') . '-' . strtoupper(Str::random(6));
             }
 
             $auction = Auction::create([
@@ -853,8 +853,8 @@ class AuctionLifecycleService
                 );
             }
 
-            // Verify previous auction ended unsuccessfully
-            $latestAuction = Auction::where('product_id', $lockedProduct->id)->orderByDesc('id')->first();
+            // Verify previous auction ended unsuccessfully (include soft-deleted ended auctions)
+            $latestAuction = Auction::withTrashed()->where('product_id', $lockedProduct->id)->orderByDesc('id')->first();
             if ($latestAuction) {
                 $latestStatus = $latestAuction->status instanceof AuctionStatus
                     ? $latestAuction->status->value
@@ -1234,5 +1234,37 @@ class AuctionLifecycleService
 
             return $auction->fresh();
         });
+    }
+
+    /**
+     * Soft-delete ended auctions that finished more than $days days ago in Asia/Ho_Chi_Minh timezone
+     * based on COALESCE(closed_at, auction_ends_at). Preserves FK integrity with orders.
+     *
+     * @return array{pruned_count: int, cutoff: string, pruned_auction_ids: array<int, int>}
+     */
+    public function pruneEndedAuctions(int $days = Auction::ENDED_RETENTION_DAYS): array
+    {
+        $retentionDays = max(1, $days);
+        $now = now(self::AUCTION_TIMEZONE);
+        $cutoffIso = $now->copy()->subDays($retentionDays)->toIso8601String();
+        $prunedIds = [];
+
+        DB::transaction(function () use ($retentionDays, &$prunedIds) {
+            Auction::query()
+                ->prunableEnded($retentionDays)
+                ->select(['id'])
+                ->chunkById(100, function ($auctions) use (&$prunedIds) {
+                    foreach ($auctions as $auction) {
+                        $auction->delete();
+                        $prunedIds[] = (int) $auction->id;
+                    }
+                });
+        });
+
+        return [
+            'pruned_count' => count($prunedIds),
+            'cutoff' => $cutoffIso,
+            'pruned_auction_ids' => $prunedIds,
+        ];
     }
 }

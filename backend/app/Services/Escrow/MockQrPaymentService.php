@@ -90,7 +90,7 @@ class MockQrPaymentService
             $paymentStatus = $payment->status instanceof PaymentStatus ? $payment->status->value : (string) $payment->status;
 
             // BR-FN-03: Idempotent replay check (no double escrow hold)
-            if ($paymentStatus === 'PAID' && in_array($orderStatus, ['PAID', 'PREPARING', 'SHIPPED', 'DELIVERED', 'COMPLETED'], true)) {
+            if ($paymentStatus === 'PAID' && in_array($orderStatus, ['PAID', 'PREPARING', 'SHIPPING', 'SHIPPED', 'DELIVERED', 'COMPLETED'], true)) {
                 return [
                     'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
                     'payment' => $payment->fresh(),
@@ -102,7 +102,8 @@ class MockQrPaymentService
                 throw new InvalidStateTransitionException("Không thể thanh toán đơn hàng ở trạng thái '{$orderStatus}'.");
             }
 
-            if ($order->payment_expires_at && now()->gte($order->payment_expires_at)) {
+            $now = now('Asia/Ho_Chi_Minh');
+            if ($order->payment_expires_at && $now->gte($order->payment_expires_at)) {
                 throw new InvalidStateTransitionException('Phiên thanh toán QR đã hết hạn. Vui lòng đặt lại đơn hàng.');
             }
 
@@ -112,15 +113,16 @@ class MockQrPaymentService
             // only if the order transitions to CANCELLED/EXPIRED — never deduct stock a second time here.
             $payment->update([
                 'status' => PaymentStatus::PAID,
-                'paid_at' => now(),
+                'paid_at' => $now,
             ]);
 
-            // 2. Mark Order PAID and Escrow HELD
+            // 2. Mark Order PREPARING (paid & ready for seller fulfillment) and Escrow HELD
             $order->update([
-                'order_status' => OrderStatus::PAID,
+                'order_status' => OrderStatus::PREPARING,
                 'payment_status' => PaymentStatus::PAID,
                 'escrow_status' => EscrowStatus::HELD,
-                'paid_at' => now(),
+                'paid_at' => $now,
+                'preparing_at' => $now,
             ]);
 
             // 3. Record Immutable Escrow HOLD Ledger Record
@@ -210,7 +212,7 @@ class MockQrPaymentService
             $paymentStatus = $payment->status instanceof PaymentStatus ? $payment->status->value : (string) $payment->status;
 
             // Idempotent replay check (no duplicate Escrow hold or double seller balance credit)
-            if ($paymentStatus === 'PAID' && in_array($orderStatus, ['PAID', 'PREPARING', 'SHIPPED', 'DELIVERED', 'COMPLETED'], true)) {
+            if ($paymentStatus === 'PAID' && in_array($orderStatus, ['PAID', 'PREPARING', 'SHIPPING', 'SHIPPED', 'DELIVERED', 'COMPLETED'], true)) {
                 return [
                     'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
                     'payment' => $payment->fresh(),
@@ -222,7 +224,8 @@ class MockQrPaymentService
                 throw new InvalidStateTransitionException("Không thể xác nhận thanh toán cho đơn hàng ở trạng thái '{$orderStatus}'.");
             }
 
-            if ($order->payment_expires_at && now()->gte($order->payment_expires_at)) {
+            $now = now('Asia/Ho_Chi_Minh');
+            if ($order->payment_expires_at && $now->gte($order->payment_expires_at)) {
                 throw new InvalidStateTransitionException('Phiên thanh toán đã hết hạn.');
             }
 
@@ -231,15 +234,16 @@ class MockQrPaymentService
             // CheckoutService::executePlaceOrderTransaction() under lockForUpdate() — do not double-deduct here.
             $payment->update([
                 'status' => PaymentStatus::PAID,
-                'paid_at' => now(),
+                'paid_at' => $now,
             ]);
 
-            // 2. Mark Order PAID and Escrow HELD
+            // 2. Mark Order PREPARING (paid & ready for seller fulfillment) and Escrow HELD
             $order->update([
-                'order_status' => OrderStatus::PAID,
+                'order_status' => OrderStatus::PREPARING,
                 'payment_status' => PaymentStatus::PAID,
                 'escrow_status' => EscrowStatus::HELD,
-                'paid_at' => now(),
+                'paid_at' => $now,
+                'preparing_at' => $now,
             ]);
 
             // 3. Record Immutable Append-Only Escrow HOLD Ledger Record
@@ -424,6 +428,6 @@ class MockQrPaymentService
         return $orderStatus === 'PENDING_PAYMENT'
             && $paymentStatus === 'UNPAID'
             && $order->payment_expires_at !== null
-            && now()->gte($order->payment_expires_at);
+            && now('Asia/Ho_Chi_Minh')->gte($order->payment_expires_at);
     }
 }

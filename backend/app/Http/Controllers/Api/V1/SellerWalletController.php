@@ -28,8 +28,10 @@ class SellerWalletController extends Controller
 
         $payload = [
             'wallet_balance' => (float) $summary['wallet_balance'],
+            'available_balance' => (float) ($summary['available_balance'] ?? $summary['wallet_balance']),
             'escrow_held_balance' => (float) $summary['escrow_held_balance'],
             'completed_orders_count' => (int) $summary['completed_orders_count'],
+            'total_sales' => (float) ($summary['total_sales'] ?? 0.0),
             'wallet_transactions' => WalletTransactionResource::collection($walletPaginator->items()),
             'pagination' => [
                 'current_page' => $walletPaginator->currentPage(),

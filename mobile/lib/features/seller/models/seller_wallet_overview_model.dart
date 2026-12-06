@@ -6,6 +6,7 @@ class SellerWalletOverviewModel {
   final double walletBalance;
   final double escrowHeldBalance;
   final double totalEarned;
+  final double totalSales;
   final int completedOrdersCount;
   final List<WalletTransactionModel> transactions;
 
@@ -13,6 +14,7 @@ class SellerWalletOverviewModel {
     required this.walletBalance,
     required this.escrowHeldBalance,
     this.totalEarned = 0.0,
+    this.totalSales = 0.0,
     this.completedOrdersCount = 0,
     this.transactions = const [],
   });
@@ -28,13 +30,24 @@ class SellerWalletOverviewModel {
       }
     }
 
-    final double balance = SafeJsonParser.toDouble(json['wallet_balance']);
+    final double balance = SafeJsonParser.toDouble(
+      json['available_balance'] ?? json['wallet_balance'],
+    );
     final double escrow = SafeJsonParser.toDouble(json['escrow_held_balance']);
+    final double earned = SafeJsonParser.toDouble(
+      json['total_earned'],
+      defaultValue: balance + escrow,
+    );
+    final double sales = SafeJsonParser.toDouble(
+      json['total_sales'],
+      defaultValue: earned,
+    );
 
     return SellerWalletOverviewModel(
       walletBalance: balance,
       escrowHeldBalance: escrow,
-      totalEarned: SafeJsonParser.toDouble(json['total_earned'], defaultValue: balance + escrow),
+      totalEarned: earned,
+      totalSales: sales,
       completedOrdersCount: SafeJsonParser.toInt(json['completed_orders_count']),
       transactions: txList,
     );
@@ -43,8 +56,10 @@ class SellerWalletOverviewModel {
   Map<String, dynamic> toJson() {
     return {
       'wallet_balance': walletBalance,
+      'available_balance': walletBalance,
       'escrow_held_balance': escrowHeldBalance,
       'total_earned': totalEarned,
+      'total_sales': totalSales,
       'completed_orders_count': completedOrdersCount,
       'wallet_transactions': transactions.map((t) => t.toJson()).toList(),
     };

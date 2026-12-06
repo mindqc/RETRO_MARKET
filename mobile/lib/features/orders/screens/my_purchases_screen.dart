@@ -19,6 +19,7 @@ import '../utils/inventory_refresh_helper.dart';
 import '../utils/order_rebuy_helper.dart';
 import '../viewmodels/buyer_order_view_model.dart';
 import 'order_cancellation_dialog.dart';
+import 'order_review_bottom_sheet.dart';
 
 /// M-OR-02: My Purchases Screen with 9 status tabs,
 /// order snapshots, and contextual action buttons.
@@ -35,6 +36,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   int? _rebuyingOrderId;
+  int? _confirmingOrderId;
 
   static const List<Map<String, String>> _orderTabs = [
     {'key': 'ALL', 'label': 'Tất cả'},
@@ -217,6 +219,77 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
         context,
         refundMessage: cancelResult?.refundMessage,
         isAuctionReturnedToCart: isAuction,
+      );
+    }
+  }
+
+  Future<void> _handleConfirmReceived(
+    OrderModel order,
+    BuyerOrderViewModel vm,
+  ) async {
+    if (_confirmingOrderId != null) return;
+    setState(() => _confirmingOrderId = order.id);
+
+    OrderModel? completed;
+    try {
+      completed = await vm.confirmDelivery(order.id);
+    } finally {
+      if (mounted) {
+        setState(() => _confirmingOrderId = null);
+      }
+    }
+
+    if (!mounted) return;
+
+    if (completed == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.priceCrimson,
+          content: Text(
+            vm.actionErrorMessage ??
+                'Không thể xác nhận đã nhận được hàng. Vui lòng thử lại.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: AppColors.pineDeep,
+        content: Text(
+          'Đơn hàng #${completed.orderCode} đã chuyển sang trạng thái Hoàn thành!',
+        ),
+      ),
+    );
+
+    await _openShopReviewSheet(completed, vm);
+  }
+
+  Future<void> _openShopReviewSheet(
+    OrderModel order,
+    BuyerOrderViewModel vm,
+  ) async {
+    final submitted = await OrderReviewBottomSheet.show(
+      context,
+      order: order,
+      onSubmitReview: (rating, comment) async {
+        final ok = await vm.submitReview(
+          order.id,
+          rating: rating,
+          comment: comment,
+        );
+        if (ok) return null;
+        return vm.actionErrorMessage ?? 'Không thể gửi đánh giá cho shop.';
+      },
+    );
+
+    if (submitted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.pineDeep,
+          content: Text('Cảm ơn bạn đã gửi đánh giá cho shop!'),
+        ),
       );
     }
   }
@@ -567,6 +640,41 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
           ],
         ),
         const SizedBox(height: 12),
+        if (order.isDelivered && !order.isDisputed) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: AppColors.verifiedLeafBg,
+              borderRadius: DesignTokens.borderRadiusMd,
+              border: Border.all(
+                color: AppColors.verifiedLeaf.withValues(alpha: 0.28),
+              ),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 15,
+                  color: AppColors.pineDeep,
+                ),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Đơn hàng sẽ tự động hoàn thành sau 3 ngày nếu không có khiếu nại',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.pineDeep,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         Align(
           alignment: Alignment.centerRight,
           child: _buildContextualButtons(order, vm),
@@ -619,7 +727,8 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
       );
     }
 
-    if (order.isShipped || order.isDelivered) {
+    if (order.isDelivered) {
+      final isConfirming = _confirmingOrderId == order.id;
       return Wrap(
         alignment: WrapAlignment.end,
         spacing: 8,
@@ -630,13 +739,47 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
             onPressed: () => _openShipmentTracking(order),
             child: const Text('Vận đơn'),
           ),
-          ElevatedButton(
-            style: _pineActionStyle(),
-            onPressed: () => _showConfirmDeliveryDialog(order, vm),
-            child: const Text(
-              'Đã nhận hàng',
-              style: TextStyle(fontWeight: FontWeight.bold),
+          if (!order.isDisputed)
+            ElevatedButton.icon(
+              key: Key('btn_confirm_received_order_${order.id}'),
+              style: _pineActionStyle(),
+              onPressed: (isConfirming || vm.isActionLoading)
+                  ? null
+                  : () => _handleConfirmReceived(order, vm),
+              icon: isConfirming
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle_outline_rounded, size: 16),
+              label: Text(
+                isConfirming ? 'Đang xác nhận...' : 'Xác nhận đã nhận được hàng',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
+        ],
+      );
+    }
+
+    if (order.isShipping) {
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(
+            style: _outlinedActionStyle(),
+            onPressed: () => _openShipmentTracking(order),
+            child: const Text('Vận đơn'),
+          ),
+          OutlinedButton(
+            style: _outlinedActionStyle(),
+            onPressed: () => _openOrderDetail(order),
+            child: const Text('Chi tiết'),
           ),
         ],
       );
@@ -678,10 +821,28 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     }
 
     if (order.isCompleted) {
-      return OutlinedButton(
-        style: _outlinedActionStyle(),
-        onPressed: () => _openOrderDetail(order),
-        child: const Text('Xem chi tiết'),
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(
+            style: _outlinedActionStyle(),
+            onPressed: () => _openOrderDetail(order),
+            child: const Text('Xem chi tiết'),
+          ),
+          if (order.canReview)
+            ElevatedButton.icon(
+              key: Key('btn_review_shop_order_${order.id}'),
+              style: _primaryActionStyle(),
+              onPressed: () => _openShopReviewSheet(order, vm),
+              icon: const Icon(Icons.star_rounded, size: 16),
+              label: const Text(
+                'Đánh giá Shop',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+        ],
       );
     }
 
@@ -727,45 +888,6 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
       elevation: 0,
       shape: const StadiumBorder(),
       textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-    );
-  }
-
-  void _showConfirmDeliveryDialog(OrderModel order, BuyerOrderViewModel vm) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppColors.surfaceCard,
-        shape: RoundedRectangleBorder(
-          borderRadius: DesignTokens.borderRadiusBanner,
-        ),
-        title: Text(
-          'Xác nhận đã nhận hàng?',
-          style: AppTypography.headingSmall.copyWith(color: AppColors.pineDeep),
-        ),
-        content: Text(
-          'Bạn xác nhận đã nhận đầy đủ sản phẩm và hài lòng? '
-          'Toàn bộ 100% tiền hàng (${VndFormatter.format(order.sellerNetPayout)}) '
-          'sẽ được giải ngân ngay vào Ví Tiệm ${order.shopName} (DEC-04).',
-          style: AppTypography.bodySmall,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Xem lại'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.pineDeep,
-              foregroundColor: AppColors.textLight,
-            ),
-            onPressed: () async {
-              Navigator.of(dialogContext).pop();
-              await vm.confirmDelivery(order.id);
-            },
-            child: const Text('Xác nhận & Giải ngân'),
-          ),
-        ],
-      ),
     );
   }
 }

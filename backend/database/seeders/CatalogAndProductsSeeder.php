@@ -76,6 +76,7 @@ class CatalogAndProductsSeeder extends Seeder
         $sellerA = User::where('email', 'gau.vintage@izithrift.local')->first();
         $sellerB = User::where('email', 'retrolab.sg@izithrift.local')->first();
         $sellerC = User::where('email', 'tiemnhamay@izithrift.local')->first();
+        $demoSellerNam = User::where('email', '23520977@gmail.com')->first();
         $moderator = User::where('email', 'moderator@izithrift.local')->first();
 
         // 3. 16 Products Specification
@@ -366,6 +367,63 @@ class CatalogAndProductsSeeder extends Seeder
             ],
         ];
 
+        // Demo Store Inventory for 23520977@gmail.com (Nguyễn Hữu Phương Nam)
+        if ($demoSellerNam) {
+            $productsData = array_merge($productsData, [
+                [
+                    'code' => 'PRD-2026-0019',
+                    'seller_id' => $demoSellerNam->id,
+                    'category_slug' => 'ao-khoac-vintage',
+                    'brand_slug' => 'levis-vintage',
+                    'title' => 'Áo Khoác Nhung Tăm Corduroy Cổ Lông Cừu Vintage 90s',
+                    'slug' => 'ao-khoac-nhung-tam-corduroy-co-long-cuu-vintage-90s',
+                    'desc' => 'Áo khoác nhung tăm nâu đất phom boxy cổ điển thập niên 90s, lớp lót lông cừu nhân tạo mềm ấm, nút bấm kim loại đồng nguyên bản.',
+                    'condition' => ProductCondition::LIKE_NEW,
+                    'defect' => 'Nhung tăm đều màu, chỉ hơi mềm nhẹ ở mép cổ tay do sử dụng giữ gìn.',
+                    'type' => 'FIXED_PRICE',
+                    'price' => 680000.00,
+                    'status' => ProductStatus::APPROVED,
+                    'qty' => 3,
+                    'avail' => 3,
+                    'image' => 'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=800',
+                ],
+                [
+                    'code' => 'PRD-2026-0020',
+                    'seller_id' => $demoSellerNam->id,
+                    'category_slug' => 'dong-ho-trang-suc-co',
+                    'brand_slug' => 'seiko-automatic',
+                    'title' => 'Đồng Hồ Cơ Seiko 5 Vintage Mặt Xanh Rêu Dây Thép Nguyên Bản',
+                    'slug' => 'dong-ho-co-seiko-5-vintage-mat-xanh-reu-day-thep',
+                    'desc' => 'Đồng hồ cơ tự động Seiko 5 sản xuất tại Nhật Bản, mặt số xanh rêu chải tia sunburst sang trọng, lịch thứ ngày hoạt động chuẩn xác.',
+                    'condition' => ProductCondition::GOOD,
+                    'defect' => 'Dây thép không gỉ có vài vết xước lông mèo nhẹ, máy đã lau dầu bảo dưỡng.',
+                    'type' => 'FIXED_PRICE',
+                    'price' => 950000.00,
+                    'status' => ProductStatus::APPROVED,
+                    'qty' => 2,
+                    'avail' => 2,
+                    'image' => 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?w=800',
+                ],
+                [
+                    'code' => 'PRD-2026-0021',
+                    'seller_id' => $demoSellerNam->id,
+                    'category_slug' => 'may-anh-film-dien-tu-retro',
+                    'brand_slug' => 'olympus-film',
+                    'title' => 'Máy Ảnh Film Olympus Trip 35 Đen Nhám Ống Kính Zuiko 40mm',
+                    'slug' => 'may-anh-film-olympus-trip-35-den-nham-zuiko-40mm',
+                    'desc' => 'Máy ảnh film compact huyền thoại Olympus Trip 35 dùng tế bào quang điện Selenium không cần pin, ống kính D.Zuiko 40mm f/2.8 sắc nét, kèm dây đeo da vintage.',
+                    'condition' => ProductCondition::LIKE_NEW,
+                    'defect' => 'Thân máy sạch đẹp, cờ đỏ đo sáng hoạt động nhạy, buồng film kín sáng.',
+                    'type' => 'AUCTION',
+                    'price' => 850000.00,
+                    'status' => ProductStatus::APPROVED,
+                    'qty' => 1,
+                    'avail' => 1,
+                    'image' => 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=800',
+                ],
+            ]);
+        }
+
         foreach ($productsData as $pd) {
             $cat = $categories[$pd['category_slug']];
             $brand = $brands[$pd['brand_slug']];
@@ -389,7 +447,7 @@ class CatalogAndProductsSeeder extends Seeder
                     'status' => $pd['status'],
                     'rejection_reason' => $pd['rejection_reason'] ?? null,
                     'favorite_count' => 0,
-                    'approved_at' => $pd['status'] === ProductStatus::APPROVED ? now() : null,
+                    'approved_at' => $pd['status'] === ProductStatus::APPROVED ? now('Asia/Ho_Chi_Minh') : null,
                     'approved_by' => $pd['status'] === ProductStatus::APPROVED ? $moderator->id : null,
                 ]
             );

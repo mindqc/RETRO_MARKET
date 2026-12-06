@@ -33,3 +33,13 @@ Schedule::job(new ExpireUnpaidAuctionOrdersJob)
 Schedule::job(new AutoCompleteDeliveredOrdersJob)
     ->everyMinute()
     ->withoutOverlapping();
+
+Schedule::command('auctions:prune-ended')
+    ->daily()
+    ->timezone('Asia/Ho_Chi_Minh')
+    ->withoutOverlapping();
+
+Schedule::command('orders:auto-complete')
+    ->daily()
+    ->timezone('Asia/Ho_Chi_Minh')
+    ->withoutOverlapping();

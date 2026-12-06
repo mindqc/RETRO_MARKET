@@ -159,6 +159,8 @@ Route::prefix('v1')->group(function () {
             ->middleware('throttle:transactional');
 
         // Buyer Delivery Confirmation & Escrow Release
+        Route::post('/orders/{id}/confirm-received', [BuyerOrderController::class, 'confirmReceived'])
+            ->middleware('throttle:transactional');
         Route::post('/orders/{id}/confirm-delivery', [BuyerOrderController::class, 'confirmDelivery'])
             ->middleware('throttle:transactional');
 
@@ -208,6 +210,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/sellers/{id}/follow', [EngagementController::class, 'toggleFollow']);
 
         // Verified Order Reviews (BR-RV-01)
+        Route::post('/orders/{id}/review', [ReviewController::class, 'store'])
+            ->middleware('throttle:transactional');
         Route::post('/orders/{id}/reviews', [ReviewController::class, 'store'])
             ->middleware('throttle:transactional');
 

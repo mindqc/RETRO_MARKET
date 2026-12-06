@@ -37,6 +37,7 @@ class AuctionQueryService
         $tab = strtolower(trim($filters['tab'] ?? 'live'));
 
         $query = Auction::query()
+            ->excludeExpiredEnded()
             ->with([
                 'product.primaryImage',
                 'product.category',
@@ -45,21 +46,17 @@ class AuctionQueryService
                 'leadingBidder.profile',
             ]);
 
-        // Tab filters (use explicit ISO-8601 app timezone for PostgreSQL TIMESTAMPTZ safety)
-        $nowIso = now()->toIso8601String();
+        // Tab filters (use explicit ISO-8601 Asia/Ho_Chi_Minh timezone for PostgreSQL TIMESTAMPTZ safety)
+        $nowIso = now(Auction::AUCTION_TIMEZONE)->toIso8601String();
         match ($tab) {
             'ending_soon' => $query->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
                 ->where('auction_ends_at', '>', $nowIso)
                 ->orderBy('auction_ends_at', 'asc'),
             'upcoming' => $query->where('status', AuctionStatus::SCHEDULED->value)
                 ->orderBy('auction_starts_at', 'asc'),
-            'completed' => $query->whereIn('status', [
-                AuctionStatus::ENDED->value,
-                AuctionStatus::UNSOLD->value,
-                AuctionStatus::COMPLETED->value,
-                AuctionStatus::ENDED_UNSOLD->value,
-                AuctionStatus::WINNER_DEFAULTED->value,
-            ])->orderByDesc('closed_at')->orderByDesc('id'),
+            'completed' => $query->whereIn('status', Auction::ENDED_STATUSES)
+                ->orderByRaw('COALESCE(closed_at, auction_ends_at) DESC')
+                ->orderByDesc('id'),
             default => $query->whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
                 ->where('auction_ends_at', '>', $nowIso)
                 ->orderBy('auction_ends_at', 'asc'),
@@ -103,8 +100,42 @@ class AuctionQueryService
         $tab = strtolower(trim($tab));
 
         if ($tab === 'watchlist') {
-            return Auction::whereHas('watches', function ($q) use ($user) {
-                $q->where('user_id', $user->id);
+            return Auction::query()
+                ->excludeExpiredEnded()
+                ->whereHas('watches', function ($q) use ($user) {
+                    $q->where('user_id', $user->id);
+                })
+                ->with([
+                    'product.primaryImage',
+                    'product.category',
+                    'seller.sellerProfile',
+                    'session',
+                    'leadingBidder.profile',
+                ])
+                ->orderBy('auction_ends_at', 'asc')
+                ->paginate($perPage);
+        }
+
+        if ($tab === 'won') {
+            return Auction::query()
+                ->excludeExpiredEnded()
+                ->where('winner_id', $user->id)
+                ->with([
+                    'product.primaryImage',
+                    'product.category',
+                    'seller.sellerProfile',
+                    'session',
+                    'order.payments',
+                ])
+                ->orderByRaw('COALESCE(closed_at, auction_ends_at) DESC')
+                ->paginate($perPage);
+        }
+
+        // Default: participating
+        $paginator = Auction::query()
+            ->excludeExpiredEnded()
+            ->whereHas('bids', function ($q) use ($user) {
+                $q->where('bidder_id', $user->id);
             })
             ->with([
                 'product.primaryImage',
@@ -115,34 +146,6 @@ class AuctionQueryService
             ])
             ->orderBy('auction_ends_at', 'asc')
             ->paginate($perPage);
-        }
-
-        if ($tab === 'won') {
-            return Auction::where('winner_id', $user->id)
-                ->with([
-                    'product.primaryImage',
-                    'product.category',
-                    'seller.sellerProfile',
-                    'session',
-                    'order.payments',
-                ])
-                ->orderByDesc('closed_at')
-                ->paginate($perPage);
-        }
-
-        // Default: participating
-        $paginator = Auction::whereHas('bids', function ($q) use ($user) {
-            $q->where('bidder_id', $user->id);
-        })
-        ->with([
-            'product.primaryImage',
-            'product.category',
-            'seller.sellerProfile',
-            'session',
-            'leadingBidder.profile',
-        ])
-        ->orderBy('auction_ends_at', 'asc')
-        ->paginate($perPage);
 
         // Decorate with user's highest bid and leading status
         $paginator->getCollection()->transform(function (Auction $auction) use ($user) {
@@ -172,7 +175,7 @@ class AuctionQueryService
             ? $rawAuction->status->value
             : (string) $rawAuction->status;
 
-        $now = now();
+        $now = now(Auction::AUCTION_TIMEZONE);
         $rawEndsAt = $rawAuction->auction_ends_at;
 
         $isActiveAndExpired = (
@@ -242,7 +245,7 @@ class AuctionQueryService
 
         return [
             'auction' => $auction,
-            'server_time' => now()->toIso8601String(),
+            'server_time' => now(Auction::AUCTION_TIMEZONE)->toIso8601String(),
             'user_participation' => $userParticipation,
             'minimum_next_bid' => (float) $minimumNextBid,
             'has_reserve_price' => $auction->reserve_price !== null,
@@ -302,7 +305,7 @@ class AuctionQueryService
      */
     protected function syncExpiredLiveAuctions(): void
     {
-        $nowIso = now()->toIso8601String();
+        $nowIso = now(Auction::AUCTION_TIMEZONE)->toIso8601String();
         $hasExpired = Auction::whereIn('status', [AuctionStatus::LIVE->value, AuctionStatus::ACTIVE->value])
             ->where('auction_ends_at', '<=', $nowIso)
             ->exists();
@@ -317,7 +320,7 @@ class AuctionQueryService
      */
     protected function syncOverdueAuctionOrders(): void
     {
-        $nowIso = now()->toIso8601String();
+        $nowIso = now(Auction::AUCTION_TIMEZONE)->toIso8601String();
         $hasOverdue = Order::where('order_source', 'AUCTION')
             ->where('order_status', OrderStatus::PENDING_PAYMENT->value)
             ->where('payment_status', PaymentStatus::UNPAID->value)

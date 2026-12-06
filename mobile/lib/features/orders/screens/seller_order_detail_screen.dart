@@ -10,7 +10,6 @@ import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../models/order_model.dart';
 import '../viewmodels/seller_order_view_model.dart';
-import 'ship_order_form_modal.dart';
 
 /// M-SL-06: Seller Order Detail Screen managing cancellation responses (DEC-06),
 /// 100% seller net revenue reconciliation (DEC-04), and shipping pipeline triggers.
@@ -118,14 +117,142 @@ class _SellerOrderDetailScreenState
           ),
           const SizedBox(height: 10),
           const Divider(height: 1, color: AppColors.borderSubtle),
+          if (!order.isCancelled && !order.isRefundPending) ...[
+            const SizedBox(height: 12),
+            _buildOrderLifecycleStepper(order),
+          ],
           const SizedBox(height: 10),
           _buildRow('Trạng thái đơn hàng', order.orderStatus),
+          const SizedBox(height: 8),
+          _buildTextRow(
+            'Phương thức thanh toán',
+            order.isCod ? 'Thanh toán trực tiếp (COD)' : 'Chuyển khoản / VietQR',
+          ),
           const SizedBox(height: 8),
           _buildRow('Thanh toán người mua', order.paymentStatus),
           const SizedBox(height: 8),
           _buildRow('Tạm giữ tiền an toàn', order.escrowStatus),
           const SizedBox(height: 8),
           _buildRow('Trạng thái khiếu nại', order.disputeStatus),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrderLifecycleStepper(OrderModel order) {
+    final int currentStep;
+    if (order.isCompleted) {
+      currentStep = 3;
+    } else if (order.isDelivered) {
+      currentStep = 2;
+    } else if (order.isShipping) {
+      currentStep = 1;
+    } else {
+      currentStep = 0;
+    }
+
+    const stages = ['Chuẩn bị hàng', 'Đang giao', 'Đã giao', 'Hoàn thành'];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWarm,
+        borderRadius: DesignTokens.borderRadiusMd,
+        border: Border.all(color: AppColors.borderSubtle),
+      ),
+      child: Row(
+        children: List.generate(stages.length, (index) {
+          final isDone = index <= currentStep;
+          final isCurrent = index == currentStep;
+          return Expanded(
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    if (index > 0)
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: isDone
+                              ? AppColors.pineDeep
+                              : AppColors.borderWarm,
+                        ),
+                      ),
+                    Container(
+                      width: isCurrent ? 12 : 9,
+                      height: isCurrent ? 12 : 9,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isDone
+                            ? AppColors.pineDeep
+                            : AppColors.borderWarm,
+                        border: isCurrent
+                            ? Border.all(
+                                color: AppColors.ctaTerracotta,
+                                width: 2,
+                              )
+                            : null,
+                      ),
+                    ),
+                    if (index < stages.length - 1)
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: index < currentStep
+                              ? AppColors.pineDeep
+                              : AppColors.borderWarm,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  stages[index],
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
+                    color: isDone ? AppColors.pineDeep : AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildTextRow(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSection,
+        borderRadius: DesignTokens.borderRadiusMd,
+        border: Border.all(color: AppColors.borderSubtle),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.pineDeep,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
@@ -443,12 +570,12 @@ class _SellerOrderDetailScreenState
   Widget _buildBottomPipelineBar(OrderModel order, SellerOrderViewModel vm) {
     Widget? actionButton;
 
-    if (order.isPaid || order.isPreparing) {
+    if (order.isPreparing || order.isPaid || order.isConfirmed) {
       actionButton = ElevatedButton.icon(
         key: const Key('btn_seller_detail_ship'),
         icon: const Icon(Icons.local_shipping_outlined),
         label: const Text(
-          'Xác nhận giao hàng',
+          'Đã chuẩn bị & Gửi vận chuyển',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
@@ -461,47 +588,51 @@ class _SellerOrderDetailScreenState
         onPressed: vm.isActionLoading
             ? null
             : () async {
-                final shipped = await ShipOrderFormModal.show(
-                  context,
-                  orderId: order.id,
-                  orderCode: order.orderCode,
-                  onConfirmShip: ({
-                    required carrierName,
-                    String? trackingCode,
-                    shippingNote,
-                  }) async {
-                    await vm.shipOrder(
-                      order.id,
-                      carrierName: carrierName,
-                      trackingCode: trackingCode,
-                      shippingNote: shippingNote,
-                    );
-                  },
-                );
-                if (shipped == true && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Đã xác nhận giao hàng thành công!'),
+                final updated = await vm.shipOrder(order.id);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      updated != null
+                          ? 'Đã chuyển đơn #${order.orderCode} sang Đang giao.'
+                          : (vm.actionErrorMessage ??
+                              'Không thể cập nhật trạng thái vận chuyển.'),
                     ),
-                  );
-                }
+                  ),
+                );
               },
       );
-    } else if (order.isShipped) {
+    } else if (order.isShipping) {
       actionButton = ElevatedButton.icon(
         key: const Key('btn_seller_detail_deliver'),
         icon: const Icon(Icons.check_circle_outline),
         label: const Text(
-          'Xác nhận đã giao hàng thành công',
+          'Xác nhận đã giao (Demo Shipper)',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.statusWarning,
+          backgroundColor: AppColors.pineDeep,
           foregroundColor: AppColors.textLight,
+          elevation: 0,
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
-        onPressed: vm.isActionLoading ? null : () => vm.markDelivered(order.id),
+        onPressed: vm.isActionLoading
+            ? null
+            : () async {
+                final updated = await vm.markDelivered(order.id);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      updated != null
+                          ? 'Đã cập nhật đơn #${order.orderCode} sang Đã giao.'
+                          : (vm.actionErrorMessage ??
+                              'Không thể xác nhận đã giao hàng.'),
+                    ),
+                  ),
+                );
+              },
       );
     }
 

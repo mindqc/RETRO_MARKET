@@ -27,6 +27,7 @@ class ScheduledAuctionsSeeder extends Seeder
         $buyer2 = User::where('email', 'buyer.kiet@izithrift.local')->firstOrFail();
         $buyer3 = User::where('email', 'buyer.ha@izithrift.local')->firstOrFail();
         $demoUser = User::where('email', '23520310@gmail.com')->firstOrFail();
+        $demoUserNam = User::where('email', '23520977@gmail.com')->firstOrFail();
 
         $now = Carbon::now('Asia/Ho_Chi_Minh');
 
@@ -77,6 +78,7 @@ class ScheduledAuctionsSeeder extends Seeder
         $prd11 = Product::where('product_code', 'PRD-2026-0011')->firstOrFail();  // Áo Len Cardigan Dệt Sợi Cổ Điển
         $prd17 = Product::where('product_code', 'PRD-2026-0017')->firstOrFail();  // Áo Khoác Da Biker Vintage 80s
         $prd18 = Product::where('product_code', 'PRD-2026-0018')->firstOrFail();  // Máy Nghe Nhạc Sony Walkman Cassette 90s
+        $prd21 = Product::where('product_code', 'PRD-2026-0021')->firstOrFail();  // Máy Ảnh Film Olympus Trip 35 (Shop Nguyễn Hữu Phương Nam)
 
         // -------------------------------------------------------------------------
         // 2. 6 REAL ACTIVE AUCTIONS FOR LIVE DEMO (app timezone: Asia/Ho_Chi_Minh)
@@ -379,5 +381,32 @@ class ScheduledAuctionsSeeder extends Seeder
         );
 
         AuctionWatch::firstOrCreate(['auction_id' => $auc6->id, 'user_id' => $buyer3->id]);
+
+        // AUC-2026-0010: ACTIVE (5-MINUTE DEMO) - Owned by 23520977@gmail.com (Nguyễn Hữu Phương Nam)
+        $aucDemoNam = Auction::withTrashed()->updateOrCreate(
+            ['auction_code' => 'AUC-2026-0010'],
+            [
+                'product_id' => $prd21->id,
+                'seller_id' => $demoUserNam->id,
+                'session_id' => $session1->id,
+                'starting_price' => 850000.00,
+                'min_bid_increment' => 50000.00,
+                'reserve_price' => null,
+                'current_highest_bid' => 850000.00,
+                'leading_bidder_id' => null,
+                'winner_id' => null,
+                'bid_count' => 0,
+                'watch_count' => 2,
+                'auction_starts_at' => $now->copy(),
+                'auction_ends_at' => $now->copy()->addMinutes(5),
+                'closed_at' => null,
+                'extended_count' => 0,
+                'status' => AuctionStatus::ACTIVE,
+                'deleted_at' => null,
+            ]
+        );
+
+        AuctionWatch::firstOrCreate(['auction_id' => $aucDemoNam->id, 'user_id' => $buyer1->id]);
+        AuctionWatch::firstOrCreate(['auction_id' => $aucDemoNam->id, 'user_id' => $buyer2->id]);
     }
 }

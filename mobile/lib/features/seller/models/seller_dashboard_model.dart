@@ -8,6 +8,7 @@ class SellerDashboardModel {
   final double walletBalance;
   final double escrowHeldBalance;
   final double totalRevenue;
+  final double totalSales;
   final double averageRating;
   final int reviewCount;
   final int completedOrdersCount;
@@ -31,6 +32,7 @@ class SellerDashboardModel {
     this.walletBalance = 0.0,
     this.escrowHeldBalance = 0.0,
     this.totalRevenue = 0.0,
+    this.totalSales = 0.0,
     this.averageRating = 5.0,
     this.reviewCount = 0,
     this.completedOrdersCount = 0,
@@ -51,6 +53,9 @@ class SellerDashboardModel {
   /// Backward-compatible aliases
   int get paidOrdersCount => pendingShipmentCount;
   int get soldProductsCount => soldOutProductsCount;
+  double get availableBalance => walletBalance;
+  double get effectiveTotalSales =>
+      totalSales > 0 ? totalSales : totalRevenue;
 
   factory SellerDashboardModel.fromJson(Map<String, dynamic> json) {
     final actionCounters = json['action_counters'] is Map<String, dynamic>
@@ -77,15 +82,23 @@ class SellerDashboardModel {
       json['orders_to_process_count'] ?? actionCounters['orders_to_process'],
       defaultValue: pendingShip + preparing,
     );
+    final parsedRevenue = SafeJsonParser.toDouble(json['total_revenue']);
+    final parsedSales = SafeJsonParser.toDouble(
+      json['total_sales'],
+      defaultValue: parsedRevenue,
+    );
 
     return SellerDashboardModel(
       shopName: resolvedShopName,
       shopSlug: rawSlug,
       trustScore:
           SafeJsonParser.toDouble(json['trust_score'], defaultValue: 100.0),
-      walletBalance: SafeJsonParser.toDouble(json['wallet_balance']),
+      walletBalance: SafeJsonParser.toDouble(
+        json['available_balance'] ?? json['wallet_balance'],
+      ),
       escrowHeldBalance: SafeJsonParser.toDouble(json['escrow_held_balance']),
-      totalRevenue: SafeJsonParser.toDouble(json['total_revenue']),
+      totalRevenue: parsedRevenue,
+      totalSales: parsedSales > 0 ? parsedSales : parsedRevenue,
       averageRating:
           SafeJsonParser.toDouble(json['average_rating'], defaultValue: 0.0),
       reviewCount: SafeJsonParser.toInt(json['review_count']),
@@ -130,8 +143,10 @@ class SellerDashboardModel {
       'shop_slug': shopSlug,
       'trust_score': trustScore,
       'wallet_balance': walletBalance,
+      'available_balance': walletBalance,
       'escrow_held_balance': escrowHeldBalance,
       'total_revenue': totalRevenue,
+      'total_sales': effectiveTotalSales,
       'average_rating': averageRating,
       'review_count': reviewCount,
       'completed_orders_count': completedOrdersCount,

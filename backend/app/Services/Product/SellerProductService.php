@@ -32,7 +32,7 @@ class SellerProductService
         // Action & Quick Counters
         $ordersPendingShipment = Order::query()
             ->where('seller_id', $seller->id)
-            ->where('order_status', OrderStatus::PAID)
+            ->whereIn('order_status', [OrderStatus::PAID, OrderStatus::CONFIRMED])
             ->count();
 
         $ordersPreparingCount = Order::query()
@@ -42,7 +42,7 @@ class SellerProductService
 
         $ordersShippingCount = Order::query()
             ->where('seller_id', $seller->id)
-            ->where('order_status', OrderStatus::SHIPPED)
+            ->whereIn('order_status', [OrderStatus::SHIPPING, OrderStatus::SHIPPED])
             ->count();
 
         $ordersDeliveredCount = Order::query()
@@ -110,14 +110,16 @@ class SellerProductService
         $activeAuctionsCount = Auction::query()
             ->where('seller_id', $seller->id)
             ->whereIn('status', ['LIVE', 'ACTIVE'])
-            ->where('auction_ends_at', '>', now()->toIso8601String())
+            ->where('auction_ends_at', '>', now('Asia/Ho_Chi_Minh')->toIso8601String())
             ->count();
 
         return [
             'shop_slug' => $sellerProfile?->shop_slug,
             'wallet_balance' => (float) ($sellerProfile?->wallet_balance ?? 0.0),
+            'available_balance' => (float) ($sellerProfile?->wallet_balance ?? 0.0),
             'escrow_held_balance' => (float) ($sellerProfile?->escrow_held_balance ?? 0.0),
             'total_revenue' => $totalRevenue,
+            'total_sales' => max($totalRevenue, (float) ($sellerProfile?->total_sales ?? 0.0)),
             'trust_score' => (float) ($sellerProfile?->trust_score ?? 100.0),
             'average_rating' => (float) ($sellerProfile?->average_rating ?? 0.0),
             'review_count' => (int) ($sellerProfile?->review_count ?? 0),

@@ -147,14 +147,40 @@ class OrderFulfillmentRepository {
     return OrderModel.fromJson(data);
   }
 
-  /// Buyer confirms satisfactory delivery, immediately releasing 100% item_subtotal to Seller (DEC-04 / OF-05).
-  /// POST /api/v1/orders/{id}/confirm-delivery
+  /// Buyer confirms satisfactory delivery, immediately releasing escrow / crediting sales (DEC-04 / OF-05).
+  /// POST /api/v1/orders/{id}/confirm-received
   Future<OrderModel> confirmDeliveryAndReleaseEscrow(int orderId) async {
     final response = await dioClient.post<Map<String, dynamic>>(
-      ApiEndpoints.confirmDelivery(orderId),
+      '/orders/$orderId/confirm-received',
     );
     final data = _extractDataMap(response.data);
+    if (data['order'] is Map<String, dynamic>) {
+      return OrderModel.fromJson(data['order'] as Map<String, dynamic>);
+    }
+    if (data['order'] is Map) {
+      return OrderModel.fromJson(
+        Map<String, dynamic>.from(data['order'] as Map),
+      );
+    }
     return OrderModel.fromJson(data);
+  }
+
+  /// Buyer submits shop rating & comment after order is COMPLETED.
+  /// POST /api/v1/orders/{id}/review
+  Future<Map<String, dynamic>> submitOrderReview(
+    int orderId, {
+    required int rating,
+    String? comment,
+  }) async {
+    final trimmedComment = comment?.trim() ?? '';
+    final response = await dioClient.post<Map<String, dynamic>>(
+      '/orders/$orderId/review',
+      data: {
+        'rating': rating,
+        if (trimmedComment.isNotEmpty) 'comment': trimmedComment,
+      },
+    );
+    return _extractDataMap(response.data);
   }
 
   // ==========================================

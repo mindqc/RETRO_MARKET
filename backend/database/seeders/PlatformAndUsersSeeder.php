@@ -12,6 +12,7 @@ use App\Models\UserAddress;
 use App\Models\UserProfile;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class PlatformAndUsersSeeder extends Seeder
@@ -281,5 +282,64 @@ class PlatformAndUsersSeeder extends Seeder
         );
 
         Cart::firstOrCreate(['user_id' => $demoUser->id]);
+
+        // 4. Demo User Account (23520977@gmail.com - Nguyễn Hữu Phương Nam)
+        $nowVn = now('Asia/Ho_Chi_Minh');
+
+        $demoUserNam = User::updateOrCreate(
+            ['email' => '23520977@gmail.com'],
+            [
+                'display_name' => 'Nguyễn Hữu Phương Nam',
+                'phone' => '0903235977',
+                'password_hash' => Hash::make('12345678'),
+                'role' => UserRole::REGISTERED_USER,
+                'status' => UserStatus::ACTIVE,
+                'status_reason' => null,
+                'suspended_until' => null,
+                'last_login_at' => $nowVn,
+            ]
+        );
+
+        if (Schema::hasColumn('users', 'email_verified_at')) {
+            $demoUserNam->forceFill(['email_verified_at' => $nowVn])->save();
+        }
+
+        UserProfile::updateOrCreate(
+            ['user_id' => $demoUserNam->id],
+            [
+                'avatar_url' => 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200',
+                'bio' => 'Cửa hàng đồ vintage tuyển chọn & đấu giá trực tiếp của Nguyễn Hữu Phương Nam trên izithrift',
+                'seasonal_decor_enabled' => true,
+            ]
+        );
+
+        SellerProfile::updateOrCreate(
+            ['user_id' => $demoUserNam->id],
+            [
+                'shop_slug' => 'nguyen-huu-phuong-nam',
+                'trust_score' => 100.00,
+                'average_rating' => 5.00,
+                'review_count' => 12,
+                'completed_orders_count' => 12,
+                'wallet_balance' => 1500000.00,
+                'escrow_held_balance' => 0.00,
+                'auction_default_count' => 0,
+                'dispute_lost_count' => 0,
+            ]
+        );
+
+        UserAddress::updateOrCreate(
+            ['user_id' => $demoUserNam->id, 'is_default' => true],
+            [
+                'recipient_name' => 'Nguyễn Hữu Phương Nam',
+                'recipient_phone' => $demoUserNam->phone,
+                'province_city' => 'Thành phố Hồ Chí Minh',
+                'district_ward' => 'Phường Linh Trung, TP. Thủ Đức',
+                'street_address' => 'Khu phố 6, Phường Linh Trung, TP. Thủ Đức, TP. Hồ Chí Minh',
+                'is_default' => true,
+            ]
+        );
+
+        Cart::firstOrCreate(['user_id' => $demoUserNam->id]);
     }
 }

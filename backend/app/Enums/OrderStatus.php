@@ -8,6 +8,7 @@ enum OrderStatus: string
     case CONFIRMED = 'CONFIRMED';
     case PAID = 'PAID';
     case PREPARING = 'PREPARING';
+    case SHIPPING = 'SHIPPING';
     case SHIPPED = 'SHIPPED';
     case DELIVERED = 'DELIVERED';
     case COMPLETED = 'COMPLETED';
@@ -21,7 +22,8 @@ enum OrderStatus: string
             self::PENDING_PAYMENT => 'Chờ thanh toán',
             self::CONFIRMED => 'Đã xác nhận (COD)',
             self::PAID => 'Đã thanh toán / Chờ chuẩn bị',
-            self::PREPARING => 'Người bán đang chuẩn bị hàng',
+            self::PREPARING => 'Chuẩn bị hàng',
+            self::SHIPPING => 'Đang giao hàng',
             self::SHIPPED => 'Đang giao hàng',
             self::DELIVERED => 'Đã giao hàng thành công',
             self::COMPLETED => 'Đơn hàng hoàn tất',

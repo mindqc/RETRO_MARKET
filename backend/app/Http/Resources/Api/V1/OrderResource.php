@@ -11,7 +11,7 @@ class OrderResource extends JsonResource
     public function toArray(Request $request): array
     {
         $appTz = (string) (config('app.timezone') ?: 'Asia/Ho_Chi_Minh');
-        $now = now();
+        $now = now($appTz);
         $orderStatus = $this->order_status?->value ?? (string) $this->order_status;
         $paymentDeadline = $this->payment_expires_at?->copy()->setTimezone($appTz)->toIso8601String();
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $this->payment_expires_at !== null)
@@ -96,6 +96,12 @@ class OrderResource extends JsonResource
             }),
             'active_dispute_id' => $this->whenLoaded('dispute', function () {
                 return $this->dispute?->id;
+            }),
+            'has_review' => $this->whenLoaded('review', function () {
+                return $this->review !== null;
+            }),
+            'review' => $this->whenLoaded('review', function () {
+                return $this->review ? new ReviewResource($this->review) : null;
             }),
         ];
     }

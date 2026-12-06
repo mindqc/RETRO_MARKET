@@ -54,9 +54,20 @@ class OrderFulfillmentService
 
                 $resolvedStatuses = [];
                 foreach ($tokens as $token) {
+                    if (in_array($token, ['SHIPPING', 'SHIPPED'], true)) {
+                        $resolvedStatuses[] = OrderStatus::SHIPPING->value;
+                        $resolvedStatuses[] = OrderStatus::SHIPPED->value;
+                        continue;
+                    }
+
+                    if (in_array($token, ['PENDING', 'PENDING_PROCESSING', 'CONFIRMED'], true)) {
+                        $resolvedStatuses[] = OrderStatus::PREPARING->value;
+                        $resolvedStatuses[] = OrderStatus::PAID->value;
+                        $resolvedStatuses[] = OrderStatus::CONFIRMED->value;
+                        continue;
+                    }
+
                     $mapped = match ($token) {
-                        'PENDING', 'PENDING_PROCESSING', 'CONFIRMED' => OrderStatus::PAID->value,
-                        'SHIPPING' => OrderStatus::SHIPPED->value,
                         'CANCELED' => OrderStatus::CANCELLED->value,
                         default => $token,
                     };
@@ -92,7 +103,7 @@ class OrderFulfillmentService
     }
 
     /**
-     * Seller marks order as preparing (PAID -> PREPARING).
+     * Seller marks order as preparing (PAID / CONFIRMED -> PREPARING).
      *
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
@@ -111,17 +122,24 @@ class OrderFulfillmentService
                 ? $lockedOrder->order_status->value
                 : (string) $lockedOrder->order_status;
 
+            if ($orderStatus === OrderStatus::PREPARING->value) {
+                return $lockedOrder->fresh(['items', 'buyer.profile', 'shipment']);
+            }
+
             $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
                 ? $lockedOrder->payment_status->value
                 : (string) $lockedOrder->payment_status;
+            $isCod = strtoupper((string) ($lockedOrder->payment_method ?? 'VIETQR')) === 'COD';
 
-            if ($orderStatus !== 'PAID' || $paymentStatus !== 'PAID') {
-                throw new InvalidStateTransitionException('Chỉ có thể chuẩn bị hàng cho đơn đã thanh toán (PAID).');
+            if (! in_array($orderStatus, ['PAID', 'CONFIRMED'], true) || (! $isCod && $paymentStatus !== 'PAID')) {
+                throw new InvalidStateTransitionException('Chỉ có thể chuyển sang chuẩn bị hàng cho đơn đã thanh toán hoặc đơn COD đã xác nhận.');
             }
+
+            $now = now('Asia/Ho_Chi_Minh');
 
             $lockedOrder->update([
                 'order_status' => OrderStatus::PREPARING,
-                'preparing_at' => now(),
+                'preparing_at' => $now,
             ]);
 
             Notification::create([
@@ -140,7 +158,8 @@ class OrderFulfillmentService
     }
 
     /**
-     * Seller ships order and provides optional shipment tracking info (PAID / PREPARING -> SHIPPED).
+     * Seller ships order and transitions PREPARING (or legacy PAID/CONFIRMED) -> SHIPPING.
+     * Supports both online-paid and COD orders, for both fixed-price and auction orders.
      *
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
@@ -162,16 +181,17 @@ class OrderFulfillmentService
             $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
                 ? $lockedOrder->payment_status->value
                 : (string) $lockedOrder->payment_status;
+            $isCod = strtoupper((string) ($lockedOrder->payment_method ?? 'VIETQR')) === 'COD';
 
-            if (! in_array($orderStatus, ['PAID', 'PREPARING'], true) || $paymentStatus !== 'PAID') {
-                throw new InvalidStateTransitionException('Chỉ có thể giao hàng cho đơn đã thanh toán (PAID) hoặc đang chuẩn bị hàng (PREPARING).');
+            if (! in_array($orderStatus, ['PREPARING', 'PAID', 'CONFIRMED'], true) || (! $isCod && $paymentStatus !== 'PAID')) {
+                throw new InvalidStateTransitionException('Chỉ có thể chuyển sang đang giao hàng khi đơn đang chuẩn bị hàng (PREPARING).');
             }
 
             if ($lockedOrder->cancellation_requested) {
                 throw new InvalidStateTransitionException('Đơn hàng đang có yêu cầu hủy từ người mua. Vui lòng phản hồi yêu cầu hủy trước khi giao vận.');
             }
 
-            $now = now();
+            $now = now('Asia/Ho_Chi_Minh');
             $rawCarrier = isset($shipmentData['carrier_name']) ? trim((string) $shipmentData['carrier_name']) : '';
             $rawTracking = isset($shipmentData['tracking_code']) ? trim((string) $shipmentData['tracking_code']) : '';
             $carrierName = $rawCarrier !== '' ? $rawCarrier : 'Giao Hàng Nhanh';
@@ -193,20 +213,16 @@ class OrderFulfillmentService
             );
 
             $lockedOrder->update([
-                'order_status' => OrderStatus::SHIPPED,
+                'order_status' => OrderStatus::SHIPPING,
                 'preparing_at' => $lockedOrder->preparing_at ?? $now,
                 'shipped_at' => $now,
             ]);
 
-            $notificationBody = $trackingCode !== ''
-                ? "Đơn hàng #{$lockedOrder->order_code} đã được gửi qua {$carrierName} (Mã vận đơn: {$trackingCode})."
-                : "Đơn hàng #{$lockedOrder->order_code} đã được bàn giao cho đơn vị vận chuyển {$carrierName}.";
-
             Notification::create([
                 'user_id' => $lockedOrder->buyer_id,
-                'type' => 'ORDER_SHIPPED',
-                'title' => 'Đơn hàng đã được giao cho đơn vị vận chuyển',
-                'body' => $notificationBody,
+                'type' => 'ORDER_SHIPPING',
+                'title' => 'Đơn hàng đang được giao',
+                'body' => 'Đơn hàng của bạn đang được giao cho đơn vị vận chuyển.',
                 'target_type' => 'orders',
                 'target_id' => $lockedOrder->id,
                 'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
@@ -218,7 +234,8 @@ class OrderFulfillmentService
     }
 
     /**
-     * Seller marks order as delivered and freezes auto_complete_at timestamp (BR-OR-05 / ADR-05).
+     * Seller marks order as delivered (SHIPPING / SHIPPED -> DELIVERED), records delivered_at
+     * in Asia/Ho_Chi_Minh, sets auto_complete_at = delivered_at + 3 days, and notifies buyer.
      *
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
@@ -237,15 +254,17 @@ class OrderFulfillmentService
                 ? $lockedOrder->order_status->value
                 : (string) $lockedOrder->order_status;
 
-            if ($orderStatus !== 'SHIPPED') {
-                throw new InvalidStateTransitionException('Chỉ có thể đánh dấu đã giao cho đơn hàng đang ở trạng thái SHIPPED.');
+            if (! in_array($orderStatus, ['SHIPPING', 'SHIPPED'], true)) {
+                throw new InvalidStateTransitionException('Chỉ có thể đánh dấu đã giao cho đơn hàng đang ở trạng thái Đang giao (SHIPPING).');
             }
+
+            $now = now('Asia/Ho_Chi_Minh');
 
             $shipment = Shipment::where('order_id', $lockedOrder->id)->first();
             if ($shipment) {
                 $shipment->update([
                     'status' => 'DELIVERED',
-                    'delivered_at' => now(),
+                    'delivered_at' => $now,
                     'updated_by' => $seller->id,
                 ]);
             } else {
@@ -254,17 +273,16 @@ class OrderFulfillmentService
                     'carrier_name' => 'Giao hàng trực tiếp',
                     'tracking_code' => 'LOCAL-DIRECT',
                     'status' => 'DELIVERED',
-                    'delivered_at' => now(),
+                    'delivered_at' => $now,
                     'updated_by' => $seller->id,
                 ]);
             }
 
-            $durationSeconds = $this->platformConfigService->orderAutoCompleteDurationSeconds();
-            $autoCompleteAt = now()->addSeconds($durationSeconds);
+            $autoCompleteAt = $now->copy()->addDays(3);
 
             $lockedOrder->update([
                 'order_status' => OrderStatus::DELIVERED,
-                'delivered_at' => now(),
+                'delivered_at' => $now,
                 'auto_complete_at' => $autoCompleteAt,
             ]);
 
@@ -272,8 +290,8 @@ class OrderFulfillmentService
                 'user_id' => $lockedOrder->buyer_id,
                 'type' => 'ORDER_DELIVERED',
                 'title' => 'Đơn hàng đã giao thành công',
-                'body' => "Đơn hàng {$lockedOrder->order_code} đã giao thành công! Hãy đánh giá shop để nhận điểm uy tín nhé.",
-                'target_type' => 'order',
+                'body' => "Đơn hàng #{$lockedOrder->order_code} đã được giao thành công. Vui lòng kiểm tra sản phẩm và xác nhận đã nhận hàng trong vòng 3 ngày.",
+                'target_type' => 'orders',
                 'target_id' => $lockedOrder->id,
                 'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
                 'is_read' => false,

@@ -1,14 +1,17 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/error/api_exception.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/state/base_view_model.dart';
+import '../../seller/viewmodels/seller_hub_view_model.dart';
 import '../models/order_model.dart';
 import '../repositories/order_fulfillment_repository.dart';
 
-/// ViewModel managing Buyer Purchases list, detail, 3-tier cancellation, and delivery confirmation (M-OR-02..05).
+/// ViewModel managing Buyer Purchases list, detail, 3-tier cancellation, delivery confirmation, and shop review (M-OR-02..05).
 class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
   final OrderFulfillmentRepository repository;
+  final VoidCallback? onOrderCompleted;
 
   String currentTab = 'ALL';
   OrderModel? selectedOrder;
@@ -16,7 +19,10 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
   bool isActionLoading = false;
   String? actionErrorMessage;
 
-  BuyerOrderViewModel({required this.repository});
+  BuyerOrderViewModel({
+    required this.repository,
+    this.onOrderCompleted,
+  });
 
   String _extractErrorMessage(Object error) {
     if (error is DioException) {
@@ -136,7 +142,7 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
     }
   }
 
-  /// Confirms delivery and releases 100% item_subtotal into Seller Wallet (DEC-04 / OF-05)
+  /// Confirms delivery (POST /orders/{id}/confirm-received) and transitions order to COMPLETED (DEC-04 / OF-05)
   Future<OrderModel?> confirmDelivery(int orderId) async {
     isActionLoading = true;
     actionErrorMessage = null;
@@ -148,6 +154,7 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
       );
       selectedOrder = completed;
       _updateOrderInList(completed);
+      onOrderCompleted?.call();
       isActionLoading = false;
       notifyListeners();
       return completed;
@@ -157,6 +164,49 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
           'Không thể xác nhận nhận hàng: ${_extractErrorMessage(e)}';
       notifyListeners();
       return null;
+    }
+  }
+
+  /// Submits shop feedback review (POST /orders/{id}/review) after order is COMPLETED
+  Future<bool> submitReview(
+    int orderId, {
+    required int rating,
+    String? comment,
+  }) async {
+    isActionLoading = true;
+    actionErrorMessage = null;
+    notifyListeners();
+
+    try {
+      await repository.submitOrderReview(
+        orderId,
+        rating: rating,
+        comment: comment,
+      );
+
+      if (selectedOrder != null && selectedOrder!.id == orderId) {
+        selectedOrder = selectedOrder!.copyWith(canReview: false);
+      }
+      final current = state.data;
+      if (current != null) {
+        final updatedItems = current.items.map((o) {
+          return o.id == orderId ? o.copyWith(canReview: false) : o;
+        }).toList();
+        setSuccess(PaginatedResponse(
+          items: updatedItems,
+          meta: current.meta,
+        ));
+      }
+
+      isActionLoading = false;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      isActionLoading = false;
+      actionErrorMessage =
+          'Không thể gửi đánh giá: ${_extractErrorMessage(e)}';
+      notifyListeners();
+      return false;
     }
   }
 
@@ -176,7 +226,13 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
 }
 
 /// Riverpod provider for BuyerOrderViewModel
-final buyerOrderViewModelProvider = ChangeNotifierProvider.autoDispose<BuyerOrderViewModel>((ref) {
+final buyerOrderViewModelProvider =
+    ChangeNotifierProvider.autoDispose<BuyerOrderViewModel>((ref) {
   final repo = ref.watch(orderFulfillmentRepositoryProvider);
-  return BuyerOrderViewModel(repository: repo);
+  return BuyerOrderViewModel(
+    repository: repo,
+    onOrderCompleted: () {
+      ref.read(sellerHubRefreshTickProvider.notifier).state++;
+    },
+  );
 });

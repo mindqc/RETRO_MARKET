@@ -5,15 +5,37 @@ namespace App\Models;
 use App\Enums\AuctionStatus;
 use Carbon\Carbon;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Auction extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
+
+    public const AUCTION_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+    public const ENDED_RETENTION_DAYS = 7;
+
+    public const OPEN_STATUSES = [
+        AuctionStatus::SCHEDULED->value,
+        AuctionStatus::LIVE->value,
+        AuctionStatus::ACTIVE->value,
+    ];
+
+    public const ENDED_STATUSES = [
+        AuctionStatus::ENDED->value,
+        'CLOSED',
+        AuctionStatus::COMPLETED->value,
+        AuctionStatus::UNSOLD->value,
+        AuctionStatus::ENDED_UNSOLD->value,
+        AuctionStatus::WINNER_DEFAULTED->value,
+        AuctionStatus::CANCELLED->value,
+    ];
 
     protected $table = 'auctions';
 
@@ -56,12 +78,21 @@ class Auction extends Model
             'auction_ends_at' => 'datetime',
             'last_extended_at' => 'datetime',
             'closed_at' => 'datetime',
+            'deleted_at' => 'datetime',
         ];
     }
 
     /**
-     * Always persist timestamps with an explicit timezone offset so PostgreSQL TIMESTAMPTZ
-     * stores the exact instant matching app timezone (e.g., +07:00).
+     * Always generate model timestamps (including deleted_at) in Asia/Ho_Chi_Minh timezone.
+     */
+    public function freshTimestamp(): Carbon
+    {
+        return now(self::AUCTION_TIMEZONE);
+    }
+
+    /**
+     * Always persist timestamps with an explicit Asia/Ho_Chi_Minh offset (+07:00)
+     * so PostgreSQL TIMESTAMPTZ stores the exact instant without UTC drift.
      */
     public function fromDateTime($value)
     {
@@ -69,23 +100,45 @@ class Auction extends Model
             return $value;
         }
 
-        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
-
         return Carbon::instance($this->asDateTime($value))
-            ->setTimezone($tz)
+            ->setTimezone(self::AUCTION_TIMEZONE)
             ->toIso8601String();
     }
 
     /**
-     * Always serialize dates as ISO-8601 with explicit timezone offset (e.g., +07:00).
+     * Always serialize dates as ISO-8601 with explicit Asia/Ho_Chi_Minh offset (+07:00).
      */
     protected function serializeDate(DateTimeInterface $date): string
     {
-        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
-
         return Carbon::instance($date)
-            ->setTimezone($tz)
+            ->setTimezone(self::AUCTION_TIMEZONE)
             ->toIso8601String();
+    }
+
+    /**
+     * Hide ended auctions that finished more than $days days ago in Asia/Ho_Chi_Minh
+     * based on COALESCE(closed_at, auction_ends_at).
+     */
+    public function scopeExcludeExpiredEnded(Builder $query, int $days = self::ENDED_RETENTION_DAYS): Builder
+    {
+        $cutoffIso = now(self::AUCTION_TIMEZONE)->subDays($days)->toIso8601String();
+
+        return $query->where(function (Builder $sub) use ($cutoffIso) {
+            $sub->whereIn('status', self::OPEN_STATUSES)
+                ->orWhereRaw('COALESCE(closed_at, auction_ends_at) >= ?', [$cutoffIso]);
+        });
+    }
+
+    /**
+     * Select ended auctions that finished more than $days days ago in Asia/Ho_Chi_Minh
+     * based on COALESCE(closed_at, auction_ends_at) for daily soft-delete pruning.
+     */
+    public function scopePrunableEnded(Builder $query, int $days = self::ENDED_RETENTION_DAYS): Builder
+    {
+        $cutoffIso = now(self::AUCTION_TIMEZONE)->subDays($days)->toIso8601String();
+
+        return $query->whereIn('status', self::ENDED_STATUSES)
+            ->whereRaw('COALESCE(closed_at, auction_ends_at) < ?', [$cutoffIso]);
     }
 
     /**

@@ -19,6 +19,7 @@ class SellerProfile extends Model
         'average_rating',
         'review_count',
         'completed_orders_count',
+        'total_sales',
         'wallet_balance',
         'escrow_held_balance',
         'auction_default_count',
@@ -30,6 +31,7 @@ class SellerProfile extends Model
         return [
             'trust_score' => 'decimal:2',
             'average_rating' => 'decimal:2',
+            'total_sales' => 'decimal:2',
             'wallet_balance' => 'decimal:2',
             'escrow_held_balance' => 'decimal:2',
             'review_count' => 'integer',

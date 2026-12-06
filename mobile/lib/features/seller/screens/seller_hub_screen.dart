@@ -23,13 +23,28 @@ class SellerHubScreen extends ConsumerStatefulWidget {
   ConsumerState<SellerHubScreen> createState() => _SellerHubScreenState();
 }
 
-class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
+class _SellerHubScreenState extends ConsumerState<SellerHubScreen>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(sellerHubViewModelProvider).loadDashboard();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      ref.read(sellerHubViewModelProvider).refresh();
+    }
   }
 
   Future<void> _navigateAndRefresh(String route) async {
@@ -280,9 +295,79 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             ],
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // 2 Financial Metrics side-by-side: Số dư khả dụng & Tạm giữ tiền an toàn
+          // Highlighted Sales Metric: Doanh số
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.14),
+              borderRadius: DesignTokens.borderRadiusMd,
+              border: Border.all(
+                color: AppColors.creamBadgeBg.withValues(alpha: 0.34),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.trending_up_rounded,
+                      size: 16,
+                      color: AppColors.creamBadgeBg,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Doanh số',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textLight.withValues(alpha: 0.92),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        borderRadius: DesignTokens.borderRadiusFull,
+                      ),
+                      child: Text(
+                        '${data.completedOrdersCount} đơn hoàn thành',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.creamBadgeBg,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  VndFormatter.format(data.effectiveTotalSales),
+                  key: const Key('txt_seller_total_sales'),
+                  style: AppTypography.headingMedium.copyWith(
+                    color: AppColors.textLight,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          // 2 Financial Metrics side-by-side: Số dư khả dụng & Tiền chờ giải ngân
           Row(
             children: [
               Expanded(
@@ -321,10 +406,10 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        VndFormatter.format(data.walletBalance),
+                        VndFormatter.format(data.availableBalance),
                         style: AppTypography.headingMedium.copyWith(
                           color: AppColors.textLight,
-                          fontSize: 18,
+                          fontSize: 17,
                           fontWeight: FontWeight.w800,
                         ),
                         maxLines: 1,
@@ -358,7 +443,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                           const SizedBox(width: 5),
                           Expanded(
                             child: Text(
-                              'Tạm giữ tiền an toàn',
+                              'Tiền chờ giải ngân',
                               style: AppTypography.caption.copyWith(
                                 color: AppColors.textLight.withValues(alpha: 0.88),
                                 fontSize: 11,
@@ -374,7 +459,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                         VndFormatter.format(data.escrowHeldBalance),
                         style: AppTypography.headingMedium.copyWith(
                           color: AppColors.creamBadgeBg,
-                          fontSize: 18,
+                          fontSize: 17,
                           fontWeight: FontWeight.w800,
                         ),
                         maxLines: 1,
@@ -472,13 +557,13 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               width: cardWidth,
               title: 'Đơn cần xử lý',
               subtitle:
-                  'Chờ: ${data.pendingShipmentCount} • Chuẩn bị: ${data.preparingOrdersCount}',
+                  'Chuẩn bị: ${data.ordersToProcessCount} • Đang giao: ${data.shippingOrdersCount}',
               count: data.ordersToProcessCount,
               icon: Icons.local_shipping_outlined,
               accentColor: AppColors.ctaTerracotta,
               highlight: data.ordersToProcessCount > 0,
               onTap: () => _navigateAndRefresh(
-                AppRoutes.sellerOrdersPath('PAID'),
+                AppRoutes.sellerOrdersPath('PREPARING'),
               ),
             ),
             _buildStatTile(
@@ -624,9 +709,9 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             iconColor: AppColors.ctaTerracotta,
             title: 'Quản lý Đơn bán',
             subtitle:
-                'Chờ xử lý (${data.pendingShipmentCount}) • Chuẩn bị (${data.preparingOrdersCount}) • Đang giao (${data.shippingOrdersCount}) • Đã giao (${data.deliveredOrdersCount})',
+                'Chuẩn bị hàng (${data.ordersToProcessCount}) • Đang giao (${data.shippingOrdersCount}) • Đã giao (${data.deliveredOrdersCount}) • Hoàn thành (${data.completedOrdersCount})',
             onTap: () => _navigateAndRefresh(
-              AppRoutes.sellerOrdersPath('PAID'),
+              AppRoutes.sellerOrdersPath('PREPARING'),
             ),
           ),
           const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
@@ -646,7 +731,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             iconColor: AppColors.primaryVintageBrown,
             title: 'Sổ cái ví & Doanh thu',
             subtitle:
-                'Doanh thu hoàn tất: ${VndFormatter.format(data.totalRevenue)} (${data.completedOrdersCount} đơn)',
+                'Doanh số hoàn thành: ${VndFormatter.format(data.effectiveTotalSales)} (${data.completedOrdersCount} đơn)',
             onTap: () => _navigateAndRefresh(AppRoutes.sellerWallet),
           ),
           if (sellerUserId != null && sellerUserId > 0) ...[

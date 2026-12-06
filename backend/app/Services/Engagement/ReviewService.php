@@ -62,7 +62,7 @@ class ReviewService
                 'status' => 'VISIBLE',
             ]);
 
-            // Re-calculate seller average rating and review count
+            // Re-calculate seller average rating, review count, and trust score
             $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)
                 ->lockForUpdate()
                 ->first();
@@ -72,11 +72,16 @@ class ReviewService
                     ->where('status', 'VISIBLE');
 
                 $count = $visibleReviews->count();
-                $avg = $visibleReviews->avg('rating') ?? 0;
+                $avg = (float) ($visibleReviews->avg('rating') ?? 0);
+                $penalties = ((int) $sellerProfile->dispute_lost_count * 5) + ((int) $sellerProfile->auction_default_count * 5);
+                $trustScore = $count > 0
+                    ? max(0.00, min(100.00, round(($avg / 5.0) * 100 - $penalties, 2)))
+                    : (float) $sellerProfile->trust_score;
 
                 $sellerProfile->update([
                     'review_count' => $count,
                     'average_rating' => round($avg, 2),
+                    'trust_score' => $trustScore,
                 ]);
             }
 

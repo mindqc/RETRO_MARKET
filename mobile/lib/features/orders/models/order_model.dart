@@ -116,7 +116,8 @@ class OrderModel {
   bool get isConfirmed => orderStatus == 'CONFIRMED';
   bool get isPaid => orderStatus == 'PAID';
   bool get isPreparing => orderStatus == 'PREPARING';
-  bool get isShipped => orderStatus == 'SHIPPED';
+  bool get isShipping => orderStatus == 'SHIPPING' || orderStatus == 'SHIPPED';
+  bool get isShipped => isShipping;
   bool get isDelivered => orderStatus == 'DELIVERED';
   bool get isCompleted => orderStatus == 'COMPLETED';
   bool get isCancelled => orderStatus == 'CANCELLED';
@@ -127,6 +128,7 @@ class OrderModel {
   bool get isDisputed => disputeStatus != 'NONE' && disputeStatus != 'RESOLVED';
 
   // Source & Pre-Cancellation Payment Getters
+  bool get isCod => paymentMethod?.toUpperCase() == 'COD';
   bool get isAuctionOrder =>
       (auctionId != null && auctionId! > 0) ||
       orderSource?.toUpperCase() == 'AUCTION';
@@ -149,10 +151,62 @@ class OrderModel {
   bool get canSellerRespondCancel => isPreparing && cancellationRequested;
 
   // Completion & Dispute Capabilities
-  bool get canBuyerConfirmDelivery => (isShipped || isDelivered) && !isDisputed;
+  bool get canBuyerConfirmDelivery => isDelivered && !isDisputed;
   bool get canBuyerOpenDispute =>
       (isShipped || isDelivered) &&
       (disputeStatus == 'NONE' || disputeStatus.isEmpty);
+
+  OrderModel copyWith({
+    String? orderStatus,
+    bool? canReview,
+  }) {
+    return OrderModel(
+      id: id,
+      orderCode: orderCode,
+      buyerId: buyerId,
+      buyerName: buyerName,
+      sellerId: sellerId,
+      shopName: shopName,
+      shopSlug: shopSlug,
+      sellerAvatarUrl: sellerAvatarUrl,
+      trustScore: trustScore,
+      recipientName: recipientName,
+      recipientPhone: recipientPhone,
+      fullAddress: fullAddress,
+      shippingAddressSnapshot: shippingAddressSnapshot,
+      orderStatus: orderStatus ?? this.orderStatus,
+      paymentStatus: paymentStatus,
+      escrowStatus: escrowStatus,
+      disputeStatus: disputeStatus,
+      itemSubtotal: itemSubtotal,
+      shippingFee: shippingFee,
+      buyerProtectionFee: buyerProtectionFee,
+      totalAmount: totalAmount,
+      sellerNetPayout: sellerNetPayout,
+      cancellationRequested: cancellationRequested,
+      cancellationRequestReason: cancellationRequestReason,
+      cancelledByRole: cancelledByRole,
+      cancelReason: cancelReason,
+      sellerCancelRejectReason: sellerCancelRejectReason,
+      paymentExpiresAt: paymentExpiresAt,
+      paidAt: paidAt,
+      preparingAt: preparingAt,
+      shippedAt: shippedAt,
+      deliveredAt: deliveredAt,
+      autoCompleteAt: autoCompleteAt,
+      completedAt: completedAt,
+      cancelledAt: cancelledAt,
+      createdAt: createdAt,
+      paymentId: paymentId,
+      auctionId: auctionId,
+      orderSource: orderSource,
+      paymentMethod: paymentMethod,
+      activeDisputeId: activeDisputeId,
+      canReview: canReview ?? this.canReview,
+      items: items,
+      shipment: shipment,
+    );
+  }
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
     // 1. Seller & Buyer Parsing
@@ -303,7 +357,9 @@ class OrderModel {
         ),
         status: oStatus == 'DELIVERED'
             ? 'DELIVERED'
-            : (oStatus == 'SHIPPED' ? 'SHIPPED' : 'PENDING'),
+            : ((oStatus == 'SHIPPING' || oStatus == 'SHIPPED')
+                ? 'SHIPPED'
+                : 'PENDING'),
         shippedAt: SafeJsonParser.toNullableDateTime(json['shipped_at']),
         deliveredAt: SafeJsonParser.toNullableDateTime(json['delivered_at']),
       );

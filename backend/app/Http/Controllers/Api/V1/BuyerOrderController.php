@@ -39,7 +39,7 @@ class BuyerOrderController extends Controller
         $overdueOrderIds = Order::where('buyer_id', $buyerId)
             ->where('order_status', OrderStatus::PENDING_PAYMENT)
             ->where('payment_status', PaymentStatus::UNPAID)
-            ->where('payment_expires_at', '<=', now())
+            ->where('payment_expires_at', '<=', now('Asia/Ho_Chi_Minh'))
             ->pluck('id');
 
         foreach ($overdueOrderIds as $overdueOrderId) {
@@ -51,13 +51,15 @@ class BuyerOrderController extends Controller
 
         $query = Order::query()
             ->where('buyer_id', $buyerId)
-            ->with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute'])
+            ->with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute', 'review'])
             ->latest('id');
 
         if (! empty($status)) {
             $normalizedStatus = strtoupper(trim((string) $status));
             if ($normalizedStatus === 'DISPUTED') {
                 $query->where('dispute_status', '!=', DisputeStatus::NONE);
+            } elseif (in_array($normalizedStatus, ['SHIPPING', 'SHIPPED'], true)) {
+                $query->whereIn('order_status', [OrderStatus::SHIPPING->value, OrderStatus::SHIPPED->value]);
             } elseif ($normalizedStatus !== 'ALL') {
                 $query->where('order_status', $normalizedStatus);
             }
@@ -98,12 +100,12 @@ class BuyerOrderController extends Controller
             $rawOrderStatus === 'PENDING_PAYMENT'
             && $rawPaymentStatus === 'UNPAID'
             && $rawOrder->payment_expires_at
-            && now()->gte($rawOrder->payment_expires_at)
+            && now('Asia/Ho_Chi_Minh')->gte($rawOrder->payment_expires_at)
         ) {
             $this->orderExpirationService->expireOrderIfOverdue($rawOrder->id);
         }
 
-        $order = Order::with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute'])
+        $order = Order::with(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute', 'review'])
             ->findOrFail($id);
 
         return ApiResponse::success(
@@ -195,9 +197,10 @@ class BuyerOrderController extends Controller
     }
 
     /**
-     * Buyer confirms delivery of order, releasing 100% item_subtotal to seller (OF-05 / DEC-04).
+     * Buyer confirms receipt of a DELIVERED order (POST /api/v1/orders/{id}/confirm-received).
+     * Releases Escrow funds (if paid online) and credits seller sales revenue (Escrow & COD).
      */
-    public function confirmDelivery(Request $request, int $id): JsonResponse
+    public function confirmReceived(Request $request, int $id): JsonResponse
     {
         $order = Order::findOrFail($id);
         $completedOrder = $this->escrowReleaseService->confirmDeliveryByBuyer(
@@ -205,9 +208,22 @@ class BuyerOrderController extends Controller
             $order
         );
 
+        $isCod = strtoupper((string) ($completedOrder->payment_method ?? 'VIETQR')) === 'COD';
+        $message = $isCod
+            ? 'Xác nhận nhận hàng thành công. Đơn hàng COD đã hoàn tất và doanh số đã được ghi nhận cho người bán.'
+            : 'Xác nhận nhận hàng thành công. Tiền hàng đã được giải ngân vào số dư khả dụng của người bán.';
+
         return ApiResponse::success(
             new OrderResource($completedOrder),
-            'Xác nhận nhận hàng thành công. Tiền hàng đã được giải ngân cho người bán.'
+            $message
         );
+    }
+
+    /**
+     * Backward-compatible alias for POST /api/v1/orders/{id}/confirm-delivery.
+     */
+    public function confirmDelivery(Request $request, int $id): JsonResponse
+    {
+        return $this->confirmReceived($request, $id);
     }
 }
