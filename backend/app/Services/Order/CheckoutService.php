@@ -879,12 +879,18 @@ class CheckoutService
                     if ($isCod) {
                         Notification::create([
                             'user_id' => $sellerId,
-                            'type' => 'ORDER_PREPARING',
+                            'type' => 'SELLER_NEW_ORDER',
                             'title' => 'Đơn hàng COD mới cần chuẩn bị',
                             'body' => "Đơn hàng COD #{$order->order_code} đã được người mua xác nhận. Vui lòng chuẩn bị hàng để bàn giao vận chuyển.",
                             'target_type' => 'order',
                             'target_id' => $order->id,
                             'deep_link_route' => "/seller/orders/{$order->id}",
+                            'data' => [
+                                'order_id' => (int) $order->id,
+                                'order_code' => (string) $order->order_code,
+                                'status' => OrderStatus::PREPARING->value,
+                                'role' => 'seller',
+                            ],
                             'is_read' => false,
                         ]);
                     }
@@ -1050,12 +1056,18 @@ class CheckoutService
                     if ($isCod) {
                         Notification::create([
                             'user_id' => $auction->seller_id,
-                            'type' => 'ORDER_PREPARING',
+                            'type' => 'SELLER_NEW_ORDER',
                             'title' => 'Đơn hàng đấu giá COD mới cần chuẩn bị',
                             'body' => "Đơn hàng đấu giá COD #{$order->order_code} đã được người thắng xác nhận. Vui lòng chuẩn bị hàng để bàn giao vận chuyển.",
                             'target_type' => 'order',
                             'target_id' => $order->id,
                             'deep_link_route' => "/seller/orders/{$order->id}",
+                            'data' => [
+                                'order_id' => (int) $order->id,
+                                'order_code' => (string) $order->order_code,
+                                'status' => OrderStatus::PREPARING->value,
+                                'role' => 'seller',
+                            ],
                             'is_read' => false,
                         ]);
                     }

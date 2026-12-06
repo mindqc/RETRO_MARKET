@@ -590,7 +590,7 @@ class OrderModel {
       ShipmentTimelineEventModel(
         title: 'Tiệm đang chuẩn bị hàng',
         description: isPrepStep
-            ? 'Chủ tiệm $shopName đang đóng gói sản phẩm cẩn thận.'
+            ? 'Shop đang đóng gói sản phẩm để bàn giao cho đơn vị vận chuyển.'
             : 'Chờ tiệm tiếp nhận và đóng gói.',
         timestamp: preparingAt,
         isCompleted: isPrepStep,

@@ -234,17 +234,7 @@ class MockQrPaymentService
 
             // 5. Notify Buyer & Seller
             $this->notifyBuyerPaymentSuccess($order);
-
-            Notification::create([
-                'user_id' => $order->seller_id,
-                'type' => 'ORDER_PAID',
-                'title' => 'Đơn hàng mới đã được thanh toán',
-                'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua QR Escrow. Vui lòng chuẩn bị hàng.",
-                'target_type' => 'order',
-                'target_id' => $order->id,
-                'deep_link_route' => "/seller/orders/{$order->id}",
-                'is_read' => false,
-            ]);
+            $this->notifySellerNewOrder($order, 'VietQR');
 
             return [
                 'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
@@ -364,17 +354,7 @@ class MockQrPaymentService
 
             // 6. Notify Buyer & Seller
             $this->notifyBuyerPaymentSuccess($order);
-
-            Notification::create([
-                'user_id' => $order->seller_id,
-                'type' => 'ORDER_PAID',
-                'title' => 'Đơn hàng mới đã được thanh toán',
-                'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua {$gatewayLabel}. Vui lòng chuẩn bị hàng.",
-                'target_type' => 'order',
-                'target_id' => $order->id,
-                'deep_link_route' => "/seller/orders/{$order->id}",
-                'is_read' => false,
-            ]);
+            $this->notifySellerNewOrder($order, $gatewayLabel);
 
             return [
                 'order' => $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']),
@@ -508,17 +488,7 @@ class MockQrPaymentService
 
                 // 6. Notify Buyer & Seller
                 $this->notifyBuyerPaymentSuccess($order);
-
-                Notification::create([
-                    'user_id' => $order->seller_id,
-                    'type' => 'ORDER_PAID',
-                    'title' => 'Đơn hàng mới đã được thanh toán',
-                    'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua {$gatewayLabel}. Vui lòng chuẩn bị hàng.",
-                    'target_type' => 'order',
-                    'target_id' => $order->id,
-                    'deep_link_route' => "/seller/orders/{$order->id}",
-                    'is_read' => false,
-                ]);
+                $this->notifySellerNewOrder($order, $gatewayLabel);
 
                 $completedOrders[] = $order->fresh(['items', 'seller.profile', 'seller.sellerProfile', 'buyer.profile', 'payments', 'shipment', 'dispute']);
             }
@@ -914,6 +884,26 @@ class MockQrPaymentService
             'target_type' => 'order',
             'target_id' => $order->id,
             'deep_link_route' => "/buyer/orders/{$order->id}",
+            'is_read' => false,
+        ]);
+    }
+
+    protected function notifySellerNewOrder(Order $order, string $paymentChannel): void
+    {
+        Notification::create([
+            'user_id' => $order->seller_id,
+            'type' => 'SELLER_NEW_ORDER',
+            'title' => 'Đơn hàng mới đã được thanh toán',
+            'body' => "Đơn hàng #{$order->order_code} đã thanh toán thành công qua {$paymentChannel}. Vui lòng chuẩn bị hàng để bàn giao vận chuyển.",
+            'target_type' => 'order',
+            'target_id' => $order->id,
+            'deep_link_route' => "/seller/orders/{$order->id}",
+            'data' => [
+                'order_id' => (int) $order->id,
+                'order_code' => (string) $order->order_code,
+                'status' => OrderStatus::PREPARING->value,
+                'role' => 'seller',
+            ],
             'is_read' => false,
         ]);
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,10 +22,12 @@ import '../viewmodels/seller_order_view_model.dart';
 /// 1-tap progression: "Đã chuẩn bị & Gửi vận chuyển" (PREPARING -> SHIPPING) -> "Xác nhận đã giao (Demo Shipper)" (SHIPPING -> DELIVERED).
 class SellerOrdersScreen extends ConsumerStatefulWidget {
   final String initialTab;
+  final int? highlightOrderId;
 
   const SellerOrdersScreen({
     super.key,
     this.initialTab = 'PREPARING',
+    this.highlightOrderId,
   });
 
   @override
@@ -35,7 +39,12 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
   static const Color _fastForwardColor = Color(0xFFF45D22);
 
   late TabController _tabController;
+  final ScrollController _listScrollController = ScrollController();
+  final Map<int, GlobalKey> _orderCardKeys = <int, GlobalKey>{};
   final Map<int, String> _fastForwardStatusByOrderId = <int, String>{};
+  int? _highlightedOrderId;
+  bool _hasScrolledToHighlightedOrder = false;
+  Timer? _highlightClearTimer;
   bool _isDisposed = false;
 
   static const List<Map<String, String>> _sellerTabs = [
@@ -64,6 +73,8 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
   @override
   void initState() {
     super.initState();
+    _highlightedOrderId = widget.highlightOrderId;
+
     final normalizedTab = _normalizeInitialTab(widget.initialTab);
     int initialIndex =
         _sellerTabs.indexWhere((t) => t['key'] == normalizedTab);
@@ -85,17 +96,103 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref
           .read(sellerOrderViewModelProvider)
-          .loadSellerOrders(tab: _sellerTabs[initialIndex]['key']);
+          .loadSellerOrders(
+            tab: _sellerTabs[initialIndex]['key'],
+            refresh: true,
+          );
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant SellerOrdersScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlightOrderId != widget.highlightOrderId) {
+      _highlightClearTimer?.cancel();
+      _highlightedOrderId = widget.highlightOrderId;
+      _hasScrolledToHighlightedOrder = false;
+    }
+    if (oldWidget.initialTab != widget.initialTab) {
+      final normalizedTab = _normalizeInitialTab(widget.initialTab);
+      final targetIndex =
+          _sellerTabs.indexWhere((t) => t['key'] == normalizedTab);
+      if (targetIndex >= 0 && targetIndex != _tabController.index) {
+        _tabController.animateTo(targetIndex);
+      }
+    }
   }
 
   @override
   void dispose() {
     _isDisposed = true;
+    _highlightClearTimer?.cancel();
+    _listScrollController.dispose();
     _tabController.dispose();
     super.dispose();
+  }
+
+  void _startHighlightFadeTimer() {
+    _highlightClearTimer?.cancel();
+    _highlightClearTimer = Timer(const Duration(seconds: 5), () {
+      if (_isDisposed || !mounted) return;
+      setState(() {
+        _highlightedOrderId = null;
+      });
+    });
+  }
+
+  void _scheduleScrollToHighlightedOrder(List<OrderModel> visibleOrders) {
+    final targetId = _highlightedOrderId;
+    if (targetId == null || _hasScrolledToHighlightedOrder) return;
+
+    final targetIndex = visibleOrders.indexWhere((o) => o.id == targetId);
+    if (targetIndex < 0) return;
+
+    _hasScrolledToHighlightedOrder = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (_isDisposed || !mounted) return;
+
+      final existingContext = _orderCardKeys[targetId]?.currentContext;
+      if (existingContext != null && existingContext.mounted) {
+        await Scrollable.ensureVisible(
+          existingContext,
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic,
+          alignment: 0.12,
+        );
+        _startHighlightFadeTimer();
+        return;
+      }
+
+      if (_listScrollController.hasClients) {
+        final maxExtent = _listScrollController.position.maxScrollExtent;
+        final estimatedOffset = (targetIndex * 240.0).clamp(0.0, maxExtent);
+        await _listScrollController.animateTo(
+          estimatedOffset,
+          duration: const Duration(milliseconds: 360),
+          curve: Curves.easeOutCubic,
+        );
+        if (_isDisposed || !mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_isDisposed || !mounted) return;
+          final builtContext = _orderCardKeys[targetId]?.currentContext;
+          if (builtContext != null && builtContext.mounted) {
+            Scrollable.ensureVisible(
+              builtContext,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              alignment: 0.12,
+            );
+          }
+          _startHighlightFadeTimer();
+        });
+      } else {
+        _startHighlightFadeTimer();
+      }
+    });
   }
 
   String _progressLabelForStep(int step) {
@@ -270,7 +367,10 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
       );
     }
 
+    _scheduleScrollToHighlightedOrder(visibleOrders);
+
     return ListView.separated(
+      controller: _listScrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(DesignTokens.spaceMd),
       itemCount: visibleOrders.length,
@@ -284,13 +384,29 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
 
   Widget _buildSellerOrderCard(OrderModel order, SellerOrderViewModel vm) {
     final shipment = order.shipment;
+    final isHighlighted = _highlightedOrderId == order.id;
+    final cardKey = _orderCardKeys.putIfAbsent(order.id, () => GlobalKey());
 
-    return Container(
+    return AnimatedContainer(
+      key: cardKey,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOut,
       decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
+        color: isHighlighted ? const Color(0xFFFFF6EE) : AppColors.surfaceCard,
         borderRadius: DesignTokens.borderRadiusLg,
-        border: Border.all(color: AppColors.borderWarm),
-        boxShadow: DesignTokens.cardElevation,
+        border: Border.all(
+          color: isHighlighted ? AppColors.ctaTerracotta : AppColors.borderWarm,
+          width: isHighlighted ? 2.2 : 1.0,
+        ),
+        boxShadow: isHighlighted
+            ? [
+                BoxShadow(
+                  color: AppColors.ctaTerracotta.withValues(alpha: 0.22),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : DesignTokens.cardElevation,
       ),
       child: InkWell(
         borderRadius: DesignTokens.borderRadiusLg,

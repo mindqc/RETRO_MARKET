@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
+import '../../orders/screens/seller_orders_screen.dart';
 import '../models/notification_item_model.dart';
 import '../repositories/communication_engagement_repository.dart';
 
@@ -190,6 +191,11 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   /// Resolves the target GoRouter path for a notification based on
   /// `deepLinkRoute` or `target_type` / `target_id`.
   String? resolveNavigationRoute(NotificationItemModel notification) {
+    if (notification.isSellerOrderNotification) {
+      final tab = Uri.encodeQueryComponent(notification.sellerOrdersTargetTab);
+      return '${AppRoutes.sellerOrders}?tab=$tab';
+    }
+
     final deepLink = notification.deepLinkRoute?.trim();
     if (deepLink != null && deepLink.startsWith('/')) {
       return deepLink;
@@ -286,6 +292,20 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     NotificationItemModel notification,
   ) {
     markAsRead(notification.id);
+
+    // Seller order notifications always open SellerOrdersScreen on the right status tab
+    // and scroll/highlight the matching order instead of opening buyer order detail.
+    if (notification.isSellerOrderNotification) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SellerOrdersScreen(
+            initialTab: notification.sellerOrdersTargetTab,
+            highlightOrderId: notification.orderId,
+          ),
+        ),
+      );
+      return;
+    }
 
     final targetRoute = resolveNavigationRoute(notification);
     if (targetRoute == null || targetRoute.isEmpty) return;

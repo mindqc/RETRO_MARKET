@@ -308,7 +308,7 @@ class OrderResource extends JsonResource
 
             $events[] = $makeEvent(
                 'Tiệm đang chuẩn bị hàng',
-                'Chủ tiệm đang đóng gói sản phẩm cẩn thận để bàn giao cho đơn vị vận chuyển.',
+                'Shop đang đóng gói sản phẩm để bàn giao cho đơn vị vận chuyển.',
                 $shopLocation,
                 $preparingAt,
                 $isShippingOrBeyond || ! $isPreparingOrBeyond
@@ -354,9 +354,17 @@ class OrderResource extends JsonResource
                     $evCompleted = true;
                 }
 
+                $evDescription = trim((string) ($rawEv['description'] ?? ''));
+                if ($stepNum === 1 || $title === 'Đơn vị vận chuyển đã lấy hàng thành công') {
+                    $evDescription = preg_replace('/\s+từ chủ tiệm\.?$/u', '.', $evDescription) ?? $evDescription;
+                    if ($evDescription === '' || $evDescription === '.') {
+                        $evDescription = "{$carrierName} đã lấy hàng thành công.";
+                    }
+                }
+
                 $normalizedStored[] = [
                     'title' => $title,
-                    'description' => trim((string) ($rawEv['description'] ?? '')),
+                    'description' => $evDescription,
                     'location' => trim((string) ($rawEv['location'] ?? '')),
                     'time' => trim((string) ($rawEv['time'] ?? '')) !== ''
                         ? trim((string) $rawEv['time'])
@@ -385,7 +393,7 @@ class OrderResource extends JsonResource
                 $legacyStages = [
                     1 => [
                         'Đơn vị vận chuyển đã lấy hàng thành công',
-                        "{$carrierName} đã lấy hàng thành công từ chủ tiệm.",
+                        "{$carrierName} đã lấy hàng thành công.",
                         'Bưu cục lấy hàng – TP.HCM',
                         true,
                     ],

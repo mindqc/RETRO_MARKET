@@ -147,7 +147,7 @@ class OrderFulfillmentService
                 'user_id' => $lockedOrder->buyer_id,
                 'type' => 'ORDER_PREPARING',
                 'title' => 'Người bán đang chuẩn bị đơn hàng',
-                'body' => "Đơn hàng #{$lockedOrder->order_code} đang được người bán đóng gói cẩn thận.",
+                'body' => "Đơn hàng #{$lockedOrder->order_code} đang được shop đóng gói để bàn giao cho đơn vị vận chuyển.",
                 'target_type' => 'orders',
                 'target_id' => $lockedOrder->id,
                 'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
@@ -520,7 +520,7 @@ class OrderFulfillmentService
         [$title, $description, $location, $isCompleted] = match ($step) {
             1 => [
                 'Đơn vị vận chuyển đã lấy hàng thành công',
-                "{$carrierName} đã lấy hàng thành công từ chủ tiệm.",
+                "{$carrierName} đã lấy hàng thành công.",
                 'Bưu cục lấy hàng – TP.HCM',
                 true,
             ],

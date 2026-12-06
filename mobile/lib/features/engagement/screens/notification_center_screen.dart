@@ -104,6 +104,7 @@ class _NotificationCenterScreenState
   }
 
   bool _isAuctionWonNotification(NotificationItemModel item) {
+    if (item.isSellerOrderNotification) return false;
     final rawType = item.type.trim().toUpperCase();
     final lowerTitle = item.title.toLowerCase();
     return rawType == 'AUCTION_WON' ||
@@ -148,6 +149,11 @@ class _NotificationCenterScreenState
     NotificationItemModel item,
     NotificationViewModel notifVm,
   ) {
+    if (item.isSellerOrderNotification) {
+      notifVm.handleNotificationTap(context, item);
+      return;
+    }
+
     if (!_isAuctionWonNotification(item)) {
       notifVm.handleNotificationTap(context, item);
       return;

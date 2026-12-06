@@ -394,45 +394,6 @@ class _PurchaseOrderDetailScreenState
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          InkWell(
-            onTap: () => context.push(
-              AppRoutes.shipmentTrackingPath(order.id),
-              extra: order,
-            ),
-            borderRadius: DesignTokens.borderRadiusFull,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.creamBadgeBg,
-                borderRadius: DesignTokens.borderRadiusFull,
-              ),
-              child: const Row(
-                children: [
-                  Icon(
-                    Icons.local_shipping_outlined,
-                    color: AppColors.pineDeep,
-                    size: 18,
-                  ),
-                  SizedBox(width: 8),
-                  Text(
-                    'Xem hành trình vận đơn',
-                    style: TextStyle(
-                      color: AppColors.pineDeep,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                    ),
-                  ),
-                  Spacer(),
-                  Icon(
-                    Icons.arrow_forward_rounded,
-                    color: AppColors.pineDeep,
-                    size: 18,
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -440,9 +401,11 @@ class _PurchaseOrderDetailScreenState
 
   Widget _buildShipmentTimeline(OrderModel order) {
     final shipment = order.shipment;
-    final events = (shipment != null && shipment.timelineEvents.isNotEmpty)
-        ? shipment.timelineEvents
-        : order.buildFullLifecycleTimeline();
+    final events = order.trackingEvents.isNotEmpty
+        ? order.trackingEvents
+        : ((shipment != null && shipment.timelineEvents.isNotEmpty)
+              ? shipment.timelineEvents
+              : order.buildFullLifecycleTimeline());
 
     return _sectionCard(
       child: Column(
