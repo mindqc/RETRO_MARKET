@@ -263,6 +263,16 @@ class OrderFulfillmentRepository {
     );
   }
 
+  /// Advances order shipping tracking progress by 1 step (steps 1 -> 2 -> 3 -> 4 -> 5/DELIVERED).
+  /// POST /api/v1/orders/{id}/advance-tracking
+  Future<OrderModel> advanceOrderTracking(int orderId) async {
+    final response = await dioClient.post<Map<String, dynamic>>(
+      '/orders/$orderId/advance-tracking',
+    );
+    final data = _extractDataMap(response.data);
+    return OrderModel.fromJson(data);
+  }
+
   /// Marks order as DELIVERED to buyer, starting countdown to auto-complete (OF-04).
   /// PATCH /api/v1/seller/orders/{id}/status
   Future<OrderModel> markOrderDelivered(int orderId) {

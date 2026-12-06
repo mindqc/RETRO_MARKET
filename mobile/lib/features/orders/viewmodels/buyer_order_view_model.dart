@@ -66,26 +66,35 @@ class BuyerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> {
   }
 
   /// Loads full detail of a specific purchase order
-  Future<OrderModel?> loadOrderDetail(int orderId) async {
-    if (selectedOrder != null && selectedOrder!.id != orderId) {
-      selectedOrder = null;
+  Future<OrderModel?> loadOrderDetail(
+    int orderId, {
+    bool silent = false,
+  }) async {
+    if (!silent) {
+      if (selectedOrder != null && selectedOrder!.id != orderId) {
+        selectedOrder = null;
+      }
+      isActionLoading = true;
+      actionErrorMessage = null;
+      notifyListeners();
     }
-    isActionLoading = true;
-    actionErrorMessage = null;
-    notifyListeners();
 
     try {
       final order = await repository.fetchOrderDetail(orderId);
       selectedOrder = order;
       _updateOrderInList(order);
-      isActionLoading = false;
+      if (!silent) {
+        isActionLoading = false;
+      }
       notifyListeners();
       return order;
     } catch (e) {
-      isActionLoading = false;
-      actionErrorMessage =
-          'Không thể tải chi tiết đơn hàng: ${_extractErrorMessage(e)}';
-      notifyListeners();
+      if (!silent) {
+        isActionLoading = false;
+        actionErrorMessage =
+            'Không thể tải chi tiết đơn hàng: ${_extractErrorMessage(e)}';
+        notifyListeners();
+      }
       return null;
     }
   }

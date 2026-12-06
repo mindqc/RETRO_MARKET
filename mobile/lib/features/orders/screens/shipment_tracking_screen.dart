@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -28,12 +30,25 @@ class ShipmentTrackingScreen extends ConsumerStatefulWidget {
 
 class _ShipmentTrackingScreenState
     extends ConsumerState<ShipmentTrackingScreen> {
+  static const Color _latestHighlightGreen = Color(0xFF148F68);
+  static const Color _pastDotColor = Color(0xFFB3C2BA);
+  static const Color _connectorLineColor = Color(0xFFDAD1C6);
+  static const Color _latestTimeColor = Color(0xFFD07A48);
+  static const Color _pastTimeColor = Color(0xFF8F8378);
+
+  Timer? _pollingTimer;
+  bool _isPollingRequestInFlight = false;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      ref.read(buyerOrderViewModelProvider).loadOrderDetail(widget.orderId);
+      final loaded = await ref
+          .read(buyerOrderViewModelProvider)
+          .loadOrderDetail(widget.orderId);
+      if (!mounted) return;
+      _syncPollingTimer(loaded ?? widget.initialOrder);
     });
   }
 
@@ -41,11 +56,66 @@ class _ShipmentTrackingScreenState
   void didUpdateWidget(covariant ShipmentTrackingScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.orderId != widget.orderId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      _stopPollingTimer();
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        ref.read(buyerOrderViewModelProvider).loadOrderDetail(widget.orderId);
+        final loaded = await ref
+            .read(buyerOrderViewModelProvider)
+            .loadOrderDetail(widget.orderId);
+        if (!mounted) return;
+        _syncPollingTimer(loaded ?? widget.initialOrder);
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _stopPollingTimer();
+    super.dispose();
+  }
+
+  void _stopPollingTimer() {
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
+  }
+
+  void _syncPollingTimer(OrderModel? order) {
+    if (!mounted) {
+      _stopPollingTimer();
+      return;
+    }
+
+    if (order == null || !order.isShipping) {
+      _stopPollingTimer();
+      return;
+    }
+
+    if (_pollingTimer != null && _pollingTimer!.isActive) {
+      return;
+    }
+
+    _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      if (!mounted) {
+        _stopPollingTimer();
+        return;
+      }
+      if (_isPollingRequestInFlight) return;
+      _isPollingRequestInFlight = true;
+      try {
+        final latest = await ref
+            .read(buyerOrderViewModelProvider)
+            .loadOrderDetail(widget.orderId, silent: true);
+        if (!mounted) {
+          _stopPollingTimer();
+          return;
+        }
+        if (latest != null && !latest.isShipping) {
+          _stopPollingTimer();
+        }
+      } finally {
+        _isPollingRequestInFlight = false;
+      }
+    });
   }
 
   String _formatTimestamp(DateTime dateTime) {
@@ -58,6 +128,75 @@ class _ShipmentTrackingScreenState
     return '$day/$month/$year $hour:$minute';
   }
 
+  String _resolveCarrierName(OrderModel order) {
+    final rawCarrier = order.shipment?.carrierName.trim() ?? '';
+    if (rawCarrier.isNotEmpty && rawCarrier != 'Đang chuẩn bị vận chuyển') {
+      return rawCarrier;
+    }
+    final method = (order.shippingMethod ?? '').trim().toUpperCase();
+    if (method == 'EXPRESS') {
+      return 'Ahamove Hỏa Tốc';
+    }
+    if (method == 'FAST') {
+      return 'Giao Hàng Nhanh (GHN)';
+    }
+    return rawCarrier.isNotEmpty ? rawCarrier : 'Đang kết nối vận chuyển';
+  }
+
+  String? _resolveValidTrackingCode(OrderModel order) {
+    final raw = order.shipment?.trackingCode.trim() ?? '';
+    if (raw.isEmpty || raw.toUpperCase() == 'CHƯA CẬP NHẬT') {
+      return null;
+    }
+    return raw;
+  }
+
+  List<ShipmentTimelineEventModel> _resolveTrackingEvents(OrderModel order) {
+    if (order.trackingEvents.isNotEmpty) {
+      return order.trackingEvents;
+    }
+    final shipmentEvents = order.shipment?.timelineEvents ?? const [];
+    if (shipmentEvents.isNotEmpty) {
+      return shipmentEvents;
+    }
+    final completedFallback = order
+        .buildFullLifecycleTimeline()
+        .where((e) => e.isCompleted)
+        .toList()
+        .reversed
+        .toList();
+    return completedFallback.isNotEmpty
+        ? completedFallback
+        : order.buildFullLifecycleTimeline().reversed.toList();
+  }
+
+  String? _resolveEventTime(ShipmentTimelineEventModel event) {
+    final formatted = event.time?.trim();
+    if (formatted != null && formatted.isNotEmpty) {
+      return formatted;
+    }
+    if (event.timestamp != null) {
+      return _formatTimestamp(event.timestamp!);
+    }
+    return null;
+  }
+
+  Future<void> _copyTrackingCode(String trackingCode) async {
+    await Clipboard.setData(ClipboardData(text: trackingCode));
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Đã sao chép mã vận đơn $trackingCode'),
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
+        showCloseIcon: true,
+        closeIconColor: Colors.white,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(buyerOrderViewModelProvider);
@@ -68,6 +207,14 @@ class _ShipmentTrackingScreenState
                     widget.initialOrder!.id == widget.orderId
                 ? widget.initialOrder
                 : null);
+
+    if (order != null) {
+      if (order.isShipping && (_pollingTimer == null || !_pollingTimer!.isActive)) {
+        _syncPollingTimer(order);
+      } else if (!order.isShipping && _pollingTimer != null) {
+        _stopPollingTimer();
+      }
+    }
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
@@ -103,9 +250,10 @@ class _ShipmentTrackingScreenState
   }
 
   Widget _buildTrackingBody(OrderModel order) {
-    final carrier = order.shipment?.carrierName ?? 'Đang kết nối vận chuyển';
-    final trackingCode = order.shipment?.trackingCode ?? 'CHƯA CẬP NHẬT';
-    final events = order.buildFullLifecycleTimeline();
+    final carrier = _resolveCarrierName(order);
+    final validTrackingCode = _resolveValidTrackingCode(order);
+    final trackingCodeDisplay = validTrackingCode ?? 'CHƯA CẬP NHẬT';
+    final events = _resolveTrackingEvents(order);
 
     return ListView(
       padding: const EdgeInsets.all(DesignTokens.spaceMd),
@@ -117,6 +265,7 @@ class _ShipmentTrackingScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
                     width: 44,
@@ -146,18 +295,58 @@ class _ShipmentTrackingScreenState
                             color: Colors.white,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Mã vận đơn: $trackingCode',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12.5,
-                            color: AppColors.creamBadgeBg,
-                          ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Mã vận đơn: $trackingCodeDisplay',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: AppColors.creamBadgeBg,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (validTrackingCode != null) ...[
+                              const SizedBox(width: 6),
+                              Tooltip(
+                                message: 'Sao chép mã vận đơn',
+                                child: InkWell(
+                                  onTap: () =>
+                                      _copyTrackingCode(validTrackingCode),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.22),
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.copy_rounded,
+                                      size: 13,
+                                      color: AppColors.creamBadgeBg,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   StatusPillBadge(status: order.orderStatus, isCompact: true),
                 ],
               ),
@@ -218,10 +407,17 @@ class _ShipmentTrackingScreenState
                 ),
               ),
               const SizedBox(height: DesignTokens.spaceLg),
+              if (order.isPreparing)
+                _buildWaitingPickupStep(hasNextStep: events.isNotEmpty),
               ...List.generate(events.length, (i) {
                 final ev = events[i];
+                final isLatest = i == 0;
                 final isLast = i == events.length - 1;
-                return _buildTimelineStep(ev, isLast: isLast);
+                return _buildTimelineStep(
+                  ev,
+                  isLatest: isLatest,
+                  isLast: isLast,
+                );
               }),
             ],
           ),
@@ -230,78 +426,210 @@ class _ShipmentTrackingScreenState
     );
   }
 
-  Widget _buildTimelineStep(
-    ShipmentTimelineEventModel event, {
-    required bool isLast,
-  }) {
-    final color = event.isCompleted ? AppColors.verifiedLeaf : AppColors.textMuted;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Column(
-          children: [
-            Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: event.isCompleted ? color : AppColors.surfaceCard,
-                shape: BoxShape.circle,
-                border: Border.all(color: color, width: 2),
-              ),
-              child: event.isCompleted
-                  ? const Icon(Icons.check_rounded, size: 13, color: Colors.white)
-                  : null,
-            ),
-            if (!isLast)
-              Container(
-                width: 2,
-                height: 52,
-                color: event.isCompleted ? color : AppColors.borderSubtle,
-              ),
-          ],
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                event.title,
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 14,
-                  color: event.isCompleted
-                      ? AppColors.textCharcoal
-                      : AppColors.textMuted,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                event.description,
-                style: AppTypography.bodySmall.copyWith(
-                  color: event.isCompleted
-                      ? AppColors.textMuted
-                      : const Color(0xFFB0A395),
-                  fontSize: 12,
-                ),
-              ),
-              if (event.timestamp != null) ...[
+  Widget _buildWaitingPickupStep({required bool hasNextStep}) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 24,
+            child: Column(
+              children: [
                 const SizedBox(height: 3),
-                Text(
-                  _formatTimestamp(event.timestamp!),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.ctaTerracotta,
-                    fontWeight: FontWeight.w600,
+                Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceCard,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFFC5BCB2),
+                      width: 2,
+                    ),
                   ),
                 ),
+                if (hasNextStep)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.only(top: 2),
+                      color: _connectorLineColor.withValues(alpha: 0.75),
+                    ),
+                  ),
               ],
-              const SizedBox(height: 18),
-            ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: hasNextStep ? 18 : 4),
+              child: const Text(
+                'Đang chờ đơn vị vận chuyển đến lấy hàng',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontStyle: FontStyle.italic,
+                  color: Color(0xFF9E9489),
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTimelineStep(
+    ShipmentTimelineEventModel event, {
+    required bool isLatest,
+    required bool isLast,
+  }) {
+    final location = event.location?.trim();
+    final displayTime = _resolveEventTime(event);
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 24,
+            child: Column(
+              children: [
+                if (isLatest)
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: _latestHighlightGreen.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: const BoxDecoration(
+                        color: _latestHighlightGreen,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.check_rounded,
+                        size: 11,
+                        color: Colors.white,
+                      ),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: event.isCompleted
+                            ? _pastDotColor
+                            : AppColors.surfaceCard,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _pastDotColor,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.only(top: 2),
+                      color: isLatest
+                          ? _latestHighlightGreen.withValues(alpha: 0.35)
+                          : _connectorLineColor,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 4 : 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    event.title,
+                    style: TextStyle(
+                      fontWeight: isLatest ? FontWeight.w800 : FontWeight.w700,
+                      fontSize: isLatest ? 14 : 13.5,
+                      color: isLatest
+                          ? _latestHighlightGreen
+                          : AppColors.textCharcoal,
+                      height: 1.3,
+                    ),
+                  ),
+                  if (event.description.trim().isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      event.description.trim(),
+                      style: AppTypography.bodySmall.copyWith(
+                        color: isLatest
+                            ? AppColors.textCharcoal
+                            : AppColors.textMuted,
+                        fontSize: 12.5,
+                        height: 1.38,
+                      ),
+                    ),
+                  ],
+                  if (location != null && location.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1.5),
+                          child: Icon(
+                            Icons.location_on_outlined,
+                            size: 13.5,
+                            color: isLatest
+                                ? _latestHighlightGreen
+                                : AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            location,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isLatest
+                                  ? AppColors.pineDeep
+                                  : AppColors.textMuted,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (displayTime != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      displayTime,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isLatest ? _latestTimeColor : _pastTimeColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

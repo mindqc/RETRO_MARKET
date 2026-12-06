@@ -169,6 +169,10 @@ Route::prefix('v1')->group(function () {
             ->middleware('throttle:transactional');
         Route::post('/seller/orders/{id}/ship', [SellerOrderController::class, 'ship'])
             ->middleware('throttle:transactional');
+        Route::post('/orders/{id}/advance-tracking', [SellerOrderController::class, 'advanceTracking'])
+            ->middleware('throttle:transactional');
+        Route::post('/seller/orders/{id}/advance-tracking', [SellerOrderController::class, 'advanceTracking'])
+            ->middleware('throttle:transactional');
         Route::post('/seller/orders/{id}/deliver', [SellerOrderController::class, 'deliver'])
             ->middleware('throttle:transactional');
 

@@ -355,12 +355,11 @@ class VnPayService
             }
         }
 
-        foreach ($paymentIds as $pid) {
-            $this->paymentService->markPaymentFailedByGateway(
-                $pid,
-                "VNPay thanh toán thất bại (Mã phản hồi: {$responseCode})."
-            );
-        }
+        $this->paymentService->cancelBatchUnpaidOrdersByGateway(
+            $paymentIds,
+            'Người mua hủy thanh toán VNPay',
+            "VNPay thanh toán thất bại hoặc bị hủy (Mã phản hồi: {$responseCode})."
+        );
 
         return [
             'RspCode' => '00',
@@ -468,17 +467,16 @@ class VnPayService
             }
         }
 
-        foreach ($paymentIds as $pid) {
-            $this->paymentService->markPaymentFailedByGateway(
-                $pid,
-                "VNPay thanh toán thất bại hoặc bị hủy (Mã phản hồi: {$responseCode})."
-            );
-        }
+        $this->paymentService->cancelBatchUnpaidOrdersByGateway(
+            $paymentIds,
+            'Người mua hủy thanh toán VNPay',
+            "VNPay thanh toán thất bại hoặc bị hủy (Mã phản hồi: {$responseCode})."
+        );
 
         return [
             'success' => false,
             'title' => 'Thanh toán chưa hoàn tất',
-            'message' => 'Giao dịch thanh toán chưa hoàn tất hoặc đã bị hủy. Bạn có thể đóng tab này để quay lại ứng dụng.',
+            'message' => 'Giao dịch thanh toán chưa hoàn tất hoặc đã bị hủy. Sản phẩm đã được khôi phục về trạng thái ban đầu.',
             'order_id' => $orderCount === 1 ? $primaryOrderId : null,
             'order_code' => $orderCount === 1 ? $primaryOrderCode : null,
             'order_count' => $orderCount,

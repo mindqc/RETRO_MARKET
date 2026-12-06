@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\Governance\PlatformConfigService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class OrderFulfillmentService
 {
@@ -192,13 +193,31 @@ class OrderFulfillmentService
             }
 
             $now = now('Asia/Ho_Chi_Minh');
+            $existingShipment = Shipment::where('order_id', $lockedOrder->id)->first();
+
             $rawCarrier = isset($shipmentData['carrier_name']) ? trim((string) $shipmentData['carrier_name']) : '';
+            $existingCarrier = trim((string) ($existingShipment?->carrier_name ?? ''));
+            $carrierName = $rawCarrier !== ''
+                ? $rawCarrier
+                : ($existingCarrier !== '' ? $existingCarrier : $this->resolveDefaultCarrierName($lockedOrder));
+
             $rawTracking = isset($shipmentData['tracking_code']) ? trim((string) $shipmentData['tracking_code']) : '';
-            $carrierName = $rawCarrier !== '' ? $rawCarrier : 'Giao Hàng Nhanh';
-            $trackingCode = $rawTracking !== '' ? $rawTracking : '';
+            $existingTracking = trim((string) ($existingShipment?->tracking_code ?? ''));
+            $trackingCode = $rawTracking !== ''
+                ? $rawTracking
+                : ($existingTracking !== '' ? $existingTracking : $this->generateTrackingCode($lockedOrder));
+
             $shippingNote = isset($shipmentData['shipping_note']) && trim((string) $shipmentData['shipping_note']) !== ''
                 ? trim((string) $shipmentData['shipping_note'])
-                : null;
+                : ($existingShipment?->shipping_note);
+
+            $shippedAt = $existingShipment?->shipped_at ?? $lockedOrder->shipped_at ?? $now;
+            $step1Event = $this->buildStepEvent(
+                1,
+                $carrierName,
+                $lockedOrder,
+                $now
+            );
 
             Shipment::updateOrCreate(
                 ['order_id' => $lockedOrder->id],
@@ -207,29 +226,175 @@ class OrderFulfillmentService
                     'tracking_code' => $trackingCode,
                     'shipping_note' => $shippingNote,
                     'status' => 'SHIPPED',
-                    'shipped_at' => $now,
+                    'shipped_at' => $shippedAt,
                     'updated_by' => $seller->id,
                 ]
             );
 
             $lockedOrder->update([
                 'order_status' => OrderStatus::SHIPPING,
+                'tracking_step' => 1,
+                'tracking_events' => [$step1Event],
                 'preparing_at' => $lockedOrder->preparing_at ?? $now,
-                'shipped_at' => $now,
+                'shipped_at' => $shippedAt,
             ]);
 
             Notification::create([
                 'user_id' => $lockedOrder->buyer_id,
                 'type' => 'ORDER_SHIPPING',
                 'title' => 'Đơn hàng đang được giao',
-                'body' => 'Đơn hàng của bạn đang được giao cho đơn vị vận chuyển.',
+                'body' => "Đơn hàng #{$lockedOrder->order_code} đã được bàn giao cho {$carrierName} (Mã vận đơn: {$trackingCode}).",
                 'target_type' => 'orders',
                 'target_id' => $lockedOrder->id,
                 'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
                 'is_read' => false,
             ]);
 
-            return $lockedOrder->fresh(['items', 'buyer.profile', 'shipment']);
+            return $lockedOrder->fresh([
+                'items.product.primaryImage',
+                'items.product.images',
+                'seller.profile',
+                'seller.sellerProfile',
+                'buyer.profile',
+                'shipment',
+            ]);
+        });
+    }
+
+    /**
+     * Seller advances shipping tracking step by 1 for an order currently in SHIPPING.
+     * Step 1 -> Step 2 (Kho phân loại Tân Bình)
+     * Step 2 -> Step 3 (Bưu cục phát Linh Trung – TP. Thủ Đức)
+     * Step 3 -> Step 4 (Đang giao hàng – Shipper + notify buyer)
+     * Step 4 -> Step 5 (Auto-transition to DELIVERED + delivered_at + notify buyer)
+     *
+     * @throws RolePermissionDeniedException
+     * @throws InvalidStateTransitionException
+     */
+    public function advanceTracking(User $seller, Order $order): Order
+    {
+        return DB::transaction(function () use ($seller, $order) {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedOrder->seller_id !== $seller->id) {
+                throw new RolePermissionDeniedException('Bạn không có quyền xử lý đơn hàng này.');
+            }
+
+            $orderStatus = $lockedOrder->order_status instanceof OrderStatus
+                ? $lockedOrder->order_status->value
+                : (string) $lockedOrder->order_status;
+
+            if (! in_array($orderStatus, ['SHIPPING', 'SHIPPED'], true)) {
+                throw new InvalidStateTransitionException('Chỉ có thể cập nhật tiến độ vận chuyển khi đơn hàng đang ở trạng thái Đang giao (SHIPPING).');
+            }
+
+            $currentStep = max(1, (int) ($lockedOrder->tracking_step ?? 0));
+            if ($currentStep >= 5) {
+                throw new InvalidStateTransitionException('Đơn hàng đã hoàn tất tất cả các chặng vận chuyển.');
+            }
+
+            $nextStep = $currentStep + 1;
+            $now = now('Asia/Ho_Chi_Minh');
+
+            $shipment = Shipment::where('order_id', $lockedOrder->id)->first();
+            $existingCarrier = trim((string) ($shipment?->carrier_name ?? ''));
+            $existingTracking = trim((string) ($shipment?->tracking_code ?? ''));
+            $carrierName = $existingCarrier !== '' ? $existingCarrier : $this->resolveDefaultCarrierName($lockedOrder);
+            $trackingCode = $existingTracking !== '' ? $existingTracking : $this->generateTrackingCode($lockedOrder);
+
+            $events = is_array($lockedOrder->tracking_events) ? array_values($lockedOrder->tracking_events) : [];
+
+            // Ensure Step 1 exists for legacy SHIPPING orders before appending subsequent steps
+            if (empty($events)) {
+                $step1Time = $lockedOrder->shipped_at
+                    ? $lockedOrder->shipped_at->copy()->setTimezone('Asia/Ho_Chi_Minh')
+                    : $now->copy();
+                $events[] = $this->buildStepEvent(1, $carrierName, $lockedOrder, $step1Time);
+            }
+
+            // Mark all previous recorded steps as completed before appending the next milestone
+            $events = array_map(static function ($ev) {
+                if (is_array($ev)) {
+                    $ev['is_completed'] = true;
+                }
+
+                return $ev;
+            }, $events);
+
+            $events[] = $this->buildStepEvent($nextStep, $carrierName, $lockedOrder, $now);
+
+            if ($nextStep === 4) {
+                $lockedOrder->update([
+                    'tracking_step' => 4,
+                    'tracking_events' => $events,
+                ]);
+
+                Notification::create([
+                    'user_id' => $lockedOrder->buyer_id,
+                    'type' => 'ORDER_OUT_FOR_DELIVERY',
+                    'title' => 'Đơn hàng đang được giao đến bạn',
+                    'body' => "Đơn hàng #{$lockedOrder->order_code} đang được Shipper Nguyễn Văn Hùng – 0908.xxx.412 giao đến địa chỉ của bạn.",
+                    'target_type' => 'orders',
+                    'target_id' => $lockedOrder->id,
+                    'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
+                    'is_read' => false,
+                ]);
+            } elseif ($nextStep >= 5) {
+                if ($shipment) {
+                    $shipment->update([
+                        'carrier_name' => $carrierName,
+                        'tracking_code' => $trackingCode,
+                        'status' => 'DELIVERED',
+                        'shipped_at' => $shipment->shipped_at ?? $lockedOrder->shipped_at ?? $now,
+                        'delivered_at' => $now,
+                        'updated_by' => $seller->id,
+                    ]);
+                } else {
+                    Shipment::create([
+                        'order_id' => $lockedOrder->id,
+                        'carrier_name' => $carrierName,
+                        'tracking_code' => $trackingCode,
+                        'status' => 'DELIVERED',
+                        'shipped_at' => $lockedOrder->shipped_at ?? $now,
+                        'delivered_at' => $now,
+                        'updated_by' => $seller->id,
+                    ]);
+                }
+
+                $lockedOrder->update([
+                    'order_status' => OrderStatus::DELIVERED,
+                    'tracking_step' => 5,
+                    'tracking_events' => $events,
+                    'delivered_at' => $now,
+                    'auto_complete_at' => $now->copy()->addDays(3),
+                ]);
+
+                Notification::create([
+                    'user_id' => $lockedOrder->buyer_id,
+                    'type' => 'ORDER_DELIVERED',
+                    'title' => 'Đơn hàng đã giao thành công',
+                    'body' => "Đơn hàng #{$lockedOrder->order_code} đã được giao thành công. Vui lòng kiểm tra sản phẩm và xác nhận đã nhận hàng trong vòng 3 ngày.",
+                    'target_type' => 'orders',
+                    'target_id' => $lockedOrder->id,
+                    'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
+                    'is_read' => false,
+                ]);
+            } else {
+                $lockedOrder->update([
+                    'tracking_step' => $nextStep,
+                    'tracking_events' => $events,
+                ]);
+            }
+
+            return $lockedOrder->fresh([
+                'items.product.primaryImage',
+                'items.product.images',
+                'seller.profile',
+                'seller.sellerProfile',
+                'buyer.profile',
+                'shipment',
+            ]);
         });
     }
 
@@ -261,27 +426,62 @@ class OrderFulfillmentService
             $now = now('Asia/Ho_Chi_Minh');
 
             $shipment = Shipment::where('order_id', $lockedOrder->id)->first();
+            $existingCarrier = trim((string) ($shipment?->carrier_name ?? ''));
+            $existingTracking = trim((string) ($shipment?->tracking_code ?? ''));
+            $carrierName = $existingCarrier !== '' ? $existingCarrier : $this->resolveDefaultCarrierName($lockedOrder);
+            $trackingCode = $existingTracking !== '' ? $existingTracking : $this->generateTrackingCode($lockedOrder);
+
             if ($shipment) {
                 $shipment->update([
+                    'carrier_name' => $carrierName,
+                    'tracking_code' => $trackingCode,
                     'status' => 'DELIVERED',
+                    'shipped_at' => $shipment->shipped_at ?? $lockedOrder->shipped_at ?? $now,
                     'delivered_at' => $now,
                     'updated_by' => $seller->id,
                 ]);
             } else {
                 Shipment::create([
                     'order_id' => $lockedOrder->id,
-                    'carrier_name' => 'Giao hàng trực tiếp',
-                    'tracking_code' => 'LOCAL-DIRECT',
+                    'carrier_name' => $carrierName,
+                    'tracking_code' => $trackingCode,
                     'status' => 'DELIVERED',
+                    'shipped_at' => $lockedOrder->shipped_at ?? $now,
                     'delivered_at' => $now,
                     'updated_by' => $seller->id,
                 ]);
+            }
+
+            $events = is_array($lockedOrder->tracking_events) ? array_values($lockedOrder->tracking_events) : [];
+            if (empty($events)) {
+                $step1Time = $lockedOrder->shipped_at
+                    ? $lockedOrder->shipped_at->copy()->setTimezone('Asia/Ho_Chi_Minh')
+                    : $now->copy();
+                $events[] = $this->buildStepEvent(1, $carrierName, $lockedOrder, $step1Time);
+            }
+
+            $hasStep5 = false;
+            $events = array_map(static function ($ev) use (&$hasStep5) {
+                if (is_array($ev)) {
+                    $ev['is_completed'] = true;
+                    if ((int) ($ev['step'] ?? 0) === 5) {
+                        $hasStep5 = true;
+                    }
+                }
+
+                return $ev;
+            }, $events);
+
+            if (! $hasStep5) {
+                $events[] = $this->buildStepEvent(5, $carrierName, $lockedOrder, $now);
             }
 
             $autoCompleteAt = $now->copy()->addDays(3);
 
             $lockedOrder->update([
                 'order_status' => OrderStatus::DELIVERED,
+                'tracking_step' => 5,
+                'tracking_events' => $events,
                 'delivered_at' => $now,
                 'auto_complete_at' => $autoCompleteAt,
             ]);
@@ -297,7 +497,108 @@ class OrderFulfillmentService
                 'is_read' => false,
             ]);
 
-            return $lockedOrder->fresh(['items', 'buyer.profile', 'shipment']);
+            return $lockedOrder->fresh([
+                'items.product.primaryImage',
+                'items.product.images',
+                'seller.profile',
+                'seller.sellerProfile',
+                'buyer.profile',
+                'shipment',
+            ]);
         });
+    }
+
+    /**
+     * Build a single shipping milestone payload recorded in Asia/Ho_Chi_Minh timezone.
+     *
+     * @return array{step: int, title: string, description: string, location: string, time: string, timestamp: string, is_completed: bool}
+     */
+    protected function buildStepEvent(int $step, string $carrierName, Order $order, \Carbon\CarbonInterface $at): array
+    {
+        $localized = $at->copy()->setTimezone('Asia/Ho_Chi_Minh');
+
+        [$title, $description, $location, $isCompleted] = match ($step) {
+            1 => [
+                'Đơn vị vận chuyển đã lấy hàng thành công',
+                "{$carrierName} đã lấy hàng thành công từ chủ tiệm.",
+                'Bưu cục lấy hàng – TP.HCM',
+                true,
+            ],
+            2 => [
+                'Đơn hàng đã đến kho phân loại',
+                'Kiện hàng đã nhập kho phân loại trung tâm và đang xử lý điều phối.',
+                'Kho trung chuyển Tân Bình, TP.HCM',
+                true,
+            ],
+            3 => [
+                'Đơn hàng đã đến bưu cục phát',
+                'Kiện hàng đã đến bưu cục phát khu vực và chuẩn bị giao đến người nhận.',
+                'Bưu cục Linh Trung – TP. Thủ Đức',
+                true,
+            ],
+            4 => [
+                'Đang giao hàng',
+                'Shipper Nguyễn Văn Hùng – 0908.xxx.412 đang giao hàng đến bạn.',
+                'Bưu cục Linh Trung – TP. Thủ Đức',
+                false,
+            ],
+            default => [
+                'Giao hàng thành công',
+                'Đã giao đến địa chỉ người nhận.',
+                $this->resolveRecipientLocation($order),
+                true,
+            ],
+        };
+
+        return [
+            'step' => $step,
+            'title' => $title,
+            'description' => $description,
+            'location' => $location,
+            'time' => $localized->format('d/m/Y H:i'),
+            'timestamp' => $localized->toIso8601String(),
+            'is_completed' => $isCompleted,
+        ];
+    }
+
+    /**
+     * Format destination district/province from order shipping_address_snapshot.
+     */
+    protected function resolveRecipientLocation(Order $order): string
+    {
+        $snapshot = is_array($order->shipping_address_snapshot) ? $order->shipping_address_snapshot : [];
+        $parts = array_values(array_filter([
+            trim((string) ($snapshot['district_ward'] ?? '')),
+            trim((string) ($snapshot['province_city'] ?? '')),
+        ], static fn (string $v): bool => $v !== ''));
+
+        if (! empty($parts)) {
+            return implode(', ', $parts);
+        }
+
+        return 'Địa chỉ người nhận';
+    }
+
+    /**
+     * Resolve default carrier name based on order shipping_method (FAST -> GHN, EXPRESS -> Ahamove).
+     */
+    protected function resolveDefaultCarrierName(Order $order): string
+    {
+        $shippingMethod = strtoupper(trim((string) ($order->shipping_method ?? 'FAST')));
+
+        return $shippingMethod === 'EXPRESS'
+            ? 'Ahamove Hỏa Tốc'
+            : 'Giao Hàng Nhanh (GHN)';
+    }
+
+    /**
+     * Generate random tracking code (GHN-2026-XXXXXX for FAST, AHA-2026-XXXXXX for EXPRESS).
+     */
+    protected function generateTrackingCode(Order $order): string
+    {
+        $shippingMethod = strtoupper(trim((string) ($order->shipping_method ?? 'FAST')));
+        $prefix = $shippingMethod === 'EXPRESS' ? 'AHA' : 'GHN';
+
+        return sprintf('%s-2026-%s', $prefix, strtoupper(Str::random(6)));
     }
 }

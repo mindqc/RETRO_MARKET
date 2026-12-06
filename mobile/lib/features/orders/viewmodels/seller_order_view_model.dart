@@ -151,6 +151,29 @@ class SellerOrderViewModel extends BaseViewModel<PaginatedResponse<OrderModel>> 
     }
   }
 
+  /// Advances shipping tracking step by 1 (POST /api/v1/orders/{id}/advance-tracking).
+  /// Returns the updated OrderModel (which auto-transitions to DELIVERED at step 5), or null on error.
+  Future<OrderModel?> advanceTrackingStep(int orderId) async {
+    actionErrorMessage = null;
+
+    try {
+      final updated = await repository.advanceOrderTracking(orderId);
+      if (selectedOrder != null && selectedOrder!.id == orderId) {
+        selectedOrder = updated;
+      }
+      _updateOrderInList(updated);
+      if (updated.isDelivered) {
+        onSellerMetricsChanged?.call();
+      }
+      notifyListeners();
+      return updated;
+    } catch (e) {
+      actionErrorMessage = 'Lỗi cập nhật chặng vận chuyển: $e';
+      notifyListeners();
+      return null;
+    }
+  }
+
   /// Transitions order from SHIPPING/SHIPPED -> DELIVERED (M-SL-06 / OF-04)
   Future<OrderModel?> markDelivered(int orderId) async {
     isActionLoading = true;

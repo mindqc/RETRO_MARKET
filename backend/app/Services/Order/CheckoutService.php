@@ -1072,13 +1072,16 @@ class CheckoutService
                 }
             }
 
-            // 5. Remove purchased/checked-out items from cart
-            $cart = $cart ?? Cart::where('user_id', $buyer->id)->first();
-            $uniqueCheckedOutProductIds = array_values(array_unique($allCheckedOutProductIds));
-            if ($cart && ! empty($uniqueCheckedOutProductIds)) {
-                CartItem::where('cart_id', $cart->id)
-                    ->whereIn('product_id', $uniqueCheckedOutProductIds)
-                    ->delete();
+            // 5. Remove purchased/checked-out items from cart.
+            // For VNPAY, defer cart deletion until GET /api/v1/payments/vnpay/return confirms vnp_ResponseCode === '00'.
+            if ($paymentMethod !== 'VNPAY') {
+                $cart = $cart ?? Cart::where('user_id', $buyer->id)->first();
+                $uniqueCheckedOutProductIds = array_values(array_unique($allCheckedOutProductIds));
+                if ($cart && ! empty($uniqueCheckedOutProductIds)) {
+                    CartItem::where('cart_id', $cart->id)
+                        ->whereIn('product_id', $uniqueCheckedOutProductIds)
+                        ->delete();
+                }
             }
 
             if (! $isCod && $sharedTxnRef !== null && ! empty($createdOrders)) {
@@ -1186,6 +1189,13 @@ class CheckoutService
 
         $primaryOrder = $orders->firstWhere('id', $primaryOrderId);
         if (! $primaryOrder) {
+            return null;
+        }
+
+        $primaryOrderStatus = $primaryOrder->order_status instanceof OrderStatus
+            ? $primaryOrder->order_status->value
+            : (string) $primaryOrder->order_status;
+        if ($primaryOrderStatus === OrderStatus::CANCELLED->value) {
             return null;
         }
 

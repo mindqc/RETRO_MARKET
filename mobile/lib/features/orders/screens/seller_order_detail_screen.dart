@@ -31,12 +31,112 @@ class SellerOrderDetailScreen extends ConsumerStatefulWidget {
 
 class _SellerOrderDetailScreenState
     extends ConsumerState<SellerOrderDetailScreen> {
+  static const Color _fastForwardColor = Color(0xFFF45D22);
+
+  String? _fastForwardProgressLabel;
+  bool _isDisposed = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(sellerOrderViewModelProvider).loadOrderDetail(widget.orderId);
     });
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+
+  String _progressLabelForStep(int step) {
+    if (step <= 1) return 'Đang luân chuyển kho...';
+    if (step == 2) return 'Đang tới bưu cục phát...';
+    if (step == 3) return 'Shipper đang giao hàng...';
+    return 'Đang xác nhận đã giao...';
+  }
+
+  Future<void> _runFastForwardDelivery(
+    OrderModel order,
+    SellerOrderViewModel vm,
+  ) async {
+    if (_fastForwardProgressLabel != null) return;
+
+    OrderModel current = order;
+    if (mounted) {
+      setState(() {
+        _fastForwardProgressLabel = _progressLabelForStep(current.trackingStep);
+      });
+    }
+
+    bool delivered = false;
+    String? errorMessage;
+
+    try {
+      int guard = 0;
+      while (!_isDisposed && mounted && guard < 6) {
+        guard++;
+        final updated = await vm.advanceTrackingStep(order.id);
+        if (_isDisposed || !mounted) return;
+
+        if (updated == null) {
+          errorMessage = vm.actionErrorMessage ??
+              'Không thể cập nhật tiến độ giao hàng.';
+          break;
+        }
+
+        current = updated;
+        if (current.isDelivered || current.trackingStep >= 5) {
+          delivered = true;
+          break;
+        }
+
+        setState(() {
+          _fastForwardProgressLabel =
+              _progressLabelForStep(current.trackingStep);
+        });
+
+        await Future<void>.delayed(const Duration(seconds: 3));
+      }
+    } finally {
+      if (!_isDisposed && mounted) {
+        setState(() {
+          _fastForwardProgressLabel = null;
+        });
+      }
+    }
+
+    if (_isDisposed || !mounted) return;
+
+    if (delivered) {
+      await vm.loadOrderDetail(order.id);
+      if (_isDisposed || !mounted) return;
+      await vm.loadSellerOrders(refresh: true);
+      if (_isDisposed || !mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Đơn hàng đã giao thành công!'),
+          showCloseIcon: true,
+          closeIconColor: Colors.white,
+          duration: Duration(seconds: 3),
+        ),
+      );
+    } else if (errorMessage != null) {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(errorMessage),
+          showCloseIcon: true,
+          closeIconColor: Colors.white,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
   }
 
   @override
@@ -635,36 +735,37 @@ class _SellerOrderDetailScreenState
               },
       );
     } else if (order.isShipping) {
+      final isFastForwarding = _fastForwardProgressLabel != null;
       actionButton = ElevatedButton.icon(
-        key: const Key('btn_seller_detail_deliver'),
-        icon: const Icon(Icons.check_circle_outline),
-        label: const Text(
-          'Xác nhận đã giao (Demo Shipper)',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        key: const Key('btn_seller_detail_fast_forward'),
+        icon: isFastForwarding
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Icon(Icons.fast_forward_rounded),
+        label: Text(
+          isFastForwarding
+              ? _fastForwardProgressLabel!
+              : 'Tua nhanh giao hàng (Demo)',
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.pineDeep,
-          foregroundColor: AppColors.textLight,
+          backgroundColor: _fastForwardColor,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: _fastForwardColor.withValues(alpha: 0.72),
+          disabledForegroundColor: Colors.white,
           elevation: 0,
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
-        onPressed: vm.isActionLoading
+        onPressed: (isFastForwarding || vm.isActionLoading)
             ? null
-            : () async {
-                final updated = await vm.markDelivered(order.id);
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      updated != null
-                          ? 'Đã cập nhật đơn #${order.orderCode} sang Đã giao.'
-                          : (vm.actionErrorMessage ??
-                              'Không thể xác nhận đã giao hàng.'),
-                    ),
-                  ),
-                );
-              },
+            : () => _runFastForwardDelivery(order, vm),
       );
     }
 

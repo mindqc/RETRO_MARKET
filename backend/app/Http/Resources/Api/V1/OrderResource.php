@@ -8,16 +8,31 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class OrderResource extends JsonResource
 {
+    private const TRACKING_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
     public function toArray(Request $request): array
     {
-        $appTz = (string) (config('app.timezone') ?: 'Asia/Ho_Chi_Minh');
+        $appTz = self::TRACKING_TIMEZONE;
         $now = now($appTz);
         $orderStatus = $this->order_status?->value ?? (string) $this->order_status;
+        $paymentStatus = $this->payment_status?->value ?? (string) $this->payment_status;
         $paymentDeadline = $this->payment_expires_at?->copy()->setTimezone($appTz)->toIso8601String();
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $this->payment_expires_at !== null)
             ? max(0, $this->payment_expires_at->getTimestamp() - $now->getTimestamp())
             : 0;
         $isAuctionOrder = $this->order_source === 'AUCTION';
+
+        $resolvedCarrierName = $this->resolveCarrierName();
+        $resolvedTrackingCode = $this->resolveTrackingCode();
+        $effectiveTrackingStep = $this->resolveEffectiveTrackingStep($orderStatus);
+        $nextTrackingLabel = $this->resolveNextTrackingLabel($orderStatus, $effectiveTrackingStep);
+        $trackingEvents = $this->buildTrackingEvents(
+            $orderStatus,
+            $paymentStatus,
+            $resolvedCarrierName,
+            $effectiveTrackingStep,
+            $now
+        );
 
         return [
             'id' => $this->id,
@@ -43,7 +58,9 @@ class OrderResource extends JsonResource
             'shipping_address_snapshot' => $this->shipping_address_snapshot,
             'note' => $this->note,
             'order_status' => $orderStatus,
-            'payment_status' => $this->payment_status?->value ?? (string) $this->payment_status,
+            'tracking_step' => $effectiveTrackingStep,
+            'next_tracking_label' => $nextTrackingLabel,
+            'payment_status' => $paymentStatus,
             'escrow_status' => $this->escrow_status?->value ?? (string) $this->escrow_status,
             'dispute_status' => $this->dispute_status?->value ?? (string) $this->dispute_status,
             'cancellation_requested' => (bool) $this->cancellation_requested,
@@ -53,14 +70,14 @@ class OrderResource extends JsonResource
             'payment_expires_at' => $paymentDeadline,
             'payment_deadline' => $paymentDeadline,
             'remaining_payment_seconds' => $remainingPaymentSeconds,
-            'paid_at' => $this->paid_at?->toIso8601String(),
-            'preparing_at' => $this->preparing_at?->toIso8601String(),
-            'shipped_at' => $this->shipped_at?->toIso8601String(),
-            'delivered_at' => $this->delivered_at?->toIso8601String(),
-            'auto_complete_at' => $this->auto_complete_at?->toIso8601String(),
-            'completed_at' => $this->completed_at?->toIso8601String(),
-            'cancelled_at' => $this->cancelled_at?->toIso8601String(),
-            'created_at' => $this->created_at?->toIso8601String(),
+            'paid_at' => $this->paid_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'preparing_at' => $this->preparing_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'shipped_at' => $this->shipped_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'delivered_at' => $this->delivered_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'auto_complete_at' => $this->auto_complete_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'completed_at' => $this->completed_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'cancelled_at' => $this->cancelled_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'created_at' => $this->created_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'items' => OrderItemResource::collection($this->whenLoaded('items')),
             'seller' => $this->whenLoaded('seller', function () {
                 return [
@@ -83,7 +100,7 @@ class OrderResource extends JsonResource
 
                 return $p ? new PaymentResource($p) : null;
             }),
-            'shipment' => $this->whenLoaded('shipment', function () {
+            'shipment' => $this->whenLoaded('shipment', function () use ($appTz, $resolvedCarrierName, $resolvedTrackingCode, $effectiveTrackingStep, $nextTrackingLabel, $trackingEvents) {
                 if (! $this->shipment) {
                     return null;
                 }
@@ -91,14 +108,18 @@ class OrderResource extends JsonResource
                 return [
                     'id' => $this->shipment->id,
                     'order_id' => $this->shipment->order_id,
-                    'carrier_name' => $this->shipment->carrier_name,
-                    'tracking_code' => $this->shipment->tracking_code,
+                    'carrier_name' => $resolvedCarrierName,
+                    'tracking_code' => $resolvedTrackingCode,
                     'shipping_note' => $this->shipment->shipping_note,
                     'status' => $this->shipment->status,
-                    'shipped_at' => $this->shipment->shipped_at?->toIso8601String(),
-                    'delivered_at' => $this->shipment->delivered_at?->toIso8601String(),
+                    'tracking_step' => $effectiveTrackingStep,
+                    'next_tracking_label' => $nextTrackingLabel,
+                    'shipped_at' => $this->shipment->shipped_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'delivered_at' => $this->shipment->delivered_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'tracking_events' => $trackingEvents,
                 ];
             }),
+            'tracking_events' => $trackingEvents,
             'active_dispute_id' => $this->whenLoaded('dispute', function () {
                 return $this->dispute?->id;
             }),
@@ -109,5 +130,377 @@ class OrderResource extends JsonResource
                 return $this->review ? new ReviewResource($this->review) : null;
             }),
         ];
+    }
+
+    /**
+     * Resolve effective tracking_step (0 before shipping, 1..4 during SHIPPING, 5 when DELIVERED/COMPLETED).
+     */
+    protected function resolveEffectiveTrackingStep(string $orderStatus): int
+    {
+        if (in_array($orderStatus, ['DELIVERED', 'COMPLETED'], true)) {
+            return 5;
+        }
+
+        if (in_array($orderStatus, ['SHIPPING', 'SHIPPED'], true)) {
+            $rawStep = (int) ($this->tracking_step ?? 0);
+
+            return max(1, min(4, $rawStep));
+        }
+
+        return 0;
+    }
+
+    /**
+     * Resolve button label for the next seller tracking advancement action.
+     */
+    protected function resolveNextTrackingLabel(string $orderStatus, int $trackingStep): ?string
+    {
+        if (! in_array($orderStatus, ['SHIPPING', 'SHIPPED'], true)) {
+            return null;
+        }
+
+        return match (true) {
+            $trackingStep <= 1 => 'Tới kho Tân Bình',
+            $trackingStep === 2 => 'Tới bưu cục Thủ Đức',
+            $trackingStep === 3 => 'Shipper đang giao',
+            $trackingStep === 4 => 'Xác nhận đã giao',
+            default => null,
+        };
+    }
+
+    /**
+     * Resolve carrier name from shipment record or shipping_method fallback.
+     */
+    protected function resolveCarrierName(): string
+    {
+        if ($this->relationLoaded('shipment') && $this->shipment) {
+            $raw = trim((string) ($this->shipment->carrier_name ?? ''));
+            if ($raw !== '') {
+                return $raw;
+            }
+        }
+
+        $shippingMethod = strtoupper(trim((string) ($this->shipping_method ?? 'FAST')));
+
+        return $shippingMethod === 'EXPRESS'
+            ? 'Ahamove Hỏa Tốc'
+            : 'Giao Hàng Nhanh (GHN)';
+    }
+
+    /**
+     * Resolve tracking code from shipment record, falling back deterministically if legacy row is blank.
+     */
+    protected function resolveTrackingCode(): string
+    {
+        if ($this->relationLoaded('shipment') && $this->shipment) {
+            $raw = trim((string) ($this->shipment->tracking_code ?? ''));
+            if ($raw !== '') {
+                return $raw;
+            }
+        }
+
+        $shippingMethod = strtoupper(trim((string) ($this->shipping_method ?? 'FAST')));
+        $prefix = $shippingMethod === 'EXPRESS' ? 'AHA' : 'GHN';
+        $seed = strtoupper(substr(hash('sha256', (string) ($this->order_code ?? $this->id)), 0, 6));
+
+        return "{$prefix}-2026-{$seed}";
+    }
+
+    /**
+     * Build detailed shipment tracking timeline (newest event first) in Asia/Ho_Chi_Minh timezone,
+     * showing ONLY milestones from step 1 up to the current tracking_step.
+     *
+     * @return array<int, array{title: string, description: string, location: string, time: string, timestamp: string, is_completed: bool}>
+     */
+    protected function buildTrackingEvents(
+        string $orderStatus,
+        string $paymentStatus,
+        string $carrierName,
+        int $effectiveTrackingStep,
+        Carbon $now
+    ): array {
+        $tz = self::TRACKING_TIMEZONE;
+        $events = [];
+
+        $makeEvent = static function (
+            string $title,
+            string $description,
+            string $location,
+            Carbon $at,
+            bool $isCompleted
+        ) use ($tz): array {
+            $localized = $at->copy()->setTimezone($tz);
+
+            return [
+                'title' => $title,
+                'description' => $description,
+                'location' => $location,
+                'time' => $localized->format('d/m/Y H:i'),
+                'timestamp' => $localized->toIso8601String(),
+                'is_completed' => $isCompleted,
+            ];
+        };
+
+        $createdAt = $this->created_at
+            ? Carbon::instance($this->created_at)->copy()->setTimezone($tz)
+            : $now->copy();
+
+        // 1. Order placed
+        $events[] = $makeEvent(
+            'Đặt hàng thành công',
+            "Đơn hàng #{$this->order_code} đã được khởi tạo trên hệ thống.",
+            'Hệ thống izithrift',
+            $createdAt,
+            true
+        );
+
+        $lastAt = $createdAt->copy();
+
+        // 2. Payment & Escrow hold (when paid)
+        $isPaid = ($paymentStatus === 'PAID' || $this->paid_at !== null);
+        if ($isPaid) {
+            $paidAt = $this->paid_at
+                ? Carbon::instance($this->paid_at)->copy()->setTimezone($tz)
+                : $lastAt->copy()->addMinutes(2);
+            if ($paidAt->lt($lastAt)) {
+                $paidAt = $lastAt->copy();
+            }
+
+            $events[] = $makeEvent(
+                'Thanh toán & Tạm giữ tiền an toàn',
+                'Thanh toán đã được xác nhận và tạm giữ an toàn qua izithrift Đảm Bảo.',
+                'Ví Escrow izithrift',
+                $paidAt,
+                true
+            );
+            $lastAt = $paidAt->copy();
+        }
+
+        $isPreparingOrBeyond = in_array(
+            $orderStatus,
+            ['PREPARING', 'SHIPPING', 'SHIPPED', 'DELIVERED', 'COMPLETED'],
+            true
+        );
+        $isShippingOrBeyond = in_array(
+            $orderStatus,
+            ['SHIPPING', 'SHIPPED', 'DELIVERED', 'COMPLETED'],
+            true
+        );
+        $isDeliveredOrBeyond = in_array(
+            $orderStatus,
+            ['DELIVERED', 'COMPLETED'],
+            true
+        );
+        $isCompleted = ($orderStatus === 'COMPLETED');
+
+        // 3. Preparing stage
+        if ($isPreparingOrBeyond || $this->preparing_at !== null) {
+            $preparingAt = $this->preparing_at
+                ? Carbon::instance($this->preparing_at)->copy()->setTimezone($tz)
+                : $lastAt->copy()->addMinutes(5);
+            if ($preparingAt->lt($lastAt)) {
+                $preparingAt = $lastAt->copy();
+            }
+
+            $shopLocation = ($this->relationLoaded('seller') && $this->seller && trim((string) $this->seller->display_name) !== '')
+                ? (string) $this->seller->display_name
+                : 'Kho người bán – TP.HCM';
+
+            $events[] = $makeEvent(
+                'Tiệm đang chuẩn bị hàng',
+                'Chủ tiệm đang đóng gói sản phẩm cẩn thận để bàn giao cho đơn vị vận chuyển.',
+                $shopLocation,
+                $preparingAt,
+                $isShippingOrBeyond || ! $isPreparingOrBeyond
+            );
+            $lastAt = $preparingAt->copy();
+        }
+
+        // 4. Shipping stages strictly from Step 1 up to current tracking_step (never show future unclicked steps)
+        $hasRecordedDeliveredEvent = false;
+
+        if ($isShippingOrBeyond && $effectiveTrackingStep >= 1) {
+            $storedEvents = is_array($this->tracking_events) ? $this->tracking_events : [];
+            $normalizedStored = [];
+
+            foreach ($storedEvents as $rawEv) {
+                if (! is_array($rawEv)) {
+                    continue;
+                }
+
+                $stepNum = (int) ($rawEv['step'] ?? 0);
+                if ($stepNum > 0 && $stepNum > $effectiveTrackingStep) {
+                    continue;
+                }
+
+                $evAt = ! empty($rawEv['timestamp'])
+                    ? Carbon::parse((string) $rawEv['timestamp'])->setTimezone($tz)
+                    : $lastAt->copy();
+
+                $title = trim((string) ($rawEv['title'] ?? ''));
+                if ($title === '') {
+                    continue;
+                }
+
+                if ($stepNum === 5 || $title === 'Giao hàng thành công') {
+                    $hasRecordedDeliveredEvent = true;
+                }
+
+                $evCompleted = isset($rawEv['is_completed'])
+                    ? (bool) $rawEv['is_completed']
+                    : ($isDeliveredOrBeyond || $stepNum < $effectiveTrackingStep || $stepNum !== 4);
+
+                if ($isDeliveredOrBeyond) {
+                    $evCompleted = true;
+                }
+
+                $normalizedStored[] = [
+                    'title' => $title,
+                    'description' => trim((string) ($rawEv['description'] ?? '')),
+                    'location' => trim((string) ($rawEv['location'] ?? '')),
+                    'time' => trim((string) ($rawEv['time'] ?? '')) !== ''
+                        ? trim((string) $rawEv['time'])
+                        : $evAt->format('d/m/Y H:i'),
+                    'timestamp' => $evAt->toIso8601String(),
+                    'is_completed' => $evCompleted,
+                ];
+                $lastAt = $evAt->copy();
+            }
+
+            if (! empty($normalizedStored)) {
+                foreach ($normalizedStored as $item) {
+                    $events[] = $item;
+                }
+            } else {
+                // Legacy fallback: emit ONLY reached steps 1..min(4, effectiveTrackingStep)
+                $rawShippedAt = $this->shipped_at
+                    ?? ($this->relationLoaded('shipment') ? $this->shipment?->shipped_at : null);
+                $shippedAt = $rawShippedAt
+                    ? Carbon::instance($rawShippedAt)->copy()->setTimezone($tz)
+                    : $lastAt->copy()->addMinutes(5);
+                if ($shippedAt->lt($lastAt)) {
+                    $shippedAt = $lastAt->copy();
+                }
+
+                $legacyStages = [
+                    1 => [
+                        'Đơn vị vận chuyển đã lấy hàng thành công',
+                        "{$carrierName} đã lấy hàng thành công từ chủ tiệm.",
+                        'Bưu cục lấy hàng – TP.HCM',
+                        true,
+                    ],
+                    2 => [
+                        'Đơn hàng đã đến kho phân loại',
+                        'Kiện hàng đã nhập kho phân loại trung tâm và đang xử lý điều phối.',
+                        'Kho trung chuyển Tân Bình, TP.HCM',
+                        true,
+                    ],
+                    3 => [
+                        'Đơn hàng đã đến bưu cục phát',
+                        'Kiện hàng đã đến bưu cục phát khu vực và chuẩn bị giao đến người nhận.',
+                        'Bưu cục Linh Trung – TP. Thủ Đức',
+                        true,
+                    ],
+                    4 => [
+                        'Đang giao hàng',
+                        'Shipper Nguyễn Văn Hùng – 0908.xxx.412 đang giao hàng đến bạn.',
+                        'Bưu cục Linh Trung – TP. Thủ Đức',
+                        $isDeliveredOrBeyond,
+                    ],
+                ];
+
+                $maxLegacyStep = min(4, $effectiveTrackingStep);
+                for ($step = 1; $step <= $maxLegacyStep; $step++) {
+                    $stageAt = $shippedAt->copy()->addMinutes($step - 1);
+                    [$title, $desc, $loc, $done] = $legacyStages[$step];
+                    $events[] = $makeEvent($title, $desc, $loc, $stageAt, $done);
+                    $lastAt = $stageAt->copy();
+                }
+            }
+        }
+
+        // 5. Delivered stage (avoid duplicate if already recorded in tracking_events step 5)
+        if ($isDeliveredOrBeyond && ! $hasRecordedDeliveredEvent) {
+            $rawDeliveredAt = $this->delivered_at
+                ?? ($this->relationLoaded('shipment') ? $this->shipment?->delivered_at : null);
+            $deliveredAt = $rawDeliveredAt
+                ? Carbon::instance($rawDeliveredAt)->copy()->setTimezone($tz)
+                : $lastAt->copy()->addMinutes(5);
+            if ($deliveredAt->lt($lastAt)) {
+                $deliveredAt = $lastAt->copy()->addMinute();
+            }
+
+            $events[] = $makeEvent(
+                'Giao hàng thành công',
+                'Đã giao đến địa chỉ người nhận.',
+                $this->resolveRecipientLocation(),
+                $deliveredAt,
+                true
+            );
+            $lastAt = $deliveredAt->copy();
+        }
+
+        // 6. Completed & Escrow released stage
+        if ($isCompleted) {
+            $completedAt = $this->completed_at
+                ? Carbon::instance($this->completed_at)->copy()->setTimezone($tz)
+                : $lastAt->copy()->addMinutes(5);
+            if ($completedAt->lt($lastAt)) {
+                $completedAt = $lastAt->copy()->addMinute();
+            }
+
+            $events[] = $makeEvent(
+                'Hoàn thành đơn hàng & Giải ngân cho shop',
+                'izithrift Đảm Bảo đã chuyển tiền cho người bán.',
+                'Ví Escrow izithrift',
+                $completedAt,
+                true
+            );
+            $lastAt = $completedAt->copy();
+        }
+
+        // 7. Cancelled / Refunded terminal stage
+        if (in_array($orderStatus, ['CANCELLED', 'REFUNDED', 'REFUND_PENDING'], true)) {
+            $cancelledAt = $this->cancelled_at
+                ? Carbon::instance($this->cancelled_at)->copy()->setTimezone($tz)
+                : $lastAt->copy()->addMinute();
+            if ($cancelledAt->lt($lastAt)) {
+                $cancelledAt = $lastAt->copy();
+            }
+
+            $cancelDesc = trim((string) ($this->cancel_reason ?? ''));
+            if ($cancelDesc === '') {
+                $cancelDesc = 'Đơn hàng đã bị hủy.';
+            }
+
+            $events[] = $makeEvent(
+                $orderStatus === 'REFUNDED' ? 'Đơn hàng đã hoàn tiền' : 'Đơn hàng đã bị hủy',
+                $cancelDesc,
+                'Hệ thống izithrift',
+                $cancelledAt,
+                true
+            );
+        }
+
+        // Return newest milestone on top
+        return array_values(array_reverse($events));
+    }
+
+    /**
+     * Format destination district/province from shipping_address_snapshot for the Delivered milestone.
+     */
+    protected function resolveRecipientLocation(): string
+    {
+        $snapshot = is_array($this->shipping_address_snapshot) ? $this->shipping_address_snapshot : [];
+        $parts = array_values(array_filter([
+            trim((string) ($snapshot['district_ward'] ?? '')),
+            trim((string) ($snapshot['province_city'] ?? '')),
+        ], static fn (string $v): bool => $v !== ''));
+
+        if (! empty($parts)) {
+            return implode(', ', $parts);
+        }
+
+        return 'Địa chỉ người nhận';
     }
 }

@@ -2,20 +2,26 @@
 
 namespace App\Services\Escrow;
 
+use App\Enums\AuctionStatus;
 use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\ProductStatus;
 use App\Exceptions\EscrowLedgerIntegrityException;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
+use App\Models\Auction;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\EscrowTransaction;
 use App\Models\Notification;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
+use App\Services\Auction\AuctionLifecycleService;
 use App\Services\Order\OrderExpirationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -556,6 +562,254 @@ class MockQrPaymentService
                 'status' => PaymentStatus::FAILED,
                 'failure_reason' => Str::limit(trim($reason), 250),
             ]);
+        });
+    }
+
+    /**
+     * Atomically cancel all unpaid draft orders linked to a cancelled/failed VNPay payment batch
+     * (e.g. vnp_ResponseCode !== '00', including code '24').
+     *
+     * Inside a single DB::transaction() with deterministic row-locking:
+     * 1. Skips any already-PAID order (payment_status === 'PAID') and any already-cancelled order (idempotent).
+     * 2. Marks PENDING payments FAILED and transitions unpaid draft orders to CANCELLED with cancel_reason.
+     * 3. For FIXED_PRICE orders: restores product stock/available_quantity, reopens ProductStatus::APPROVED
+     *    so products reappear on the Home page, and ensures items exist in buyer's cart_items.
+     * 4. For AUCTION orders (auction_id != null): keeps winner_id and original 12-hour payment_deadline
+     *    untouched (never revokes winning right or resets auction_ends_at) and restores item into cart_items.
+     *
+     * @param  int[]  $paymentIds
+     * @return int[] Cancelled order IDs
+     */
+    public function cancelBatchUnpaidOrdersByGateway(
+        array $paymentIds,
+        string $orderCancelReason = 'Người mua hủy thanh toán VNPay',
+        ?string $paymentFailureReason = null
+    ): array {
+        $cleanPaymentIds = array_values(array_unique(array_filter(
+            array_map('intval', $paymentIds),
+            static fn (int $id): bool => $id > 0
+        )));
+
+        if (empty($cleanPaymentIds)) {
+            return [];
+        }
+
+        return DB::transaction(function () use ($cleanPaymentIds, $orderCancelReason, $paymentFailureReason): array {
+            $now = now(AuctionLifecycleService::AUCTION_TIMEZONE);
+            $cleanCancelReason = trim($orderCancelReason) !== ''
+                ? Str::limit(trim($orderCancelReason), 250)
+                : 'Người mua hủy thanh toán VNPay';
+            $cleanPaymentReason = Str::limit(
+                trim((string) ($paymentFailureReason ?? '')) !== ''
+                    ? trim((string) $paymentFailureReason)
+                    : $cleanCancelReason,
+                250
+            );
+
+            // Deterministic lock hierarchy matching completeBatchPaymentsByGateway:
+            // Payment (order_id ASC, id ASC) -> Order (id ASC) -> Product / Auction (id ASC)
+            $payments = Payment::whereIn('id', $cleanPaymentIds)
+                ->orderBy('order_id')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($payments->isEmpty()) {
+                return [];
+            }
+
+            $orderIds = $payments->pluck('order_id')
+                ->filter()
+                ->map(static fn ($id): int => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+            sort($orderIds, SORT_NUMERIC);
+
+            if (empty($orderIds)) {
+                return [];
+            }
+
+            $orders = Order::whereIn('id', $orderIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $cancelledOrderIds = [];
+            $fixedPriceRestoreQtyByProduct = [];
+            $cartRestoreEntries = [];
+            $auctionOrdersToReopen = [];
+
+            foreach ($orders as $order) {
+                $orderPaymentStatus = $order->payment_status instanceof PaymentStatus
+                    ? $order->payment_status->value
+                    : (string) $order->payment_status;
+                $orderStatus = $order->order_status instanceof OrderStatus
+                    ? $order->order_status->value
+                    : (string) $order->order_status;
+
+                // Only roll back unpaid orders; never cancel or modify an already PAID order
+                if ($orderPaymentStatus === PaymentStatus::PAID->value) {
+                    continue;
+                }
+
+                // Mark any still-PENDING payments for this unpaid order as FAILED
+                Payment::where('order_id', $order->id)
+                    ->where('status', PaymentStatus::PENDING)
+                    ->lockForUpdate()
+                    ->update([
+                        'status' => PaymentStatus::FAILED,
+                        'failure_reason' => $cleanPaymentReason,
+                    ]);
+
+                // Strict idempotency guard: only cancel & restore stock when transitioning out of PENDING_PAYMENT
+                if ($orderStatus !== OrderStatus::PENDING_PAYMENT->value) {
+                    continue;
+                }
+
+                // 1. Cancel draft order with exact reason in Asia/Ho_Chi_Minh timezone
+                $order->update([
+                    'order_status' => OrderStatus::CANCELLED,
+                    'payment_status' => PaymentStatus::FAILED,
+                    'cancelled_by_role' => 'BUYER',
+                    'cancel_reason' => $cleanCancelReason,
+                    'cancelled_at' => $now,
+                ]);
+
+                $cancelledOrderIds[] = (int) $order->id;
+
+                $isAuctionOrder = ($order->auction_id !== null || strtoupper((string) $order->order_source) === 'AUCTION');
+
+                if ($isAuctionOrder && $order->auction_id !== null) {
+                    $auctionOrdersToReopen[] = $order;
+                } else {
+                    $items = OrderItem::where('order_id', $order->id)->get();
+                    foreach ($items as $item) {
+                        $pid = (int) $item->product_id;
+                        if ($pid <= 0) {
+                            continue;
+                        }
+                        $qty = max(1, (int) $item->quantity);
+                        $fixedPriceRestoreQtyByProduct[$pid] = ($fixedPriceRestoreQtyByProduct[$pid] ?? 0) + $qty;
+                        $cartRestoreEntries[] = [
+                            'buyer_id' => (int) $order->buyer_id,
+                            'product_id' => $pid,
+                            'seller_id' => (int) $order->seller_id,
+                            'quantity' => $qty,
+                            'is_auction' => false,
+                        ];
+                    }
+                }
+            }
+
+            // 2. Restore stock & reopen ProductStatus::APPROVED for FIXED_PRICE products (sorted by ID ASC)
+            if (! empty($fixedPriceRestoreQtyByProduct)) {
+                $productIdsToRestore = array_keys($fixedPriceRestoreQtyByProduct);
+                sort($productIdsToRestore, SORT_NUMERIC);
+
+                $lockedProducts = Product::whereIn('id', $productIdsToRestore)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                foreach ($productIdsToRestore as $pid) {
+                    /** @var Product|null $product */
+                    $product = $lockedProducts->get($pid);
+                    if (! $product) {
+                        continue;
+                    }
+
+                    $product->restoreStock($fixedPriceRestoreQtyByProduct[$pid]);
+                }
+            }
+
+            // 3. Reopen won auctions without revoking winner right or resetting original 12-hour payment_deadline
+            if (! empty($auctionOrdersToReopen)) {
+                $auctionIds = array_values(array_unique(array_map(
+                    static fn (Order $o): int => (int) $o->auction_id,
+                    $auctionOrdersToReopen
+                )));
+                sort($auctionIds, SORT_NUMERIC);
+
+                $lockedAuctions = Auction::whereIn('id', $auctionIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                foreach ($auctionOrdersToReopen as $auctionOrder) {
+                    /** @var Auction|null $auction */
+                    $auction = $lockedAuctions->get((int) $auctionOrder->auction_id);
+                    if (! $auction) {
+                        continue;
+                    }
+
+                    // Keep auction in ENDED awaiting-payment state with winner_id and original auction_ends_at intact
+                    $auctionStatus = $auction->status instanceof AuctionStatus
+                        ? $auction->status->value
+                        : (string) $auction->status;
+                    if (in_array($auctionStatus, [AuctionStatus::ENDED->value, AuctionStatus::COMPLETED->value], true)) {
+                        $auction->status = AuctionStatus::ENDED;
+                        $auction->winner_id = $auction->winner_id ?? $auctionOrder->buyer_id;
+                        $auction->save();
+                    }
+
+                    // Keep won auction product reserved for the winner until the original 12-hour deadline expires
+                    $auctionProduct = Product::where('id', $auction->product_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($auctionProduct && ($auctionProduct->status !== ProductStatus::SOLD || (int) $auctionProduct->available_quantity !== 0)) {
+                        $auctionProduct->update([
+                            'status' => ProductStatus::SOLD,
+                            'available_quantity' => 0,
+                        ]);
+                    }
+
+                    $cartRestoreEntries[] = [
+                        'buyer_id' => (int) $auctionOrder->buyer_id,
+                        'product_id' => (int) $auction->product_id,
+                        'seller_id' => (int) $auction->seller_id,
+                        'quantity' => 1,
+                        'is_auction' => true,
+                    ];
+                }
+            }
+
+            // 4. Ensure items are present in buyer's cart_items (regular items and won auction items)
+            if (! empty($cartRestoreEntries)) {
+                $cartsByBuyerId = [];
+                foreach ($cartRestoreEntries as $entry) {
+                    $buyerId = $entry['buyer_id'];
+                    if (! isset($cartsByBuyerId[$buyerId])) {
+                        $cartsByBuyerId[$buyerId] = Cart::firstOrCreate(['user_id' => $buyerId]);
+                    }
+                    $cart = $cartsByBuyerId[$buyerId];
+
+                    $existingCartItem = CartItem::where('cart_id', $cart->id)
+                        ->where('product_id', $entry['product_id'])
+                        ->first();
+
+                    if ($existingCartItem) {
+                        if ($entry['is_auction']) {
+                            $existingCartItem->update([
+                                'quantity' => 1,
+                                'is_selected' => true,
+                            ]);
+                        }
+                    } else {
+                        CartItem::create([
+                            'cart_id' => $cart->id,
+                            'product_id' => $entry['product_id'],
+                            'seller_id' => $entry['seller_id'],
+                            'quantity' => $entry['is_auction'] ? 1 : max(1, (int) $entry['quantity']),
+                            'is_selected' => true,
+                        ]);
+                    }
+                }
+            }
+
+            return $cancelledOrderIds;
         });
     }
 

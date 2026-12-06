@@ -57,12 +57,16 @@ class OrderModel {
   final int? auctionId;
   final String? orderSource;
   final String? paymentMethod;
+  final String? shippingMethod;
   final int? activeDisputeId;
   final bool canReview;
 
   // Relational Collections
   final List<OrderItemSnapshotModel> items;
   final ShipmentModel? shipment;
+  final int trackingStep;
+  final String? nextTrackingLabel;
+  final List<ShipmentTimelineEventModel> trackingEvents;
 
   const OrderModel({
     required this.id,
@@ -105,10 +109,14 @@ class OrderModel {
     this.auctionId,
     this.orderSource,
     this.paymentMethod,
+    this.shippingMethod,
     this.activeDisputeId,
     this.canReview = false,
     this.items = const [],
     this.shipment,
+    this.trackingStep = 0,
+    this.nextTrackingLabel,
+    this.trackingEvents = const [],
   });
 
   // State Convenience Getters
@@ -201,10 +209,14 @@ class OrderModel {
       auctionId: auctionId,
       orderSource: orderSource,
       paymentMethod: paymentMethod,
+      shippingMethod: shippingMethod,
       activeDisputeId: activeDisputeId,
       canReview: canReview ?? this.canReview,
       items: items,
       shipment: shipment,
+      trackingStep: trackingStep,
+      nextTrackingLabel: nextTrackingLabel,
+      trackingEvents: trackingEvents,
     );
   }
 
@@ -365,6 +377,33 @@ class OrderModel {
       );
     }
 
+    // 6b. Top-level Tracking Events (newest first from backend)
+    final List<ShipmentTimelineEventModel> parsedTrackingEvents = [];
+    final rawTrackingEvents = json['tracking_events'];
+    if (rawTrackingEvents is List) {
+      for (final ev in rawTrackingEvents) {
+        if (ev is Map<String, dynamic>) {
+          parsedTrackingEvents.add(ShipmentTimelineEventModel.fromJson(ev));
+        }
+      }
+    }
+    final List<ShipmentTimelineEventModel> effectiveTrackingEvents =
+        parsedTrackingEvents.isNotEmpty
+            ? parsedTrackingEvents
+            : (shipmentObj?.timelineEvents ?? const []);
+
+    final Map<String, dynamic>? shipmentMap =
+        json['shipment'] is Map<String, dynamic>
+            ? json['shipment'] as Map<String, dynamic>
+            : null;
+    final int parsedTrackingStep = SafeJsonParser.toInt(
+      json['tracking_step'] ?? shipmentMap?['tracking_step'],
+      defaultValue: 0,
+    );
+    final String? parsedNextTrackingLabel = SafeJsonParser.toNullableString(
+      json['next_tracking_label'] ?? shipmentMap?['next_tracking_label'],
+    );
+
     // 7. Payment ID resolution
     int? pId;
     if (json['latest_payment'] is Map<String, dynamic>) {
@@ -455,6 +494,7 @@ class OrderModel {
       auctionId: parsedAuctionId,
       orderSource: SafeJsonParser.toNullableString(json['order_source']),
       paymentMethod: parsedPaymentMethod,
+      shippingMethod: SafeJsonParser.toNullableString(json['shipping_method']),
       activeDisputeId: SafeJsonParser.toNullableInt(
         json['active_dispute_id'] ?? json['dispute_id'],
       ),
@@ -464,6 +504,9 @@ class OrderModel {
       ),
       items: itemsList,
       shipment: shipmentObj,
+      trackingStep: parsedTrackingStep,
+      nextTrackingLabel: parsedNextTrackingLabel,
+      trackingEvents: effectiveTrackingEvents,
     );
   }
 

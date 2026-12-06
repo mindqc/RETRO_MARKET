@@ -4,20 +4,29 @@ import '../../../core/utils/safe_json_parser.dart';
 class ShipmentTimelineEventModel {
   final String title;
   final String description;
+  final String? location;
+  final String? time;
   final DateTime? timestamp;
   final bool isCompleted;
 
   const ShipmentTimelineEventModel({
     required this.title,
     required this.description,
+    this.location,
+    this.time,
     this.timestamp,
     this.isCompleted = false,
   });
 
   factory ShipmentTimelineEventModel.fromJson(Map<String, dynamic> json) {
+    final rawLocation = SafeJsonParser.toNullableString(json['location'])?.trim();
+    final rawTime = SafeJsonParser.toNullableString(json['time'])?.trim();
+
     return ShipmentTimelineEventModel(
       title: SafeJsonParser.toStringValue(json['title']),
       description: SafeJsonParser.toStringValue(json['description']),
+      location: (rawLocation != null && rawLocation.isNotEmpty) ? rawLocation : null,
+      time: (rawTime != null && rawTime.isNotEmpty) ? rawTime : null,
       timestamp: SafeJsonParser.toNullableDateTime(json['timestamp']),
       isCompleted: SafeJsonParser.toBool(json['is_completed'], defaultValue: false),
     );
@@ -27,6 +36,8 @@ class ShipmentTimelineEventModel {
     return {
       'title': title,
       'description': description,
+      'location': location,
+      'time': time,
       'timestamp': timestamp?.toIso8601String(),
       'is_completed': isCompleted,
     };
@@ -60,7 +71,8 @@ class ShipmentModel {
   });
 
   factory ShipmentModel.fromJson(Map<String, dynamic> json) {
-    final rawEvents = json['timeline_events'] ?? json['events'];
+    final rawEvents =
+        json['tracking_events'] ?? json['timeline_events'] ?? json['events'];
     final List<ShipmentTimelineEventModel> events = [];
     if (rawEvents is List) {
       for (final e in rawEvents) {
@@ -95,6 +107,7 @@ class ShipmentModel {
       'shipped_at': shippedAt?.toIso8601String(),
       'delivered_at': deliveredAt?.toIso8601String(),
       'estimated_delivery_at': estimatedDeliveryAt?.toIso8601String(),
+      'tracking_events': timelineEvents.map((e) => e.toJson()).toList(),
       'timeline_events': timelineEvents.map((e) => e.toJson()).toList(),
     };
   }

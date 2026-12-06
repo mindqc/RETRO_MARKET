@@ -156,6 +156,24 @@ class SellerOrderController extends Controller
     }
 
     /**
+     * Seller advances shipping tracking step by 1 (SHIPPING steps 1 -> 2 -> 3 -> 4 -> 5/DELIVERED).
+     */
+    public function advanceTracking(Request $request, int $id): JsonResponse
+    {
+        $order = Order::findOrFail($id);
+        $updatedOrder = $this->fulfillmentService->advanceTracking($request->user(), $order);
+
+        $isDelivered = ($updatedOrder->order_status?->value ?? (string) $updatedOrder->order_status) === 'DELIVERED';
+
+        return ApiResponse::success(
+            new OrderResource($updatedOrder),
+            $isDelivered
+                ? 'Đã xác nhận giao hàng thành công và gửi thông báo cho người mua.'
+                : 'Đã cập nhật chặng vận chuyển tiếp theo thành công.'
+        );
+    }
+
+    /**
      * Seller marks order as delivered (SHIPPED -> DELIVERED) and freezes auto_complete_at.
      */
     public function deliver(Request $request, int $id): JsonResponse
