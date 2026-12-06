@@ -69,18 +69,28 @@ class CartViewModel extends BaseViewModel<CartModel> {
       () async {
         final rawCart = await repository.fetchCart();
         final List<int> soldOutSelectedIdsToUncheck = [];
-        final normalizedGroups = rawCart.sellerGroups.map((group) {
-          final normalizedItems = group.items.map((item) {
+        final normalizedGroups = <CartSellerGroupModel>[];
+        for (final group in rawCart.sellerGroups) {
+          final normalizedItems = <CartItemModel>[];
+          for (final item in group.items) {
+            if (item.isAuctionItem && item.isPaymentDeadlineExpired) {
+              continue;
+            }
             if (item.isSoldOut || !item.isSelectable) {
               if (item.isSelected) {
                 soldOutSelectedIdsToUncheck.add(item.id);
               }
-              return item.copyWith(isAvailable: false, isSelected: false);
+              normalizedItems.add(
+                item.copyWith(isAvailable: false, isSelected: false),
+              );
+            } else {
+              normalizedItems.add(item);
             }
-            return item;
-          }).toList();
-          return group.copyWith(items: normalizedItems);
-        }).toList();
+          }
+          if (normalizedItems.isNotEmpty) {
+            normalizedGroups.add(group.copyWith(items: normalizedItems));
+          }
+        }
         final cart = rawCart.copyWith(sellerGroups: normalizedGroups);
 
         _persistedSelection.clear();
@@ -462,6 +472,48 @@ class CartViewModel extends BaseViewModel<CartModel> {
     } catch (e) {
       setSuccess(current);
     }
+  }
+
+  /// Automatically removes won-auction items once their 12-hour countdown reaches 00:00:00.
+  /// Returns true if one or more expired items were removed from state.
+  bool pruneExpiredAuctionItems() {
+    final current = state.data;
+    if (current == null) return false;
+
+    final removedIds = <int>[];
+    final updatedGroups = <CartSellerGroupModel>[];
+
+    for (final group in current.sellerGroups) {
+      final activeItems = <CartItemModel>[];
+      for (final item in group.items) {
+        if (item.isAuctionItem && item.isPaymentDeadlineExpired) {
+          removedIds.add(item.id);
+        } else {
+          activeItems.add(item);
+        }
+      }
+      if (activeItems.isNotEmpty) {
+        updatedGroups.add(group.copyWith(items: activeItems));
+      }
+    }
+
+    if (removedIds.isEmpty) return false;
+
+    for (final id in removedIds) {
+      _persistedSelection.remove(id);
+      _desiredSelection.remove(id);
+      _inFlightItemIds.remove(id);
+      _pendingSyncItemIds.remove(id);
+      _activeSyncFutures.remove(id);
+    }
+
+    final updatedCart = current.copyWith(sellerGroups: updatedGroups);
+    if (updatedCart.isEmpty) {
+      setEmpty('Giỏ hàng của bạn đang trống.');
+    } else {
+      setSuccess(updatedCart);
+    }
+    return true;
   }
 }
 
