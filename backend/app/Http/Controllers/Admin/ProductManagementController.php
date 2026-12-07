@@ -8,10 +8,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\Governance\ProductModerationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class ProductManagementController extends Controller
@@ -21,16 +23,50 @@ class ProductManagementController extends Controller
     ) {}
 
     /**
-     * Display Master Product Inventory across all 7 statuses (Screen A-PR-01).
+     * Display Master Product Inventory for live/on-app products (Screen A-PR-01).
      */
     public function index(Request $request): View
     {
-        $query = Product::query()
-            ->with(['seller', 'category', 'brand', 'images']);
+        $excludedStatuses = [
+            ProductStatus::DRAFT->value,
+            ProductStatus::PENDING_REVIEW->value,
+            ProductStatus::REJECTED->value,
+        ];
 
-        // Filter: Status (all 7 statuses)
-        if ($status = $request->input('status')) {
-            $query->where('status', $status);
+        $hasDiscountColumn = Schema::hasColumn('products', 'discount_percent');
+
+        $query = Product::query()
+            ->with(['seller', 'category', 'brand', 'images'])
+            ->whereNotIn('status', $excludedStatuses);
+
+        // Filter: Status (on-app statuses only)
+        if ($status = trim((string) $request->input('status', ''))) {
+            $normalizedStatus = match (strtoupper($status)) {
+                'ACTIVE', 'AVAILABLE', 'APPROVED' => ProductStatus::APPROVED->value,
+                default => strtoupper($status),
+            };
+
+            if (! in_array($normalizedStatus, $excludedStatuses, true)) {
+                $query->where('status', $normalizedStatus);
+            }
+        }
+
+        // Filter: Seller
+        if ($sellerId = $request->input('seller_id')) {
+            $query->where('seller_id', $sellerId);
+        }
+
+        // Filter: Discount (all / has_discount / no_discount)
+        $discount = trim((string) $request->input('discount', 'all'));
+        if ($hasDiscountColumn) {
+            if ($discount === 'has_discount') {
+                $query->where('discount_percent', '>', 0);
+            } elseif ($discount === 'no_discount') {
+                $query->where(function ($q) {
+                    $q->whereNull('discount_percent')
+                        ->orWhere('discount_percent', '<=', 0);
+                });
+            }
         }
 
         // Filter: Condition (5 levels)
@@ -67,18 +103,61 @@ class ProductManagementController extends Controller
 
         $products = $query->latest('id')->paginate(15)->withQueryString();
 
+        $sellerIds = Product::query()
+            ->whereNotIn('status', $excludedStatuses)
+            ->distinct()
+            ->pluck('seller_id')
+            ->filter();
+
+        $sellers = User::query()
+            ->whereIn('id', $sellerIds)
+            ->orderBy('display_name')
+            ->get(['id', 'display_name', 'email']);
+
         $categories = Category::whereNull('parent_id')->with('children')->orderBy('name')->get();
         $brands = Brand::orderBy('name')->get();
         $conditions = ProductCondition::cases();
-        $statuses = ProductStatus::cases();
+        $statuses = array_values(array_filter(
+            ProductStatus::cases(),
+            static fn (ProductStatus $case): bool => ! in_array($case->value, $excludedStatuses, true)
+        ));
+
+        $stats = [
+            'selling' => Product::query()
+                ->where('status', ProductStatus::APPROVED)
+                ->count(),
+            'discounted' => $hasDiscountColumn
+                ? Product::query()
+                    ->whereNotIn('status', $excludedStatuses)
+                    ->where('discount_percent', '>', 0)
+                    ->count()
+                : 0,
+            'hidden' => Product::query()
+                ->where('status', ProductStatus::HIDDEN)
+                ->count(),
+            'sold' => Product::query()
+                ->where('status', ProductStatus::SOLD)
+                ->count(),
+        ];
 
         return view('admin.products.index', [
             'products' => $products,
+            'sellers' => $sellers,
             'categories' => $categories,
             'brands' => $brands,
             'conditions' => $conditions,
             'statuses' => $statuses,
-            'filters' => $request->only(['status', 'condition', 'listing_type', 'category_id', 'brand_id', 'search']),
+            'stats' => $stats,
+            'filters' => $request->only([
+                'status',
+                'seller_id',
+                'discount',
+                'condition',
+                'listing_type',
+                'category_id',
+                'brand_id',
+                'search',
+            ]),
         ]);
     }
 
@@ -98,6 +177,31 @@ class ProductManagementController extends Controller
         return view('admin.products.show', [
             'product' => $product,
         ]);
+    }
+
+    /**
+     * Update product promotion discount percentage (0-50%) and featured flag.
+     */
+    public function updatePromotion(Request $request, int $id): RedirectResponse
+    {
+        $product = Product::findOrFail($id);
+
+        $validated = $request->validate([
+            'discount_percent' => ['required', 'integer', 'min:0', 'max:50'],
+            'is_featured' => ['nullable'],
+        ], [
+            'discount_percent.required' => 'Vui lòng nhập phần trăm giảm giá.',
+            'discount_percent.integer' => 'Phần trăm giảm giá phải là số nguyên.',
+            'discount_percent.min' => 'Phần trăm giảm giá tối thiểu là 0%.',
+            'discount_percent.max' => 'Phần trăm giảm giá tối đa là 50%.',
+        ]);
+
+        $product->update([
+            'discount_percent' => (int) $validated['discount_percent'],
+            'is_featured' => $request->boolean('is_featured'),
+        ]);
+
+        return back()->with('success', "Đã cập nhật ưu đãi cho sản phẩm '{$product->title}' thành công.");
     }
 
     /**

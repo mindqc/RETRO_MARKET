@@ -77,6 +77,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
             ->middleware('admin.can:products.approve')
             ->name('products.unhide');
 
+        Route::post('/products/{id}/promotion', [ProductManagementController::class, 'updatePromotion'])
+            ->middleware('admin.can:products.approve')
+            ->name('products.promotion');
+
         // P8-02: Catalog & Taxonomy Management (A-CT-01)
         Route::get('/catalog', [CatalogController::class, 'index'])
             ->middleware('admin.can:categories.view')
@@ -163,6 +167,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::get('/{id}', [DisputeManagementController::class, 'show'])
                 ->middleware('admin.can:disputes.view')
                 ->name('show');
+
+            Route::post('/{id}/assign', [DisputeManagementController::class, 'assignStaff'])
+                ->middleware('admin.can:disputes.view')
+                ->name('assign');
 
             Route::post('/{id}/request-info', [DisputeManagementController::class, 'requestInfo'])
                 ->middleware('admin.can:disputes.view')

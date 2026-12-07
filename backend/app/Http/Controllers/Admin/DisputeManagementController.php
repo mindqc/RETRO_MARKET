@@ -8,9 +8,12 @@ use App\Exceptions\RolePermissionDeniedException;
 use App\Http\Controllers\Controller;
 use App\Models\Dispute;
 use App\Models\Order;
+use App\Models\User;
 use App\Services\Escrow\DisputeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class DisputeManagementController extends Controller
@@ -70,6 +73,7 @@ class DisputeManagementController extends Controller
     {
         $dispute = Dispute::with([
             'order.items.product.primaryImage',
+            'order.items.product.images',
             'order.shipment',
             'buyer.profile',
             'seller.sellerProfile',
@@ -78,7 +82,115 @@ class DisputeManagementController extends Controller
             'resolvedByAdmin',
         ])->findOrFail($id);
 
-        return view('admin.disputes.show', compact('dispute'));
+        $order = $dispute->order;
+        $firstItem = $order?->items?->first();
+
+        $productPrice = (float) (
+            $order?->item_subtotal
+            ?? $firstItem?->unit_price
+            ?? $firstItem?->price
+            ?? $firstItem?->product?->price
+            ?? 0
+        );
+        $protectionFee = (float) (
+            $order?->buyer_protection_fee
+            ?? $order?->protection_fee
+            ?? $order?->platform_fee
+            ?? 0
+        );
+        $shippingFee = (float) ($order?->shipping_fee ?? 0);
+        $totalAmount = (float) ($order?->total_amount ?? ($productPrice + $protectionFee + $shippingFee));
+
+        $orderSummary = [
+            'order_code' => $order?->order_code,
+            'product_name' => $firstItem?->product_title_snapshot
+                ?? $firstItem?->product_name_snapshot
+                ?? $firstItem?->title_snapshot
+                ?? $firstItem?->product_name
+                ?? $firstItem?->product?->title
+                ?? 'Chưa xác định',
+            'product_code' => $firstItem?->product?->product_code,
+            'product_image' => $firstItem?->product_image_snapshot
+                ?? $firstItem?->image_url_snapshot
+                ?? $firstItem?->product?->primaryImage?->image_url
+                ?? $firstItem?->product?->images?->first()?->image_url,
+            'product_price' => $productPrice,
+            'protection_fee' => $protectionFee,
+            'shipping_fee' => $shippingFee,
+            'total_amount' => $totalAmount,
+            'ordered_at' => $order?->created_at
+                ? Carbon::parse($order->created_at)->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i')
+                : null,
+        ];
+
+        $assignedStaff = $dispute->assignedSupport ?? $dispute->resolvedByAdmin;
+        if (! $assignedStaff) {
+            $fallbackStaffId = $dispute->assigned_to ?? $dispute->admin_id ?? null;
+            if ($fallbackStaffId) {
+                $assignedStaff = User::find($fallbackStaffId);
+            }
+        }
+
+        $demoStaffEmails = [
+            'domixi@izithrift.vn',
+            'tusena@izithrift.vn',
+            'minhtk@izithrift.vn',
+        ];
+
+        $staffMembers = User::query()
+            ->whereIn('email', $demoStaffEmails)
+            ->get(['id', 'display_name', 'email', 'role'])
+            ->sortBy(fn (User $staff) => array_search($staff->email, $demoStaffEmails, true))
+            ->values();
+
+        if ($staffMembers->isEmpty()) {
+            $staffMembers = User::query()
+                ->whereRaw('LOWER(CAST(role AS TEXT)) IN (?, ?, ?)', ['admin', 'moderator', 'support'])
+                ->orderBy('display_name')
+                ->get(['id', 'display_name', 'email', 'role']);
+        }
+
+        return view('admin.disputes.show', compact(
+            'dispute',
+            'orderSummary',
+            'assignedStaff',
+            'staffMembers'
+        ));
+    }
+
+    /**
+     * Assign a staff member to handle the dispute case.
+     */
+    public function assignStaff(Request $request, int $id): RedirectResponse
+    {
+        $dispute = Dispute::findOrFail($id);
+
+        $validated = $request->validate([
+            'assigned_support_id' => ['required', 'integer', 'exists:users,id'],
+        ], [
+            'assigned_support_id.required' => 'Vui lòng chọn nhân viên phụ trách.',
+            'assigned_support_id.exists' => 'Nhân viên được chọn không tồn tại.',
+        ]);
+
+        $staff = User::findOrFail($validated['assigned_support_id']);
+        $disputeColumns = Schema::getColumnListing($dispute->getTable());
+
+        $updates = [];
+        foreach (['assigned_support_id', 'assigned_to', 'admin_id'] as $column) {
+            if (in_array($column, $disputeColumns, true)) {
+                $updates[$column] = $staff->id;
+            }
+        }
+
+        if ($updates !== []) {
+            Dispute::unguarded(function () use ($dispute, $updates): void {
+                $dispute->fill($updates);
+                $dispute->save();
+            });
+        }
+
+        return redirect()->route('admin.disputes.show', $dispute->id)
+            ->with('success', "Đã phân công nhân viên {$staff->display_name} phụ trách hồ sơ khiếu nại.");
     }
 
     /**

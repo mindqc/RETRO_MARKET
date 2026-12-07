@@ -37,6 +37,8 @@ class Product extends Model
         'favorite_count',
         'approved_at',
         'approved_by',
+        'discount_percent',
+        'is_featured',
     ];
 
     protected function casts(): array
@@ -49,6 +51,8 @@ class Product extends Model
             'available_quantity' => 'integer',
             'favorite_count' => 'integer',
             'approved_at' => 'datetime',
+            'discount_percent' => 'integer',
+            'is_featured' => 'boolean',
         ];
     }
 

@@ -8,9 +8,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductModerationLog;
+use App\Models\User;
 use App\Services\Governance\ProductModerationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
@@ -26,7 +29,7 @@ class ModerationController extends Controller
     public function productQueue(Request $request): View
     {
         $activeTab = $request->input('tab');
-        if (! in_array($activeTab, ['buy_now', 'auction'], true)) {
+        if (! in_array($activeTab, ['buy_now', 'auction', 'history'], true)) {
             $activeTab = 'all';
         }
 
@@ -40,43 +43,145 @@ class ModerationController extends Controller
             ->where('listing_type', 'AUCTION')
             ->count();
 
-        $query = Product::query()
-            ->with(['seller', 'category', 'brand', 'images'])
-            ->where('status', ProductStatus::PENDING_REVIEW);
+        $historyCount = Product::query()
+            ->whereIn('status', [ProductStatus::APPROVED, ProductStatus::REJECTED])
+            ->count();
 
-        // Filter: Search (code or title)
-        if ($search = trim($request->input('search', ''))) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'ilike', "%{$search}%")
-                    ->orWhere('product_code', 'ilike', "%{$search}%");
+        if ($activeTab === 'history') {
+            $reviewedAtExpr = "COALESCE(
+                (SELECT MAX(pml.created_at) FROM product_moderation_logs pml WHERE pml.product_id = products.id AND pml.action IN ('APPROVED', 'REJECTED')),
+                products.approved_at,
+                products.updated_at
+            )";
+
+            $query = Product::query()
+                ->with([
+                    'seller',
+                    'category',
+                    'brand',
+                    'images',
+                    'moderationLogs' => fn ($q) => $q->with('moderator')
+                        ->whereIn('action', ['APPROVED', 'REJECTED'])
+                        ->latest('id'),
+                ])
+                ->whereIn('status', [ProductStatus::APPROVED, ProductStatus::REJECTED]);
+
+            // Filter: Search (code or title)
+            if ($search = trim($request->input('search', ''))) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('title', 'ilike', "%{$search}%")
+                        ->orWhere('product_code', 'ilike', "%{$search}%");
+                });
+            }
+
+            // Filter: Month (YYYY-MM) by moderation timestamp in Asia/Ho_Chi_Minh
+            $month = trim((string) $request->input('month', ''));
+            if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1) {
+                $appTimezone = config('app.timezone', 'UTC');
+                $startOfMonth = Carbon::createFromFormat('Y-m', $month, 'Asia/Ho_Chi_Minh')
+                    ->startOfMonth()
+                    ->timezone($appTimezone);
+                $endOfMonth = Carbon::createFromFormat('Y-m', $month, 'Asia/Ho_Chi_Minh')
+                    ->endOfMonth()
+                    ->timezone($appTimezone);
+
+                $query->whereRaw("({$reviewedAtExpr}) BETWEEN ? AND ?", [$startOfMonth, $endOfMonth]);
+            }
+
+            // Filter: Sale Type (Mua ngay / Đấu giá)
+            $saleType = trim((string) $request->input('sale_type', ''));
+            if (in_array($saleType, ['buy_now', 'FIXED_PRICE'], true)) {
+                $query->where('listing_type', 'FIXED_PRICE');
+            } elseif (in_array($saleType, ['auction', 'AUCTION'], true)) {
+                $query->where('listing_type', 'AUCTION');
+            }
+
+            // Filter: Moderation Result (Đã duyệt / Từ chối)
+            $result = trim((string) $request->input('result', ''));
+            if (in_array(strtoupper($result), ['APPROVED'], true)) {
+                $query->where('status', ProductStatus::APPROVED);
+            } elseif (in_array(strtoupper($result), ['REJECTED'], true)) {
+                $query->where('status', ProductStatus::REJECTED);
+            }
+
+            $products = $query
+                ->orderByRaw("({$reviewedAtExpr}) DESC, products.id DESC")
+                ->paginate(12)
+                ->withQueryString();
+
+            $approverIds = $products->getCollection()
+                ->pluck('approved_by')
+                ->filter()
+                ->unique()
+                ->values();
+
+            $approvers = $approverIds->isNotEmpty()
+                ? User::whereIn('id', $approverIds)->get()->keyBy('id')
+                : collect();
+
+            $products->getCollection()->transform(function (Product $product) use ($approvers) {
+                $latestLog = $product->moderationLogs->first();
+                $reviewedAt = $latestLog?->created_at ?? $product->approved_at ?? $product->updated_at;
+                $approver = $product->approved_by ? $approvers->get($product->approved_by) : null;
+
+                $product->setAttribute(
+                    'moderated_at',
+                    $reviewedAt ? Carbon::parse($reviewedAt)->timezone('Asia/Ho_Chi_Minh') : null
+                );
+                $product->setAttribute(
+                    'moderator_name',
+                    $latestLog?->moderator?->display_name ?? $approver?->display_name ?? 'Hệ thống'
+                );
+                $product->setAttribute(
+                    'moderation_note',
+                    $latestLog?->reason ?? $product->rejection_reason ?? null
+                );
+                $product->setAttribute(
+                    'moderation_result',
+                    $product->status === ProductStatus::REJECTED ? 'REJECTED' : 'APPROVED'
+                );
+
+                return $product;
             });
-        }
+        } else {
+            $query = Product::query()
+                ->with(['seller', 'category', 'brand', 'images'])
+                ->where('status', ProductStatus::PENDING_REVIEW);
 
-        // Filter: Tab or Listing Type
-        if ($activeTab === 'buy_now') {
-            $query->where('listing_type', 'FIXED_PRICE');
-        } elseif ($activeTab === 'auction') {
-            $query->where('listing_type', 'AUCTION');
-        } elseif ($listingType = $request->input('listing_type')) {
-            $query->where('listing_type', $listingType);
-        }
+            // Filter: Search (code or title)
+            if ($search = trim($request->input('search', ''))) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('title', 'ilike', "%{$search}%")
+                        ->orWhere('product_code', 'ilike', "%{$search}%");
+                });
+            }
 
-        // Filter: Condition (5 levels)
-        if ($condition = $request->input('condition')) {
-            $query->where('condition', $condition);
-        }
+            // Filter: Tab or Listing Type
+            if ($activeTab === 'buy_now') {
+                $query->where('listing_type', 'FIXED_PRICE');
+            } elseif ($activeTab === 'auction') {
+                $query->where('listing_type', 'AUCTION');
+            } elseif ($listingType = $request->input('listing_type')) {
+                $query->where('listing_type', $listingType);
+            }
 
-        // Filter: Category
-        if ($categoryId = $request->input('category_id')) {
-            $query->where('category_id', $categoryId);
-        }
+            // Filter: Condition (5 levels)
+            if ($condition = $request->input('condition')) {
+                $query->where('condition', $condition);
+            }
 
-        // Filter: Brand
-        if ($brandId = $request->input('brand_id')) {
-            $query->where('brand_id', $brandId);
-        }
+            // Filter: Category
+            if ($categoryId = $request->input('category_id')) {
+                $query->where('category_id', $categoryId);
+            }
 
-        $products = $query->latest('id')->paginate(12)->withQueryString();
+            // Filter: Brand
+            if ($brandId = $request->input('brand_id')) {
+                $query->where('brand_id', $brandId);
+            }
+
+            $products = $query->latest('id')->paginate(12)->withQueryString();
+        }
 
         $categories = Category::whereNull('parent_id')->with('children')->orderBy('name')->get();
         $brands = Brand::orderBy('name')->get();
@@ -90,7 +195,18 @@ class ModerationController extends Controller
             'activeTab' => $activeTab,
             'buyNowCount' => $buyNowCount,
             'auctionCount' => $auctionCount,
-            'filters' => $request->only(['tab', 'search', 'listing_type', 'condition', 'category_id', 'brand_id']),
+            'historyCount' => $historyCount,
+            'filters' => $request->only([
+                'tab',
+                'search',
+                'listing_type',
+                'condition',
+                'category_id',
+                'brand_id',
+                'month',
+                'sale_type',
+                'result',
+            ]),
         ]);
     }
 
@@ -135,12 +251,48 @@ class ModerationController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::guard('web')->user();
 
+        $previousStatus = $product->status instanceof \BackedEnum
+            ? (string) $product->status->value
+            : (string) $product->status;
+        $verificationLevel = $validated['verification_level'] ?? 'MODERATOR_REVIEWED';
+        $reason = trim((string) ($validated['reason'] ?? '')) ?: 'Sản phẩm đã được kiểm duyệt đạt chuẩn chất lượng.';
+        $reviewedAt = now('Asia/Ho_Chi_Minh');
+        $logCountBefore = ProductModerationLog::where('product_id', $product->id)->count();
+
         $this->moderationService->approveProduct(
             moderator: $user,
             product: $product,
-            verificationLevel: $validated['verification_level'] ?? 'MODERATOR_REVIEWED',
-            reason: $validated['reason'] ?? 'Sản phẩm đã được kiểm duyệt đạt chuẩn chất lượng.'
+            verificationLevel: $verificationLevel,
+            reason: $reason
         );
+
+        $product->refresh();
+        $productDirty = false;
+        if (! $product->approved_at) {
+            $product->approved_at = $reviewedAt;
+            $productDirty = true;
+        }
+        if (! $product->approved_by) {
+            $product->approved_by = $user->id;
+            $productDirty = true;
+        }
+        if ($productDirty) {
+            $product->save();
+        }
+
+        if (ProductModerationLog::where('product_id', $product->id)->count() <= $logCountBefore) {
+            ProductModerationLog::create([
+                'product_id' => $product->id,
+                'moderator_id' => $user->id,
+                'action' => 'APPROVED',
+                'previous_status' => $previousStatus,
+                'new_status' => ProductStatus::APPROVED->value,
+                'verification_level_assigned' => $verificationLevel,
+                'reason' => $reason,
+                'created_at' => $reviewedAt,
+                'updated_at' => $reviewedAt,
+            ]);
+        }
 
         if (method_exists($product, 'auction')) {
             $auction = $product->auction()->first();
@@ -156,7 +308,7 @@ class ModerationController extends Controller
 
                 if (in_array(strtoupper($currentStatus), ['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL'], true)) {
                     $startsAt = $auction->starts_at ?? $auction->start_time ?? $auction->auction_starts_at ?? null;
-                    $isUpcoming = $startsAt !== null && now()->lt(\Illuminate\Support\Carbon::parse($startsAt));
+                    $isUpcoming = $startsAt !== null && now()->lt(Carbon::parse($startsAt));
 
                     $preferredStatuses = $isUpcoming
                         ? ['SCHEDULED', 'UPCOMING', 'ACTIVE', 'LIVE', 'OPEN']
@@ -184,6 +336,91 @@ class ModerationController extends Controller
             }
         }
 
+        $notificationMessage = "Sản phẩm {$product->title} đã được kiểm duyệt và đăng lên app.";
+        $productsManageUrl = route('admin.products.index');
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('notifications')) {
+            $notificationColumns = \Illuminate\Support\Facades\Schema::getColumnListing('notifications');
+            $adminUsers = User::query()
+                ->whereRaw('LOWER(CAST(role AS TEXT)) = ?', ['admin'])
+                ->get(['id']);
+
+            if ($adminUsers->isNotEmpty()) {
+                $now = now('Asia/Ho_Chi_Minh');
+                $payloadData = [
+                    'title' => 'Sản phẩm đã được kiểm duyệt',
+                    'message' => $notificationMessage,
+                    'body' => $notificationMessage,
+                    'product_id' => $product->id,
+                    'product_code' => $product->product_code,
+                    'url' => $productsManageUrl,
+                ];
+
+                $notificationType = 'SYSTEM';
+                if (enum_exists(\App\Enums\NotificationType::class) && is_subclass_of(\App\Enums\NotificationType::class, \BackedEnum::class)) {
+                    $typeMap = [];
+                    foreach (\App\Enums\NotificationType::cases() as $case) {
+                        $typeMap[strtoupper((string) $case->value)] = (string) $case->value;
+                    }
+
+                    foreach (['PRODUCT_APPROVED', 'MODERATION', 'PRODUCT', 'SYSTEM', 'GENERAL'] as $candidate) {
+                        if (isset($typeMap[$candidate])) {
+                            $notificationType = $typeMap[$candidate];
+                            break;
+                        }
+                    }
+
+                    if (! in_array($notificationType, $typeMap, true) && $typeMap !== []) {
+                        $notificationType = reset($typeMap);
+                    }
+                }
+
+                $isPolymorphic = in_array('notifiable_id', $notificationColumns, true);
+
+                foreach ($adminUsers as $adminUser) {
+                    $candidateRow = $isPolymorphic
+                        ? [
+                            'id' => (string) \Illuminate\Support\Str::uuid(),
+                            'type' => 'product_approved',
+                            'notifiable_type' => User::class,
+                            'notifiable_id' => $adminUser->id,
+                            'data' => json_encode($payloadData, JSON_UNESCAPED_UNICODE),
+                            'read_at' => null,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]
+                        : [
+                            'user_id' => $adminUser->id,
+                            'type' => $notificationType,
+                            'title' => 'Sản phẩm đã được kiểm duyệt',
+                            'body' => $notificationMessage,
+                            'message' => $notificationMessage,
+                            'content' => $notificationMessage,
+                            'data' => json_encode($payloadData, JSON_UNESCAPED_UNICODE),
+                            'action_url' => $productsManageUrl,
+                            'url' => $productsManageUrl,
+                            'link' => $productsManageUrl,
+                            'reference_type' => 'PRODUCT',
+                            'reference_id' => $product->id,
+                            'is_read' => false,
+                            'read_at' => null,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ];
+
+                    $insertRow = array_intersect_key($candidateRow, array_flip($notificationColumns));
+
+                    if ($insertRow !== []) {
+                        try {
+                            \Illuminate\Support\Facades\DB::table('notifications')->insert($insertRow);
+                        } catch (\Throwable $e) {
+                            report($e);
+                        }
+                    }
+                }
+            }
+        }
+
         return redirect()->route('admin.moderation.products.index')
             ->with('success', "Đã duyệt và xuất bản sản phẩm '{$product->title}' thành công.");
     }
@@ -205,12 +442,39 @@ class ModerationController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::guard('web')->user();
 
+        $previousStatus = $product->status instanceof \BackedEnum
+            ? (string) $product->status->value
+            : (string) $product->status;
+        $reason = trim($validated['reason']);
+        $reviewedAt = now('Asia/Ho_Chi_Minh');
+        $logCountBefore = ProductModerationLog::where('product_id', $product->id)->count();
+
         $this->moderationService->rejectOrHideProduct(
             moderator: $user,
             product: $product,
             action: 'REJECTED',
-            reason: $validated['reason']
+            reason: $reason
         );
+
+        $product->refresh();
+        if (! $product->rejection_reason) {
+            $product->rejection_reason = $reason;
+            $product->save();
+        }
+
+        if (ProductModerationLog::where('product_id', $product->id)->count() <= $logCountBefore) {
+            ProductModerationLog::create([
+                'product_id' => $product->id,
+                'moderator_id' => $user->id,
+                'action' => 'REJECTED',
+                'previous_status' => $previousStatus,
+                'new_status' => ProductStatus::REJECTED->value,
+                'verification_level_assigned' => $product->verification_level ?? 'UNVERIFIED',
+                'reason' => $reason,
+                'created_at' => $reviewedAt,
+                'updated_at' => $reviewedAt,
+            ]);
+        }
 
         return redirect()->route('admin.moderation.products.index')
             ->with('success', "Đã từ chối bài đăng '{$product->title}'. Lý do đã được gửi tới người bán.");
