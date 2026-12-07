@@ -1,57 +1,54 @@
 @extends('layouts.admin')
 
-@section('title', 'Quản lý Sản phẩm Toàn Sàn (A-PR-01)')
-@section('header_title', 'Quản lý Sản phẩm Toàn Sàn – Master Inventory (A-PR-01)')
+@section('title', 'Quản lý sản phẩm')
+@section('header_title', 'Quản lý sản phẩm')
 
 @section('content')
 <div class="space-y-6">
     <!-- Header Summary -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-            <h3 class="font-serif text-2xl font-bold text-[#1F2937]">Kho Sản phẩm Toàn Sàn</h3>
-            <p class="text-xs text-gray-500 mt-1">
-                Theo dõi toàn diện danh mục sản phẩm qua 7 trạng thái vòng đời (DRAFT, PENDING_REVIEW, APPROVED, REJECTED, SOLD, HIDDEN, ARCHIVED).
-            </p>
+            <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
+                <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A]">Tổng quan</a>
+                <span>&rsaquo;</span>
+                <span class="text-[#0F172A] font-medium">Quản lý sản phẩm</span>
+            </nav>
+            <h1 class="text-2xl font-bold text-[#0F172A]">Quản lý sản phẩm</h1>
         </div>
-        <div class="flex items-center space-x-2 font-mono text-xs">
-            <span class="px-3 py-1.5 bg-[#F4EBDD] text-[#84664C] rounded-lg border border-[#D5CBC1] font-semibold">
-                {{ $products->total() }} sản phẩm
-            </span>
+        <div class="text-sm font-semibold text-[#64748B] tabular-nums">
+            Tổng cộng {{ $products->total() }} sản phẩm
         </div>
     </div>
 
-    <!-- Multi-criteria Filter Toolbar -->
-    <div class="bg-white rounded-xl p-5 border border-[#E8E2D9] shadow-xs">
+    <!-- Filter Toolbar -->
+    <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
         <form method="GET" action="{{ route('admin.products.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-            <!-- Search -->
             <div class="lg:col-span-2">
-                <label for="search" class="block text-xs font-semibold uppercase tracking-wider text-[#5E5852] mb-1">Tìm kiếm</label>
+                <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
                 <input type="text"
                        name="search"
                        id="search"
                        value="{{ $filters['search'] ?? '' }}"
-                       placeholder="Mã SP, tên, email người bán..."
-                       class="w-full px-3 py-2 text-xs rounded-lg border border-[#D5CBC1] focus:ring-2 focus:ring-[#C85A32] bg-[#FCFAF7]">
+                       placeholder="Mã sản phẩm, tên, email người bán..."
+                       class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
             </div>
 
-            <!-- Status Filter (7 statuses) -->
             <div>
-                <label for="status" class="block text-xs font-semibold uppercase tracking-wider text-[#5E5852] mb-1">Trạng thái</label>
-                <select name="status" id="status" class="w-full px-3 py-2 text-xs rounded-lg border border-[#D5CBC1] focus:ring-2 focus:ring-[#C85A32] bg-[#FCFAF7]">
-                    <option value="">-- Tất cả 7 trạng thái --</option>
+                <label for="status" class="block text-xs font-medium text-[#64748B] mb-1">Trạng thái</label>
+                <select name="status" id="status" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <option value="">Tất cả trạng thái</option>
                     @foreach ($statuses as $st)
                         <option value="{{ $st->value }}" {{ ($filters['status'] ?? '') === $st->value ? 'selected' : '' }}>
-                            {{ $st->value }} ({{ $st->label() }})
+                            {{ $st->label() }}
                         </option>
                     @endforeach
                 </select>
             </div>
 
-            <!-- Condition Filter (5 levels) -->
             <div>
-                <label for="condition" class="block text-xs font-semibold uppercase tracking-wider text-[#5E5852] mb-1">Độ mới (Condition)</label>
-                <select name="condition" id="condition" class="w-full px-3 py-2 text-xs rounded-lg border border-[#D5CBC1] focus:ring-2 focus:ring-[#C85A32] bg-[#FCFAF7]">
-                    <option value="">-- Tất cả 5 mức --</option>
+                <label for="condition" class="block text-xs font-medium text-[#64748B] mb-1">Độ mới</label>
+                <select name="condition" id="condition" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <option value="">Tất cả</option>
                     @foreach ($conditions as $cond)
                         <option value="{{ $cond->value }}" {{ ($filters['condition'] ?? '') === $cond->value ? 'selected' : '' }}>
                             {{ $cond->label() }}
@@ -60,11 +57,10 @@
                 </select>
             </div>
 
-            <!-- Category Filter -->
             <div>
-                <label for="category_id" class="block text-xs font-semibold uppercase tracking-wider text-[#5E5852] mb-1">Danh mục</label>
-                <select name="category_id" id="category_id" class="w-full px-3 py-2 text-xs rounded-lg border border-[#D5CBC1] focus:ring-2 focus:ring-[#C85A32] bg-[#FCFAF7]">
-                    <option value="">-- Tất cả --</option>
+                <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
+                <select name="category_id" id="category_id" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <option value="">Tất cả</option>
                     @foreach ($categories as $cat)
                         <option value="{{ $cat->id }}" {{ ($filters['category_id'] ?? '') == $cat->id ? 'selected' : '' }}>
                             {{ $cat->name }}
@@ -73,126 +69,115 @@
                 </select>
             </div>
 
-            <!-- Filter Buttons -->
-            <div class="flex items-end space-x-2">
-                <button type="submit" class="flex-1 py-2 px-3 bg-[#2D5A3C] hover:bg-[#23472F] text-white text-xs font-semibold rounded-lg shadow-xs transition-colors">
-                    Lọc dữ liệu
+            <div class="flex items-end gap-2">
+                <button type="submit" class="flex-1 py-2 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer">
+                    Lọc
                 </button>
-                <a href="{{ route('admin.products.index') }}" class="py-2 px-3 border border-[#D5CBC1] hover:bg-[#F4EBDD] text-xs font-medium rounded-lg text-gray-700 transition-colors">
+                <a href="{{ route('admin.products.index') }}" class="py-2 px-3 border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-sm font-medium rounded-lg text-[#64748B] hover:text-[#0F172A] transition-colors">
                     Đặt lại
                 </a>
             </div>
         </form>
     </div>
 
-    <!-- Product Master Table -->
-    <div class="bg-white rounded-xl border border-[#E8E2D9] shadow-xs overflow-hidden">
+    <!-- Product Table -->
+    <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
         <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
+            <table class="w-full text-left border-collapse text-sm">
                 <thead>
-                    <tr class="bg-[#FBF8F3] border-b border-[#E8E2D9] text-[#5E5852] uppercase font-semibold">
-                        <th class="py-3 px-4">Sản phẩm</th>
-                        <th class="py-3 px-4">Người bán</th>
-                        <th class="py-3 px-4">Độ mới đồ si</th>
-                        <th class="py-3 px-4">Trạng thái sàn</th>
-                        <th class="py-3 px-4">Giá bán</th>
-                        <th class="py-3 px-4">Tồn kho</th>
-                        <th class="py-3 px-4 text-right">Quản trị & Can thiệp</th>
+                    <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs text-[#64748B] font-semibold">
+                        <th class="py-3.5 px-5">Sản phẩm</th>
+                        <th class="py-3.5 px-5">Người bán</th>
+                        <th class="py-3.5 px-5">Độ mới</th>
+                        <th class="py-3.5 px-5">Trạng thái</th>
+                        <th class="py-3.5 px-5">Giá bán</th>
+                        <th class="py-3.5 px-5">Số lượng</th>
+                        <th class="py-3.5 px-5 text-right">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-[#E8E2D9]">
+                <tbody class="divide-y divide-[#E2E8F0]">
                     @forelse ($products as $product)
                         @php
-                            $thumb = $product->images->first()?->image_url ?? 'https://images.unsplash.com/photo-1523381294911-8d3cead13475?w=150';
-                            $statusBadge = match ($product->status?->value) {
-                                'APPROVED' => 'bg-emerald-100 text-emerald-800 border-emerald-300',
-                                'PENDING_REVIEW' => 'bg-rose-100 text-rose-800 border-rose-300',
-                                'REJECTED' => 'bg-red-100 text-red-800 border-red-300',
-                                'SOLD' => 'bg-blue-100 text-blue-800 border-blue-300',
-                                'HIDDEN' => 'bg-gray-200 text-gray-800 border-gray-400',
-                                'DRAFT' => 'bg-gray-100 text-gray-600 border-gray-300',
-                                default => 'bg-gray-100 text-gray-800 border-gray-300',
-                            };
-                            $condBadge = match ($product->condition?->value) {
-                                'NEW_WITH_TAGS' => 'bg-purple-100 text-purple-800 border-purple-200',
-                                'LIKE_NEW' => 'bg-emerald-100 text-emerald-800 border-emerald-200',
-                                'GOOD' => 'bg-blue-100 text-blue-800 border-blue-200',
-                                'FAIR' => 'bg-amber-100 text-amber-800 border-amber-200',
-                                'VINTAGE_WORN' => 'bg-[#F4EBDD] text-[#84664C] border-[#D5CBC1]',
-                                default => 'bg-gray-100 text-gray-800 border-gray-200',
+                            $thumb = $product->images->first()?->image_url;
+                            $statusColor = match ($product->status?->value) {
+                                'APPROVED' => 'text-[#148F68]',
+                                'PENDING_REVIEW' => 'text-amber-700',
+                                'REJECTED' => 'text-rose-600',
+                                'SOLD' => 'text-blue-600',
+                                default => 'text-[#64748B]',
                             };
                         @endphp
-                        <tr class="hover:bg-[#FCFAF7] transition-colors">
-                            <td class="py-3 px-4">
-                                <div class="flex items-center space-x-3">
-                                    <img src="{{ $thumb }}" alt="{{ $product->title }}" class="w-12 h-12 rounded-lg object-cover border border-[#E8E2D9] shrink-0 bg-[#F4EBDD]">
-                                    <div>
-                                        <div class="font-semibold text-[#1F2937] hover:text-[#C85A32] line-clamp-1">
+                        <tr class="hover:bg-[#F8FAFC] transition-colors">
+                            <td class="py-4 px-5">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-12 h-12 rounded-lg overflow-hidden border border-[#E2E8F0] shrink-0 bg-[#F8FAFC] flex items-center justify-center">
+                                        @if($thumb)
+                                            <img src="{{ $thumb }}" alt="{{ $product->title }}" class="w-full h-full object-cover">
+                                        @else
+                                            <span class="text-[10px] text-[#94A3B8]">Trống</span>
+                                        @endif
+                                    </div>
+                                    <div class="min-w-0">
+                                        <div class="font-semibold text-xs text-[#0F172A] line-clamp-1">
                                             {{ $product->title }}
                                         </div>
-                                        <div class="font-mono text-[10px] text-gray-400 mt-0.5">
-                                            {{ $product->product_code }} &bull; {{ $product->category?->name ?? 'N/A' }}
+                                        <div class="font-mono text-xs text-[#64748B] mt-0.5">
+                                            {{ $product->product_code }} &middot; {{ $product->category?->name ?? 'Chưa phân loại' }}
                                         </div>
                                     </div>
                                 </div>
                             </td>
-                            <td class="py-3 px-4">
-                                <div class="font-medium text-[#1F2937]">{{ $product->seller?->display_name ?? 'N/A' }}</div>
-                                <div class="text-[11px] text-gray-400">{{ $product->seller?->email }}</div>
+                            <td class="py-4 px-5 text-xs">
+                                <div class="font-medium text-[#0F172A]">{{ $product->seller?->display_name ?? 'Chưa rõ' }}</div>
+                                <div class="text-[#64748B] mt-0.5">{{ $product->seller?->email }}</div>
                             </td>
-                            <td class="py-3 px-4">
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium border {{ $condBadge }}">
-                                    {{ $product->condition?->label() }}
-                                </span>
+                            <td class="py-4 px-5 text-xs text-[#0F172A]">
+                                {{ $product->condition?->label() }}
                             </td>
-                            <td class="py-3 px-4">
-                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border {{ $statusBadge }}">
-                                    {{ $product->status?->value }}
-                                </span>
+                            <td class="py-4 px-5 text-xs font-semibold {{ $statusColor }}">
+                                {{ $product->status?->label() ?? $product->status?->value }}
                             </td>
-                            <td class="py-3 px-4">
-                                <div class="font-mono font-bold tabular-nums text-[#1F2937]">
-                                    {{ number_format($product->price, 0, ',', '.') }} VNĐ
+                            <td class="py-4 px-5 text-xs whitespace-nowrap">
+                                <div class="font-mono font-bold tabular-nums text-[#0F172A]">
+                                    {{ number_format($product->price, 0, ',', '.') }} đ
                                 </div>
-                                <span class="text-[10px] uppercase font-semibold text-gray-400">
+                                <div class="text-[#64748B] mt-0.5">
                                     {{ $product->listing_type === 'AUCTION' ? 'Đấu giá' : 'Giá cố định' }}
-                                </span>
+                                </div>
                             </td>
-                            <td class="py-3 px-4 font-mono tabular-nums text-gray-700">
+                            <td class="py-4 px-5 font-mono text-xs tabular-nums text-[#0F172A]">
                                 {{ $product->available_quantity }} / {{ $product->total_quantity }}
                             </td>
-                            <td class="py-3 px-4 text-right space-x-2">
+                            <td class="py-4 px-5 text-right space-x-2 whitespace-nowrap">
                                 @if ($product->status === \App\Enums\ProductStatus::APPROVED)
-                                    <!-- Hide Button with prompt/form -->
-                                    <form method="POST" action="{{ route('admin.products.hide', $product->id) }}" class="inline" onsubmit="return confirm('Bạn có chắc chắn muốn tạm ẩn bài đăng này do vi phạm chính sách?');">
+                                    <form method="POST" action="{{ route('admin.products.hide', $product->id) }}" class="inline" onsubmit="return confirm('Bạn có chắc chắn muốn tạm ẩn sản phẩm này?');">
                                         @csrf
-                                        <input type="hidden" name="reason" value="Vi phạm tiêu chuẩn cộng đồng hoặc thông tin không nhất quán (BR-PR-04)">
-                                        <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-medium transition-colors">
+                                        <input type="hidden" name="reason" value="Tạm ẩn sản phẩm để kiểm tra nội dung vi phạm.">
+                                        <button type="submit" class="inline-flex items-center px-3 py-1.5 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 text-xs font-semibold transition-colors cursor-pointer">
                                             Tạm ẩn
                                         </button>
                                     </form>
                                 @elseif ($product->status === \App\Enums\ProductStatus::HIDDEN)
-                                    <!-- Unhide Button -->
                                     <form method="POST" action="{{ route('admin.products.unhide', $product->id) }}" class="inline">
                                         @csrf
-                                        <input type="hidden" name="reason" value="Khôi phục hiển thị sau khi rà soát tuân thủ.">
-                                        <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-medium transition-colors">
-                                            Khôi phục
+                                        <input type="hidden" name="reason" value="Khôi phục hiển thị sau khi rà soát.">
+                                        <button type="submit" class="inline-flex items-center px-3 py-1.5 rounded-lg bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold transition-colors cursor-pointer">
+                                            Hiện lại
                                         </button>
                                     </form>
                                 @endif
 
                                 @if ($product->status === \App\Enums\ProductStatus::PENDING_REVIEW)
-                                    <a href="{{ route('admin.moderation.products.show', $product->id) }}" class="inline-flex items-center px-2.5 py-1 rounded bg-[#C85A32] text-white text-[11px] font-medium hover:bg-[#B04C27] transition-colors">
-                                        Thẩm định
+                                    <a href="{{ route('admin.moderation.products.show', $product->id) }}" class="inline-flex items-center px-3 py-1.5 rounded-lg bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold transition-colors">
+                                        Kiểm duyệt
                                     </a>
                                 @endif
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-12 px-4 text-center text-gray-400 italic">
-                                Không tìm thấy sản phẩm nào khớp với điều kiện lọc.
+                            <td colspan="7" class="py-12 px-5 text-center text-sm text-[#64748B]">
+                                Không tìm thấy sản phẩm nào phù hợp với bộ lọc.
                             </td>
                         </tr>
                     @endforelse
@@ -201,7 +186,7 @@
         </div>
 
         @if ($products->hasPages())
-            <div class="p-4 border-t border-[#E8E2D9] bg-[#FBF8F3]">
+            <div class="p-4 border-t border-[#E2E8F0] bg-white">
                 {{ $products->links() }}
             </div>
         @endif

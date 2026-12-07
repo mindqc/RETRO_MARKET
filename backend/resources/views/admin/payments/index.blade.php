@@ -1,70 +1,66 @@
 @extends('layouts.admin')
 
-@section('title', 'Quản lý Giao dịch Thanh toán - Retro Market Admin')
+@section('title', 'Giao dịch thanh toán')
+@section('header_title', 'Giao dịch thanh toán')
 
 @section('content')
 <div class="space-y-6">
     <!-- Breadcrumb & Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-            <nav class="flex items-center space-x-2 text-xs text-[#8C8477] mb-1">
-                <a href="{{ route('admin.dashboard') }}" class="hover:underline">Quản trị</a>
-                <span>&rsaquo;</span>
-                <span class="text-[#2C2E2A] font-medium">Giao dịch Thanh toán</span>
-            </nav>
-            <h1 class="text-2xl font-serif font-bold text-[#2C2E2A]">Quản lý Giao dịch Thanh toán (QR Sessions)</h1>
-            <p class="text-xs text-[#6E675F]">Giám sát các phiên thanh toán Mock QR, nội dung chuyển khoản chuẩn hóa và trạng thái khớp lệnh thanh toán.</p>
-        </div>
+    <div>
+        <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
+            <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A]">Tổng quan</a>
+            <span>&rsaquo;</span>
+            <span class="text-[#0F172A] font-medium">Giao dịch thanh toán</span>
+        </nav>
+        <h1 class="text-2xl font-bold text-[#0F172A]">Giao dịch thanh toán</h1>
     </div>
 
     <!-- Summary Cards -->
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#8C8477] uppercase tracking-wider">Tổng số phiên QR</span>
-            <p class="text-2xl font-bold font-serif text-[#2C2E2A] mt-1">{{ number_format($stats['total']) }}</p>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Tổng số phiên QR</span>
+            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['total']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#2D5A3C] uppercase tracking-wider">Đã khớp thanh toán</span>
-            <div class="mt-1 flex items-baseline justify-between">
-                <p class="text-xl font-bold font-mono text-[#2D5A3C]">{{ number_format((float) $stats['paid_amount']) }} đ</p>
-                <span class="text-xs text-[#2D5A3C] font-semibold">({{ $stats['paid_count'] }} phiên)</span>
-            </div>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đã thanh toán</span>
+            <p class="text-xl font-bold font-mono tabular-nums text-[#148F68] mt-1.5">{{ number_format((float) $stats['paid_amount']) }} đ</p>
+            <span class="text-xs text-[#64748B] block mt-0.5">{{ $stats['paid_count'] }} giao dịch</span>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#C5A66B] uppercase tracking-wider">Đang chờ quét QR</span>
-            <p class="text-2xl font-bold font-serif text-[#C5A66B] mt-1">{{ number_format($stats['pending_count']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đang chờ thanh toán</span>
+            <p class="text-2xl font-bold tabular-nums text-amber-600 mt-1.5">{{ number_format($stats['pending_count']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#8B3A3A] uppercase tracking-wider">Đã hết hạn QR</span>
-            <p class="text-2xl font-bold font-serif text-[#8B3A3A] mt-1">{{ number_format($stats['expired_count']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đã hết hạn</span>
+            <p class="text-2xl font-bold tabular-nums text-rose-600 mt-1.5">{{ number_format($stats['expired_count']) }}</p>
         </div>
     </div>
 
     <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
+    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
         <form method="GET" action="{{ route('admin.payments.index') }}" class="flex flex-col md:flex-row gap-3">
             <div class="flex-1 relative">
                 <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm theo mã thanh toán (PAY-...), mã đơn (ORD-...), email/tên người nộp..."
-                       class="w-full pl-9 pr-3 py-2 text-xs border border-[#C5BCAB] rounded-md bg-[#FAF7F2] text-[#2C2E2A] placeholder-[#8C8477] focus:outline-none focus:ring-1 focus:ring-[#2D5A3C]">
-                <svg class="w-4 h-4 absolute left-3 top-2.5 text-[#8C8477]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                       placeholder="Tìm theo mã thanh toán, mã đơn hàng, tên hoặc email người nộp..."
+                       class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                 </svg>
             </div>
             <div class="flex items-center gap-2">
-                <select name="status" class="py-2 px-3 text-xs border border-[#C5BCAB] rounded-md bg-[#FAF7F2] text-[#2C2E2A] focus:outline-none focus:ring-1 focus:ring-[#2D5A3C]">
-                    <option value="">-- Tất cả trạng thái --</option>
+                <select name="status" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <option value="">Tất cả trạng thái</option>
                     @foreach(\App\Enums\PaymentStatus::cases() as $st)
                         <option value="{{ $st->value }}" {{ request('status') === $st->value ? 'selected' : '' }}>
-                            {{ $st->value }} - {{ $st->label() }}
+                            {{ $st->label() }}
                         </option>
                     @endforeach
                 </select>
-                <button type="submit" class="px-4 py-2 text-xs font-semibold bg-[#2D5A3C] text-white rounded-md hover:bg-[#23462F] transition-colors">
+                <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
                     Lọc
                 </button>
                 @if(request()->hasAny(['search', 'status']))
-                    <a href="{{ route('admin.payments.index') }}" class="px-3 py-2 text-xs font-medium text-[#6E675F] hover:underline">
+                    <a href="{{ route('admin.payments.index') }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
                         Xóa lọc
                     </a>
                 @endif
@@ -72,112 +68,101 @@
         </form>
     </div>
 
-    <!-- Payments Table (AC-P803-04) -->
-    <div class="bg-white rounded-lg border border-[#E0D7C7] shadow-sm overflow-hidden">
+    <!-- Payments Table -->
+    <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
         <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
+            <table class="w-full text-left border-collapse text-sm">
                 <thead>
-                    <tr class="bg-[#F8F5EE] border-b border-[#E0D7C7] text-[#6E675F] uppercase tracking-wider text-[11px]">
-                        <th class="py-3 px-4 font-semibold">Mã giao dịch</th>
-                        <th class="py-3 px-4 font-semibold">Đơn hàng liên kết</th>
-                        <th class="py-3 px-4 font-semibold">Người nộp tiền</th>
-                        <th class="py-3 px-4 font-semibold text-right">Số tiền QR</th>
-                        <th class="py-3 px-4 font-semibold">Nội dung QR (Transfer Content)</th>
-                        <th class="py-3 px-4 font-semibold text-center">Trạng thái</th>
-                        <th class="py-3 px-4 font-semibold">Thời hạn & Khớp lệnh</th>
+                    <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
+                        <th class="py-3.5 px-5">Mã giao dịch</th>
+                        <th class="py-3.5 px-5">Đơn hàng</th>
+                        <th class="py-3.5 px-5">Người thanh toán</th>
+                        <th class="py-3.5 px-5 text-right">Số tiền</th>
+                        <th class="py-3.5 px-5">Nội dung chuyển khoản</th>
+                        <th class="py-3.5 px-5 text-center">Trạng thái</th>
+                        <th class="py-3.5 px-5">Thời hạn &amp; Xác nhận</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-[#E0D7C7]">
+                <tbody class="divide-y divide-[#E2E8F0]">
                     @forelse($payments as $payment)
-                        <tr class="hover:bg-[#FAF7F2] transition-colors">
-                            <!-- Payment Reference -->
-                            <td class="py-3 px-4 font-mono font-bold text-[#2C2E2A]">
-                                {{ $payment->payment_reference }}
-                                <div class="text-[10px] text-[#8C8477] font-sans font-normal mt-0.5">
-                                    {{ $payment->created_at->format('d/m/Y H:i:s') }}
+                        @php
+                            $st = $payment->status instanceof \App\Enums\PaymentStatus ? $payment->status : \App\Enums\PaymentStatus::tryFrom($payment->status);
+                            $statusColor = match($st) {
+                                \App\Enums\PaymentStatus::PAID => 'text-[#148F68]',
+                                \App\Enums\PaymentStatus::PENDING => 'text-amber-700',
+                                \App\Enums\PaymentStatus::EXPIRED, \App\Enums\PaymentStatus::FAILED, \App\Enums\PaymentStatus::REFUNDED => 'text-rose-600',
+                                default => 'text-[#64748B]',
+                            };
+                        @endphp
+                        <tr class="hover:bg-[#F8FAFC] transition-colors">
+                            <td class="py-4 px-5">
+                                <div class="font-mono text-xs font-bold text-[#0F172A]">{{ $payment->payment_reference }}</div>
+                                <div class="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                                    {{ $payment->created_at->format('d/m/Y H:i') }}
                                 </div>
                             </td>
 
-                            <!-- Order Link -->
-                            <td class="py-3 px-4 font-mono">
+                            <td class="py-4 px-5 font-mono text-xs">
                                 @if($payment->order)
-                                    <a href="{{ route('admin.orders.show', $payment->order_id) }}" class="font-bold text-[#2D5A3C] hover:underline">
+                                    <a href="{{ route('admin.orders.show', $payment->order_id) }}" class="font-semibold text-[#148F68] hover:underline">
                                         #{{ $payment->order->order_code }}
                                     </a>
-                                    <div class="text-[10px] text-[#8C8477] font-sans">
-                                        {{ $payment->order->order_status->value }}
+                                    <div class="text-xs text-[#64748B] font-sans mt-0.5">
+                                        {{ $payment->order->order_status->label() }}
                                     </div>
                                 @else
-                                    <span class="text-[#8C8477]">Order #{{ $payment->order_id }}</span>
+                                    <span class="text-[#64748B]">Đơn #{{ $payment->order_id }}</span>
                                 @endif
                             </td>
 
-                            <!-- Payer -->
-                            <td class="py-3 px-4">
-                                <p class="font-medium text-[#2C2E2A]">{{ $payment->payer->full_name ?? 'N/A' }}</p>
-                                <p class="text-[10px] text-[#8C8477]">{{ $payment->payer->email ?? '' }}</p>
+                            <td class="py-4 px-5 text-xs">
+                                <p class="font-medium text-[#0F172A]">{{ $payment->payer->full_name ?? 'Chưa rõ' }}</p>
+                                <p class="text-[#64748B] mt-0.5">{{ $payment->payer->email ?? '' }}</p>
                             </td>
 
-                            <!-- Amount -->
-                            <td class="py-3 px-4 text-right font-mono font-bold text-sm text-[#2C2E2A] tabular-nums">
+                            <td class="py-4 px-5 text-right font-mono font-bold text-sm text-[#0F172A] tabular-nums whitespace-nowrap">
                                 {{ number_format((float) $payment->amount) }} đ
                             </td>
 
-                            <!-- QR Payload / Transfer content -->
-                            <td class="py-3 px-4 font-mono text-[11px] text-[#6E675F] max-w-[200px] truncate" title="{{ $payment->qr_payload }}">
-                                <span class="px-1.5 py-0.5 rounded bg-[#F2ECE1] text-[#2C2E2A] font-semibold">
-                                    {{ $payment->qr_payload ? Str::limit($payment->qr_payload, 35) : 'IZITHRIFT ' . ($payment->order?->order_code ?? '') }}
-                                </span>
+                            <td class="py-4 px-5 font-mono text-xs text-[#0F172A] max-w-[220px] truncate" title="{{ $payment->qr_payload }}">
+                                {{ $payment->qr_payload ? Str::limit($payment->qr_payload, 35) : 'IZITHRIFT ' . ($payment->order?->order_code ?? '') }}
                             </td>
 
-                            <!-- Status Badge -->
-                            <td class="py-3 px-4 text-center">
-                                @php
-                                    $st = $payment->status instanceof \App\Enums\PaymentStatus ? $payment->status : \App\Enums\PaymentStatus::tryFrom($payment->status);
-                                    $badge = match($st) {
-                                        \App\Enums\PaymentStatus::PAID => 'bg-[#2D5A3C] text-white',
-                                        \App\Enums\PaymentStatus::PENDING => 'bg-[#C5A66B] text-white',
-                                        \App\Enums\PaymentStatus::EXPIRED => 'bg-[#8B3A3A] text-white',
-                                        \App\Enums\PaymentStatus::FAILED => 'bg-red-700 text-white',
-                                        \App\Enums\PaymentStatus::REFUNDED => 'bg-[#C85A32] text-white',
-                                        default => 'bg-gray-400 text-white',
-                                    };
-                                @endphp
-                                <span class="inline-block px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider {{ $badge }}">
-                                    {{ $st?->value ?? $payment->status }}
+                            <td class="py-4 px-5 text-center">
+                                <span class="text-xs font-semibold {{ $statusColor }}">
+                                    {{ $st?->label() ?? $payment->status }}
                                 </span>
                                 @if($payment->failure_reason)
-                                    <div class="text-[9px] text-[#8B3A3A] mt-0.5 max-w-[120px] truncate mx-auto" title="{{ $payment->failure_reason }}">
+                                    <div class="text-xs text-rose-600 mt-0.5 max-w-[140px] truncate mx-auto" title="{{ $payment->failure_reason }}">
                                         {{ $payment->failure_reason }}
                                     </div>
                                 @endif
                             </td>
 
-                            <!-- Expiration & Paid Timestamp -->
-                            <td class="py-3 px-4 text-[11px]">
+                            <td class="py-4 px-5 text-xs">
                                 @if($payment->paid_at)
-                                    <div class="text-[#2D5A3C] font-semibold">
-                                        Khớp lệnh: <span class="font-mono">{{ $payment->paid_at->format('d/m/Y H:i:s') }}</span>
+                                    <div class="text-[#148F68] font-medium">
+                                        Đã nhận: <span class="font-mono tabular-nums">{{ $payment->paid_at->format('d/m/Y H:i') }}</span>
                                     </div>
                                 @elseif($payment->expires_at)
                                     <div>
-                                        <span class="text-[#8C8477]">Hạn QR:</span>
-                                        <span class="font-mono {{ $payment->expires_at->isPast() ? 'text-[#8B3A3A] font-semibold' : 'text-[#2C2E2A]' }}">
-                                            {{ $payment->expires_at->format('d/m/Y H:i:s') }}
+                                        <span class="text-[#64748B]">Hết hạn:</span>
+                                        <span class="font-mono tabular-nums {{ $payment->expires_at->isPast() ? 'text-rose-600 font-semibold' : 'text-[#0F172A]' }}">
+                                            {{ $payment->expires_at->format('d/m/Y H:i') }}
                                         </span>
                                         @if($payment->expires_at->isPast() && $payment->status === \App\Enums\PaymentStatus::PENDING)
-                                            <span class="text-[9px] text-[#8B3A3A] block font-bold">(Đã quá hạn)</span>
+                                            <span class="text-xs text-rose-600 block font-medium mt-0.5">Đã quá hạn</span>
                                         @endif
                                     </div>
                                 @else
-                                    <span class="text-[#8C8477]">N/A</span>
+                                    <span class="text-[#94A3B8]">—</span>
                                 @endif
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-8 text-center text-[#8C8477]">
-                                <p class="text-sm">Không tìm thấy giao dịch thanh toán nào phù hợp với bộ lọc.</p>
+                            <td colspan="7" class="py-10 text-center text-sm text-[#64748B]">
+                                Không tìm thấy giao dịch thanh toán nào phù hợp.
                             </td>
                         </tr>
                     @endforelse
@@ -186,7 +171,7 @@
         </div>
 
         @if($payments->hasPages())
-            <div class="p-4 border-t border-[#E0D7C7] bg-[#FAF7F2]">
+            <div class="p-4 border-t border-[#E2E8F0] bg-white">
                 {{ $payments->links() }}
             </div>
         @endif

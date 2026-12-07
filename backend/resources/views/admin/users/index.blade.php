@@ -1,94 +1,80 @@
 @extends('layouts.admin')
 
-@section('title', 'Quản lý Người dùng & Nhân sự - Retro Market Admin')
+@section('title', 'Quản lý người dùng')
+@section('header_title', 'Quản lý người dùng')
 
 @section('content')
 <div class="space-y-6">
     <!-- Breadcrumb & Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-            <nav class="flex items-center space-x-2 text-xs text-[#8C8477] mb-1">
-                <a href="{{ route('admin.dashboard') }}" class="hover:underline">Quản trị</a>
-                <span>&rsaquo;</span>
-                <span class="text-[#2C2E2A] font-medium">Người dùng & Tài khoản</span>
-            </nav>
-            <h1 class="text-2xl font-serif font-bold text-[#2C2E2A]">Quản lý Người dùng & Nhân sự Hệ thống</h1>
-            <p class="text-xs text-[#6E675F]">Mô hình tài khoản hợp nhất (BR-AC-01) phục vụ cả người mua, người bán và phân quyền nhân sự nội bộ (A-US-01).</p>
-        </div>
+    <div>
+        <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
+            <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A]">Tổng quan</a>
+            <span>&rsaquo;</span>
+            <span class="text-[#0F172A] font-medium">Quản lý người dùng</span>
+        </nav>
+        <h1 class="text-2xl font-bold text-[#0F172A]">Quản lý người dùng</h1>
     </div>
 
-    <!-- Alert Messages -->
-    @if(session('success'))
-        <div class="p-4 bg-[#EAF2ED] border-l-4 border-[#2D5A3C] text-[#2D5A3C] rounded-r-md text-sm font-medium shadow-sm">
-            {{ session('success') }}
-        </div>
-    @endif
-    @if(session('error'))
-        <div class="p-4 bg-[#FBEAEB] border-l-4 border-[#8B3A3A] text-[#8B3A3A] rounded-r-md text-sm font-medium shadow-sm">
-            {{ session('error') }}
-        </div>
-    @endif
-
     <!-- Metrics Cards -->
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#8C8477] uppercase tracking-wider">Tổng tài khoản</span>
-            <p class="text-2xl font-bold font-serif text-[#2C2E2A] mt-1">{{ number_format($stats['total']) }}</p>
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Tổng tài khoản</span>
+            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['total']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#2D5A3C] uppercase tracking-wider">Đang hoạt động</span>
-            <p class="text-2xl font-bold font-serif text-[#2D5A3C] mt-1">{{ number_format($stats['active']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đang hoạt động</span>
+            <p class="text-2xl font-bold tabular-nums text-[#148F68] mt-1.5">{{ number_format($stats['active']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#8B3A3A] uppercase tracking-wider">Bị tạm khóa</span>
-            <p class="text-2xl font-bold font-serif text-[#8B3A3A] mt-1">{{ number_format($stats['suspended']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Bị tạm khóa</span>
+            <p class="text-2xl font-bold tabular-nums text-rose-600 mt-1.5">{{ number_format($stats['suspended']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#84664C] uppercase tracking-wider">Người bán (Shop)</span>
-            <p class="text-2xl font-bold font-serif text-[#84664C] mt-1">{{ number_format($stats['sellers']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Cửa hàng</span>
+            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['sellers']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#C5A66B] uppercase tracking-wider">Nhân sự nội bộ</span>
-            <p class="text-2xl font-bold font-serif text-[#C5A66B] mt-1">{{ number_format($stats['staff']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Nhân viên nội bộ</span>
+            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['staff']) }}</p>
         </div>
     </div>
 
     <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
+    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
         <form method="GET" action="{{ route('admin.users.index') }}" class="flex flex-col md:flex-row gap-3">
             <div class="flex-1 relative">
                 <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm kiếm theo tên, email, số điện thoại..."
-                       class="w-full pl-9 pr-4 py-2 border border-[#E0D7C7] rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#84664C]">
-                <svg class="w-4 h-4 text-[#8C8477] absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                       placeholder="Tìm theo tên, email, số điện thoại..."
+                       class="w-full pl-9 pr-4 py-2.5 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] placeholder-[#94A3B8] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                <svg class="w-4 h-4 text-[#64748B] absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
                 </svg>
             </div>
 
             <div class="w-full md:w-48">
-                <select name="role" class="w-full py-2 px-3 border border-[#E0D7C7] rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#84664C]">
-                    <option value="">Tất cả vai trò (Role)</option>
-                    <option value="registered_user" {{ request('role') === 'registered_user' ? 'selected' : '' }}>Người dùng thường (User)</option>
-                    <option value="moderator" {{ request('role') === 'moderator' ? 'selected' : '' }}>Kiểm duyệt viên (Moderator)</option>
-                    <option value="support" {{ request('role') === 'support' ? 'selected' : '' }}>CSKH & Tranh chấp (Support)</option>
-                    <option value="admin" {{ request('role') === 'admin' ? 'selected' : '' }}>Quản trị viên (Admin)</option>
+                <select name="role" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <option value="">Tất cả vai trò</option>
+                    <option value="registered_user" {{ request('role') === 'registered_user' ? 'selected' : '' }}>Người dùng</option>
+                    <option value="moderator" {{ request('role') === 'moderator' ? 'selected' : '' }}>Kiểm duyệt viên</option>
+                    <option value="support" {{ request('role') === 'support' ? 'selected' : '' }}>Nhân viên hỗ trợ</option>
+                    <option value="admin" {{ request('role') === 'admin' ? 'selected' : '' }}>Quản trị viên</option>
                 </select>
             </div>
 
             <div class="w-full md:w-44">
-                <select name="status" class="w-full py-2 px-3 border border-[#E0D7C7] rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-[#84664C]">
+                <select name="status" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
                     <option value="">Tất cả trạng thái</option>
-                    <option value="ACTIVE" {{ request('status') === 'ACTIVE' ? 'selected' : '' }}>Đang hoạt động (ACTIVE)</option>
-                    <option value="SUSPENDED" {{ request('status') === 'SUSPENDED' ? 'selected' : '' }}>Bị khóa (SUSPENDED)</option>
+                    <option value="ACTIVE" {{ request('status') === 'ACTIVE' ? 'selected' : '' }}>Đang hoạt động</option>
+                    <option value="SUSPENDED" {{ request('status') === 'SUSPENDED' ? 'selected' : '' }}>Bị khóa</option>
                 </select>
             </div>
 
             <div class="flex gap-2">
-                <button type="submit" class="px-4 py-2 bg-[#84664C] text-white rounded-md text-sm font-medium hover:bg-[#6E543E] transition-colors">
+                <button type="submit" class="px-4 py-2.5 bg-[#148F68] text-white rounded-lg text-sm font-semibold hover:bg-[#0F7655] transition-colors cursor-pointer">
                     Lọc
                 </button>
                 @if(request()->anyFilled(['search', 'role', 'status']))
-                    <a href="{{ route('admin.users.index') }}" class="px-3 py-2 bg-gray-100 text-[#6E675F] rounded-md text-sm font-medium hover:bg-gray-200 transition-colors flex items-center justify-center">
+                    <a href="{{ route('admin.users.index') }}" class="px-3.5 py-2.5 bg-white border border-[#E2E8F0] text-[#64748B] rounded-lg text-sm font-medium hover:bg-[#F8FAFC] hover:text-[#0F172A] transition-colors flex items-center justify-center">
                         Xóa lọc
                     </a>
                 @endif
@@ -97,85 +83,82 @@
     </div>
 
     <!-- Users Table -->
-    <div class="bg-white rounded-lg border border-[#E0D7C7] shadow-sm overflow-hidden">
+    <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
         <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse text-sm">
                 <thead>
-                    <tr class="bg-[#F8F5F0] border-b border-[#E0D7C7] text-[11px] font-semibold text-[#8C8477] uppercase tracking-wider">
-                        <th class="py-3 px-4">ID</th>
-                        <th class="py-3 px-4">Họ và tên & Email</th>
-                        <th class="py-3 px-4">Vai trò (Role)</th>
-                        <th class="py-3 px-4">Kênh Bán hàng (Shop)</th>
-                        <th class="py-3 px-4">Trạng thái</th>
-                        <th class="py-3 px-4">Ngày đăng ký</th>
-                        <th class="py-3 px-4 text-right">Thao tác</th>
+                    <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
+                        <th class="py-3.5 px-5">Mã</th>
+                        <th class="py-3.5 px-5">Họ tên &amp; Email</th>
+                        <th class="py-3.5 px-5">Vai trò</th>
+                        <th class="py-3.5 px-5">Cửa hàng</th>
+                        <th class="py-3.5 px-5">Trạng thái</th>
+                        <th class="py-3.5 px-5">Ngày tham gia</th>
+                        <th class="py-3.5 px-5 text-right">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-[#E0D7C7]">
+                <tbody class="divide-y divide-[#E2E8F0]">
                     @forelse($users as $user)
-                        <tr class="hover:bg-[#FAF8F5] transition-colors">
-                            <td class="py-3 px-4 font-mono font-medium text-[#2C2E2A]">#{{ $user->id }}</td>
-                            <td class="py-3 px-4">
-                                <div class="font-medium text-[#2C2E2A]">{{ $user->display_name }}</div>
-                                <div class="text-xs text-[#8C8477]">{{ $user->email }}</div>
+                        @php
+                            $roleValue = $user->role instanceof \App\Enums\UserRole ? $user->role->value : (string) $user->role;
+                            $roleLabel = match($roleValue) {
+                                'admin' => 'Quản trị viên',
+                                'moderator' => 'Kiểm duyệt viên',
+                                'support' => 'Nhân viên hỗ trợ',
+                                default => 'Người dùng',
+                            };
+                            $roleColor = match($roleValue) {
+                                'admin' => 'text-rose-600 font-semibold',
+                                'moderator' => 'text-blue-600 font-semibold',
+                                'support' => 'text-amber-700 font-semibold',
+                                default => 'text-[#64748B]',
+                            };
+                            $statusValue = $user->status instanceof \App\Enums\UserStatus ? $user->status->value : (string) $user->status;
+                        @endphp
+                        <tr class="hover:bg-[#F8FAFC] transition-colors">
+                            <td class="py-4 px-5 font-mono text-xs font-medium text-[#0F172A] tabular-nums">#{{ $user->id }}</td>
+                            <td class="py-4 px-5">
+                                <div class="font-medium text-xs text-[#0F172A]">{{ $user->display_name }}</div>
+                                <div class="text-xs text-[#64748B] mt-0.5">{{ $user->email }}</div>
                                 @if($user->phone)
-                                    <div class="text-[10px] text-[#8C8477] font-mono mt-0.5">{{ $user->phone }}</div>
+                                    <div class="text-xs text-[#94A3B8] font-mono mt-0.5">{{ $user->phone }}</div>
                                 @endif
                             </td>
-                            <td class="py-3 px-4">
-                                @php
-                                    $roleValue = $user->role instanceof \App\Enums\UserRole ? $user->role->value : (string) $user->role;
-                                    $roleBadge = match($roleValue) {
-                                        'admin' => 'bg-red-50 text-red-700 border-red-200 font-bold',
-                                        'moderator' => 'bg-blue-50 text-blue-700 border-blue-200 font-semibold',
-                                        'support' => 'bg-amber-50 text-amber-700 border-amber-200 font-semibold',
-                                        default => 'bg-gray-50 text-gray-700 border-gray-200',
-                                    };
-                                @endphp
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs border {{ $roleBadge }}">
-                                    {{ strtoupper($roleValue) }}
-                                </span>
+                            <td class="py-4 px-5 text-xs {{ $roleColor }}">
+                                {{ $roleLabel }}
                             </td>
-                            <td class="py-3 px-4">
+                            <td class="py-4 px-5 text-xs">
                                 @if($user->sellerProfile)
-                                    <div class="text-xs font-semibold text-[#84664C] flex items-center gap-1">
-                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-                                        <span>{{ $user->sellerProfile->shop_slug }}</span>
+                                    <div class="font-semibold text-[#0F172A]">
+                                        {{ $user->sellerProfile->shop_slug }}
                                     </div>
-                                    <div class="text-[10px] text-[#6E675F] mt-0.5">
-                                        Điểm uy tín: <strong class="font-mono text-[#2D5A3C]">{{ number_format((float) $user->sellerProfile->trust_score, 1) }}</strong>
+                                    <div class="text-[#64748B] mt-0.5">
+                                        Uy tín: <strong class="font-mono text-[#148F68] tabular-nums">{{ number_format((float) $user->sellerProfile->trust_score, 1) }}</strong>
                                     </div>
                                 @else
-                                    <span class="text-xs text-[#8C8477] italic">Người mua</span>
+                                    <span class="text-[#94A3B8]">Chưa mở cửa hàng</span>
                                 @endif
                             </td>
-                            <td class="py-3 px-4">
-                                @php
-                                    $statusValue = $user->status instanceof \App\Enums\UserStatus ? $user->status->value : (string) $user->status;
-                                @endphp
+                            <td class="py-4 px-5 text-xs font-semibold">
                                 @if($statusValue === 'ACTIVE')
-                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-[#2D5A3C]">
-                                        Hoạt động
-                                    </span>
+                                    <span class="text-[#148F68]">Hoạt động</span>
                                 @else
-                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-[#8B3A3A]">
-                                        Bị khóa
-                                    </span>
+                                    <span class="text-rose-600">Bị khóa</span>
                                 @endif
                             </td>
-                            <td class="py-3 px-4 text-xs font-mono text-[#8C8477]">
+                            <td class="py-4 px-5 text-xs font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                                 {{ $user->created_at->format('d/m/Y H:i') }}
                             </td>
-                            <td class="py-3 px-4 text-right">
+                            <td class="py-4 px-5 text-right whitespace-nowrap">
                                 <a href="{{ route('admin.users.show', $user->id) }}"
-                                   class="inline-flex items-center px-3 py-1.5 bg-[#84664C] text-white rounded text-xs font-medium hover:bg-[#6E543E] transition-colors shadow-sm">
-                                    Hồ sơ 360°
+                                   class="inline-flex items-center px-3 py-1.5 bg-white border border-[#E2E8F0] text-[#0F172A] rounded-lg text-xs font-semibold hover:bg-[#F8FAFC] hover:border-[#CBD5E1] transition-colors">
+                                    Xem chi tiết
                                 </a>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="py-8 text-center text-sm text-[#8C8477]">
+                            <td colspan="7" class="py-10 text-center text-sm text-[#64748B]">
                                 Không tìm thấy người dùng nào phù hợp.
                             </td>
                         </tr>
@@ -185,7 +168,7 @@
         </div>
 
         @if($users->hasPages())
-            <div class="p-4 border-t border-[#E0D7C7]">
+            <div class="p-4 border-t border-[#E2E8F0] bg-white">
                 {{ $users->links() }}
             </div>
         @endif

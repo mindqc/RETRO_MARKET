@@ -5,34 +5,43 @@
 @source '../views/**/*.blade.php';
 
 @theme {
-    /* Primary izithrift Brand Palette (Modern C2C Marketplace x Cozy Vintage Christmas) */
-    --color-brand-bg: #F4F5F7;
+    /* Primary izithrift Brand & Admin Palette */
+    --color-brand-bg: #F8FAFC;
     --color-brand-surface: #FFFFFF;
+    --color-brand-primary: #148F68;
+    --color-brand-primary-hover: #0F7655;
     --color-brand-pine: #174D38;
     --color-brand-pine-dark: #103828;
-    --color-brand-pine-soft: #E7F2EC;
+    --color-brand-pine-soft: #ECFDF5;
     --color-brand-terracotta: #C65335;
     --color-brand-terracotta-dark: #A94227;
     --color-brand-terracotta-soft: #FBEDE9;
     --color-brand-gold: #D6AE55;
     --color-brand-gold-soft: #F8EED6;
 
-    /* Backward-compatible semantic aliases for existing Admin views */
-    --color-warm-cream: #F4F5F7;
-    --color-warm-beige: #EDF0F4;
-    --color-warm-sand: #E5E7EB;
-    --color-terracotta: #C65335;
-    --color-terracotta-dark: #A94227;
-    --color-pine-green: #174D38;
-    --color-pine-green-dark: #103828;
+    /* Clean light-neutral aliases for Admin views */
+    --color-warm-cream: #F8FAFC;
+    --color-warm-beige: #F1F5F9;
+    --color-warm-sand: #E2E8F0;
+    --color-terracotta: #148F68;
+    --color-terracotta-dark: #0F7655;
+    --color-pine-green: #148F68;
+    --color-pine-green-dark: #0F7655;
     --color-vintage-gold: #D6AE55;
-    --color-dark-charcoal: #231F20;
-    --color-dark-brown: #374151;
-    --color-muted-border: #E5E7EB;
+    --color-dark-charcoal: #0F172A;
+    --color-dark-brown: #64748B;
+    --color-muted-border: #E2E8F0;
 
     /* Unified Be Vietnam Pro typography across Web Storefront & Admin */
     --font-serif: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
     --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+}
+
+/* Ensure Admin layout uses the clean light-slate canvas and crisp text tokens */
+html:has(.admin-sidebar),
+body:has(.admin-sidebar) {
+    background-color: #F8FAFC;
+    color: #0F172A;
 }
 
 .tabular-nums {
@@ -44,13 +53,13 @@
     height: 6px;
 }
 .izi-carousel::-webkit-scrollbar-track {
-    background: #EDF0F4;
+    background: #F1F5F9;
     border-radius: 9999px;
 }
 .izi-carousel::-webkit-scrollbar-thumb {
-    background: #D1D5DB;
+    background: #CBD5E1;
     border-radius: 9999px;
 }
 .izi-carousel::-webkit-scrollbar-thumb:hover {
-    background: #174D38;
+    background: #148F68;
 }

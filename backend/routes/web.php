@@ -39,6 +39,8 @@ Route::prefix('admin')->name('admin.')->group(function () {
             ->middleware('admin.can:dashboard.view')
             ->name('dashboard');
 
+        Route::view('/guide', 'admin.guide')->name('guide');
+
         // P8-02: Product Moderation Queue (A-MD-01) & Detail Split-Pane (A-MD-02)
         Route::prefix('moderation')->name('moderation.')->group(function () {
             Route::get('/products', [ModerationController::class, 'productQueue'])

@@ -1,109 +1,93 @@
 @extends('layouts.admin')
 
-@section('title', 'Quản lý Đấu giá - Retro Market Admin')
+@section('title', 'Quản lý đấu giá')
+@section('header_title', 'Quản lý đấu giá')
 
 @section('content')
 <div class="space-y-6">
     <!-- Breadcrumb & Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-            <nav class="flex items-center space-x-2 text-xs text-[#8C8477] mb-1">
-                <a href="{{ route('admin.dashboard') }}" class="hover:underline">Quản trị</a>
-                <span>&rsaquo;</span>
-                <span class="text-[#2C2E2A] font-medium">Quản lý Đấu giá</span>
-            </nav>
-            <h1 class="text-2xl font-serif font-bold text-[#2C2E2A]">Quản lý và Giám sát Đấu giá</h1>
-            <p class="text-xs text-[#6E675F]">Theo dõi các phiên đấu giá trực tiếp, lịch sử, chống bắn tỉa (Anti-Sniping) và xử lý người thắng bỏ cọc.</p>
-        </div>
+    <div>
+        <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
+            <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A]">Tổng quan</a>
+            <span>&rsaquo;</span>
+            <span class="text-[#0F172A] font-medium">Quản lý đấu giá</span>
+        </nav>
+        <h1 class="text-2xl font-bold text-[#0F172A]">Quản lý đấu giá</h1>
     </div>
 
-    <!-- Alert Messages -->
-    @if(session('success'))
-        <div class="p-4 bg-[#EAF2ED] border-l-4 border-[#2D5A3C] text-[#2D5A3C] rounded-r-md text-sm font-medium shadow-sm">
-            {{ session('success') }}
-        </div>
-    @endif
-    @if(session('error'))
-        <div class="p-4 bg-[#FBEAEB] border-l-4 border-[#8B3A3A] text-[#8B3A3A] rounded-r-md text-sm font-medium shadow-sm">
-            {{ session('error') }}
-        </div>
-    @endif
-
     <!-- Metrics Cards -->
-    <div class="grid grid-cols-2 md:grid-cols-6 gap-3">
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#8C8477] uppercase tracking-wider">Tổng số phiên</span>
-            <p class="text-2xl font-bold font-serif text-[#2C2E2A] mt-1">{{ number_format($stats['total']) }}</p>
+    <div class="grid grid-cols-2 md:grid-cols-6 gap-4">
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Tổng số phiên</span>
+            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['total']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#2D5A3C] uppercase tracking-wider">Đang diễn ra (Live)</span>
-            <p class="text-2xl font-bold font-serif text-[#2D5A3C] mt-1">{{ number_format($stats['live']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đang diễn ra</span>
+            <p class="text-2xl font-bold tabular-nums text-[#148F68] mt-1.5">{{ number_format($stats['live']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#3B6E8C] uppercase tracking-wider">Sắp mở</span>
-            <p class="text-2xl font-bold font-serif text-[#3B6E8C] mt-1">{{ number_format($stats['scheduled']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Sắp mở</span>
+            <p class="text-2xl font-bold tabular-nums text-blue-600 mt-1.5">{{ number_format($stats['scheduled']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#84664C] uppercase tracking-wider">Đã hoàn tất</span>
-            <p class="text-2xl font-bold font-serif text-[#84664C] mt-1">{{ number_format($stats['completed']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đã hoàn tất</span>
+            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['completed']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#C85A32] uppercase tracking-wider">Bỏ cọc / Quá hạn</span>
-            <p class="text-2xl font-bold font-serif text-[#C85A32] mt-1">{{ number_format($stats['defaulted']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Quá hạn thanh toán</span>
+            <p class="text-2xl font-bold tabular-nums text-amber-600 mt-1.5">{{ number_format($stats['defaulted']) }}</p>
         </div>
-        <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm">
-            <span class="text-[11px] font-semibold text-[#8B3A3A] uppercase tracking-wider">Đã hủy</span>
-            <p class="text-2xl font-bold font-serif text-[#8B3A3A] mt-1">{{ number_format($stats['cancelled']) }}</p>
+        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
+            <span class="text-xs font-medium text-[#64748B]">Đã hủy</span>
+            <p class="text-2xl font-bold tabular-nums text-rose-600 mt-1.5">{{ number_format($stats['cancelled']) }}</p>
         </div>
     </div>
 
     <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-4 rounded-lg border border-[#E0D7C7] shadow-sm space-y-3">
-        <!-- Tabs -->
-        <div class="flex flex-wrap gap-2 border-b border-[#E0D7C7] pb-3">
+    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0] space-y-4">
+        <div class="flex flex-wrap gap-2 border-b border-[#E2E8F0] pb-3.5">
             <a href="{{ route('admin.auctions.index', ['tab' => 'all']) }}"
-               class="px-3 py-1.5 text-xs font-semibold rounded-md transition-colors {{ $tab === 'all' ? 'bg-[#2C2E2A] text-white' : 'bg-[#F2ECE1] text-[#6E675F] hover:bg-[#E5DDCF]' }}">
+               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'all' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
                 Tất cả phiên
             </a>
             <a href="{{ route('admin.auctions.index', ['tab' => 'live']) }}"
-               class="px-3 py-1.5 text-xs font-semibold rounded-md transition-colors {{ $tab === 'live' ? 'bg-[#2D5A3C] text-white' : 'bg-[#F2ECE1] text-[#6E675F] hover:bg-[#E5DDCF]' }}">
-                Đang trực tiếp & Sắp mở (Live)
+               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'live' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
+                Đang mở &amp; Sắp mở
             </a>
             <a href="{{ route('admin.auctions.index', ['tab' => 'history']) }}"
-               class="px-3 py-1.5 text-xs font-semibold rounded-md transition-colors {{ $tab === 'history' ? 'bg-[#84664C] text-white' : 'bg-[#F2ECE1] text-[#6E675F] hover:bg-[#E5DDCF]' }}">
-                Lịch sử hoàn tất & Đã đóng
+               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'history' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
+                Lịch sử đã đóng
             </a>
             <a href="{{ route('admin.auctions.index', ['tab' => 'defaulted']) }}"
-               class="px-3 py-1.5 text-xs font-semibold rounded-md transition-colors {{ $tab === 'defaulted' ? 'bg-[#C85A32] text-white' : 'bg-[#F2ECE1] text-[#6E675F] hover:bg-[#E5DDCF]' }}">
-                Người thắng bỏ cọc (Winner Defaulted)
+               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'defaulted' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
+                Người thắng bỏ cọc
             </a>
         </div>
 
-        <!-- Search Form -->
         <form method="GET" action="{{ route('admin.auctions.index') }}" class="flex flex-col md:flex-row gap-3">
             <input type="hidden" name="tab" value="{{ $tab }}">
             <div class="flex-1 relative">
                 <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm theo mã đấu giá (VD: AUC-...), tên sản phẩm, tên người bán..."
-                       class="w-full pl-9 pr-3 py-2 text-xs border border-[#C5BCAB] rounded-md bg-[#FAF7F2] text-[#2C2E2A] placeholder-[#8C8477] focus:outline-none focus:ring-1 focus:ring-[#2D5A3C]">
-                <svg class="w-4 h-4 absolute left-3 top-2.5 text-[#8C8477]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                       placeholder="Tìm theo mã phiên, tên sản phẩm, tên người bán..."
+                       class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                 </svg>
             </div>
             <div class="flex items-center gap-2">
-                <select name="status" class="py-2 px-3 text-xs border border-[#C5BCAB] rounded-md bg-[#FAF7F2] text-[#2C2E2A] focus:outline-none focus:ring-1 focus:ring-[#2D5A3C]">
-                    <option value="">-- Tất cả trạng thái --</option>
+                <select name="status" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <option value="">Tất cả trạng thái</option>
                     @foreach(\App\Enums\AuctionStatus::cases() as $st)
                         <option value="{{ $st->value }}" {{ request('status') === $st->value ? 'selected' : '' }}>
-                            {{ $st->value }} - {{ $st->label() }}
+                            {{ $st->label() }}
                         </option>
                     @endforeach
                 </select>
-                <button type="submit" class="px-4 py-2 text-xs font-semibold bg-[#2D5A3C] text-white rounded-md hover:bg-[#23462F] transition-colors">
+                <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
                     Lọc
                 </button>
                 @if(request()->hasAny(['search', 'status']))
-                    <a href="{{ route('admin.auctions.index', ['tab' => $tab]) }}" class="px-3 py-2 text-xs font-medium text-[#6E675F] hover:underline">
+                    <a href="{{ route('admin.auctions.index', ['tab' => $tab]) }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
                         Xóa lọc
                     </a>
                 @endif
@@ -112,137 +96,118 @@
     </div>
 
     <!-- Auctions Table -->
-    <div class="bg-white rounded-lg border border-[#E0D7C7] shadow-sm overflow-hidden">
+    <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
         <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
+            <table class="w-full text-left border-collapse text-sm">
                 <thead>
-                    <tr class="bg-[#F8F5EE] border-b border-[#E0D7C7] text-[#6E675F] uppercase tracking-wider text-[11px]">
-                        <th class="py-3 px-4 font-semibold">Mã phiên</th>
-                        <th class="py-3 px-4 font-semibold">Sản phẩm</th>
-                        <th class="py-3 px-4 font-semibold">Người bán</th>
-                        <th class="py-3 px-4 font-semibold text-right">Khởi điểm / Cao nhất</th>
-                        <th class="py-3 px-4 font-semibold text-center">Bids / Watch</th>
-                        <th class="py-3 px-4 font-semibold">Thời gian & Chống tỉa</th>
-                        <th class="py-3 px-4 font-semibold text-center">Trạng thái</th>
-                        <th class="py-3 px-4 font-semibold text-center">Hành động</th>
+                    <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
+                        <th class="py-3.5 px-5">Mã phiên</th>
+                        <th class="py-3.5 px-5">Sản phẩm</th>
+                        <th class="py-3.5 px-5">Người bán</th>
+                        <th class="py-3.5 px-5 text-right">Khởi điểm / Cao nhất</th>
+                        <th class="py-3.5 px-5 text-center">Lượt trả giá</th>
+                        <th class="py-3.5 px-5">Thời gian</th>
+                        <th class="py-3.5 px-5 text-center">Trạng thái</th>
+                        <th class="py-3.5 px-5 text-right">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-[#E0D7C7]">
+                <tbody class="divide-y divide-[#E2E8F0]">
                     @forelse($auctions as $auction)
-                        <tr class="hover:bg-[#FAF7F2] transition-colors">
-                            <!-- Code -->
-                            <td class="py-3 px-4 font-mono font-semibold text-[#2C2E2A]">
-                                <a href="{{ route('admin.auctions.show', $auction->id) }}" class="text-[#2D5A3C] hover:underline">
+                        @php
+                            $primaryImg = $auction->product?->primaryImage?->image_url;
+                            $st = $auction->status instanceof \App\Enums\AuctionStatus ? $auction->status : \App\Enums\AuctionStatus::tryFrom($auction->status);
+                            $statusColor = match($st) {
+                                \App\Enums\AuctionStatus::LIVE => 'text-[#148F68]',
+                                \App\Enums\AuctionStatus::SCHEDULED => 'text-blue-600',
+                                \App\Enums\AuctionStatus::ENDED, \App\Enums\AuctionStatus::COMPLETED => 'text-[#0F172A]',
+                                \App\Enums\AuctionStatus::WINNER_DEFAULTED => 'text-amber-700',
+                                \App\Enums\AuctionStatus::CANCELLED => 'text-rose-600',
+                                default => 'text-[#64748B]',
+                            };
+                        @endphp
+                        <tr class="hover:bg-[#F8FAFC] transition-colors">
+                            <td class="py-4 px-5 font-mono text-xs font-semibold text-[#0F172A]">
+                                <a href="{{ route('admin.auctions.show', $auction->id) }}" class="text-[#148F68] hover:underline">
                                     #{{ $auction->auction_code }}
                                 </a>
                                 @if($auction->session)
-                                    <div class="text-[10px] text-[#8C8477]">
-                                        Session: {{ $auction->session->title }}
+                                    <div class="text-xs font-sans text-[#64748B] font-normal mt-0.5">
+                                        {{ $auction->session->title }}
                                     </div>
                                 @endif
                             </td>
 
-                            <!-- Product -->
-                            <td class="py-3 px-4">
-                                <div class="flex items-center space-x-3">
-                                    @php
-                                        $primaryImg = $auction->product?->primaryImage?->image_url;
-                                    @endphp
-                                    <div class="w-10 h-10 rounded border border-[#E0D7C7] overflow-hidden bg-[#F2ECE1] shrink-0">
+                            <td class="py-4 px-5">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-11 h-11 rounded-lg border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] shrink-0">
                                         @if($primaryImg)
                                             <img src="{{ $primaryImg }}" alt="{{ $auction->product->title ?? '' }}" class="w-full h-full object-cover">
                                         @else
-                                            <div class="w-full h-full flex items-center justify-center text-[#8C8477] font-serif text-xs">No img</div>
+                                            <div class="w-full h-full flex items-center justify-center text-[#94A3B8] text-[10px]">Trống</div>
                                         @endif
                                     </div>
                                     <div class="min-w-0">
-                                        <p class="font-medium text-[#2C2E2A] truncate max-w-[200px]" title="{{ $auction->product->title ?? 'N/A' }}">
+                                        <p class="font-medium text-xs text-[#0F172A] truncate max-w-[200px]" title="{{ $auction->product->title ?? '' }}">
                                             {{ $auction->product->title ?? 'Sản phẩm không xác định' }}
                                         </p>
-                                        <p class="text-[10px] text-[#8C8477] font-mono">
-                                            Code: {{ $auction->product->product_code ?? 'N/A' }}
+                                        <p class="text-xs text-[#64748B] font-mono mt-0.5">
+                                            {{ $auction->product->product_code ?? '—' }}
                                         </p>
                                     </div>
                                 </div>
                             </td>
 
-                            <!-- Seller -->
-                            <td class="py-3 px-4">
-                                <p class="font-medium text-[#2C2E2A]">{{ $auction->seller->full_name ?? 'N/A' }}</p>
-                                <p class="text-[10px] text-[#8C8477]">{{ $auction->seller->email ?? '' }}</p>
+                            <td class="py-4 px-5 text-xs">
+                                <p class="font-medium text-[#0F172A]">{{ $auction->seller->full_name ?? 'Chưa rõ' }}</p>
+                                <p class="text-[#64748B] mt-0.5">{{ $auction->seller->email ?? '' }}</p>
                             </td>
 
-                            <!-- Pricing -->
-                            <td class="py-3 px-4 text-right">
-                                <div class="font-mono text-[#8C8477] text-[11px]">
+                            <td class="py-4 px-5 text-right whitespace-nowrap">
+                                <div class="font-mono text-[#64748B] text-xs tabular-nums">
                                     KĐ: {{ number_format((float) $auction->starting_price) }} đ
                                 </div>
-                                <div class="font-mono font-bold text-[#2C2E2A] text-xs">
-                                    {{ (float) $auction->current_highest_bid > 0 ? number_format((float) $auction->current_highest_bid) . ' đ' : 'Chưa có bid' }}
+                                <div class="font-mono font-bold text-[#0F172A] text-xs tabular-nums mt-0.5">
+                                    {{ (float) $auction->current_highest_bid > 0 ? number_format((float) $auction->current_highest_bid) . ' đ' : 'Chưa có lượt' }}
                                 </div>
                                 @if((float) $auction->reserve_price > 0)
-                                    <div class="text-[10px] text-[#84664C]">
-                                        Sàn: {{ number_format((float) $auction->reserve_price) }} đ
+                                    <div class="text-xs text-[#64748B] font-mono tabular-nums">
+                                        Giá sàn: {{ number_format((float) $auction->reserve_price) }} đ
                                     </div>
                                 @endif
                             </td>
 
-                            <!-- Bid count / Watch count -->
-                            <td class="py-3 px-4 text-center">
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-[#EAF2ED] text-[#2D5A3C]">
-                                    {{ $auction->bid_count }} bids
-                                </span>
-                                <div class="text-[10px] text-[#8C8477] mt-0.5">
-                                    {{ $auction->watch_count }} quan tâm
+                            <td class="py-4 px-5 text-center text-xs">
+                                <span class="font-semibold text-[#148F68] tabular-nums">{{ $auction->bid_count }} lượt</span>
+                                <div class="text-[#64748B] mt-0.5 tabular-nums">
+                                    {{ $auction->watch_count }} theo dõi
                                 </div>
                             </td>
 
-                            <!-- Dates & Anti-sniping -->
-                            <td class="py-3 px-4 text-[11px]">
-                                <div>
-                                    <span class="text-[#8C8477]">Bắt đầu:</span> {{ $auction->auction_starts_at ? $auction->auction_starts_at->format('d/m/Y H:i') : 'N/A' }}
-                                </div>
-                                <div>
-                                    <span class="text-[#8C8477]">Kết thúc:</span> {{ $auction->auction_ends_at ? $auction->auction_ends_at->format('d/m/Y H:i') : 'N/A' }}
-                                </div>
+                            <td class="py-4 px-5 text-xs text-[#64748B] whitespace-nowrap">
+                                <div>Bắt đầu: <span class="font-mono text-[#0F172A] tabular-nums">{{ $auction->auction_starts_at ? $auction->auction_starts_at->format('d/m/Y H:i') : '—' }}</span></div>
+                                <div class="mt-0.5">Kết thúc: <span class="font-mono text-[#0F172A] tabular-nums">{{ $auction->auction_ends_at ? $auction->auction_ends_at->format('d/m/Y H:i') : '—' }}</span></div>
                                 @if($auction->extended_count > 0)
-                                    <span class="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#F8E8E8] text-[#8B3A3A] uppercase tracking-wider">
-                                        Gia hạn +{{ $auction->extended_count * 2 }}p (Anti-Sniping x{{ $auction->extended_count }})
-                                    </span>
+                                    <div class="text-xs text-amber-700 font-medium mt-0.5">
+                                        Đã gia hạn {{ $auction->extended_count }} lần
+                                    </div>
                                 @endif
                             </td>
 
-                            <!-- Status Badge -->
-                            <td class="py-3 px-4 text-center">
-                                @php
-                                    $st = $auction->status instanceof \App\Enums\AuctionStatus ? $auction->status : \App\Enums\AuctionStatus::tryFrom($auction->status);
-                                    $badgeClass = match($st) {
-                                        \App\Enums\AuctionStatus::LIVE => 'bg-[#2D5A3C] text-white',
-                                        \App\Enums\AuctionStatus::SCHEDULED => 'bg-[#3B6E8C] text-white',
-                                        \App\Enums\AuctionStatus::ENDED, \App\Enums\AuctionStatus::COMPLETED => 'bg-[#84664C] text-white',
-                                        \App\Enums\AuctionStatus::UNSOLD, \App\Enums\AuctionStatus::ENDED_UNSOLD => 'bg-[#6E675F] text-white',
-                                        \App\Enums\AuctionStatus::WINNER_DEFAULTED => 'bg-[#C85A32] text-white',
-                                        \App\Enums\AuctionStatus::CANCELLED => 'bg-[#8B3A3A] text-white',
-                                        default => 'bg-gray-500 text-white',
-                                    };
-                                @endphp
-                                <span class="inline-block px-2 py-1 rounded text-[10px] font-semibold uppercase tracking-wider {{ $badgeClass }}">
-                                    {{ $st?->value ?? $auction->status }}
-                                </span>
+                            <td class="py-4 px-5 text-center text-xs font-semibold {{ $statusColor }}">
+                                {{ $st?->label() ?? $auction->status }}
                             </td>
 
-                            <!-- Action -->
-                            <td class="py-3 px-4 text-center">
+                            <td class="py-4 px-5 text-right whitespace-nowrap">
                                 <a href="{{ route('admin.auctions.show', $auction->id) }}"
-                                   class="inline-block px-3 py-1 text-xs font-semibold rounded bg-[#F2ECE1] text-[#2C2E2A] hover:bg-[#E5DDCF] border border-[#C5BCAB] transition-colors">
-                                    Chi tiết &rsaquo;
+                                   class="inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-[#0F172A] hover:bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#CBD5E1] transition-colors">
+                                    Xem chi tiết
                                 </a>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="py-8 text-center text-[#8C8477]">
-                                <p class="text-sm">Không tìm thấy phiên đấu giá nào phù hợp với bộ lọc hiện tại.</p>
+                            <td colspan="8" class="py-10 text-center text-sm text-[#64748B]">
+                                Không tìm thấy phiên đấu giá nào phù hợp.
                             </td>
                         </tr>
                     @endforelse
@@ -251,7 +216,7 @@
         </div>
 
         @if($auctions->hasPages())
-            <div class="p-4 border-t border-[#E0D7C7] bg-[#FAF7F2]">
+            <div class="p-4 border-t border-[#E2E8F0] bg-white">
                 {{ $auctions->links() }}
             </div>
         @endif
