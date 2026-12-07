@@ -25,6 +25,21 @@ class ModerationController extends Controller
      */
     public function productQueue(Request $request): View
     {
+        $activeTab = $request->input('tab');
+        if (! in_array($activeTab, ['buy_now', 'auction'], true)) {
+            $activeTab = 'all';
+        }
+
+        $buyNowCount = Product::query()
+            ->where('status', ProductStatus::PENDING_REVIEW)
+            ->where('listing_type', 'FIXED_PRICE')
+            ->count();
+
+        $auctionCount = Product::query()
+            ->where('status', ProductStatus::PENDING_REVIEW)
+            ->where('listing_type', 'AUCTION')
+            ->count();
+
         $query = Product::query()
             ->with(['seller', 'category', 'brand', 'images'])
             ->where('status', ProductStatus::PENDING_REVIEW);
@@ -37,8 +52,12 @@ class ModerationController extends Controller
             });
         }
 
-        // Filter: Listing Type
-        if ($listingType = $request->input('listing_type')) {
+        // Filter: Tab or Listing Type
+        if ($activeTab === 'buy_now') {
+            $query->where('listing_type', 'FIXED_PRICE');
+        } elseif ($activeTab === 'auction') {
+            $query->where('listing_type', 'AUCTION');
+        } elseif ($listingType = $request->input('listing_type')) {
             $query->where('listing_type', $listingType);
         }
 
@@ -68,7 +87,10 @@ class ModerationController extends Controller
             'categories' => $categories,
             'brands' => $brands,
             'conditions' => $conditions,
-            'filters' => $request->only(['search', 'listing_type', 'condition', 'category_id', 'brand_id']),
+            'activeTab' => $activeTab,
+            'buyNowCount' => $buyNowCount,
+            'auctionCount' => $auctionCount,
+            'filters' => $request->only(['tab', 'search', 'listing_type', 'condition', 'category_id', 'brand_id']),
         ]);
     }
 
@@ -97,9 +119,17 @@ class ModerationController extends Controller
     {
         $product = Product::findOrFail($id);
 
+        $expectedCriteriaCount = $product->listing_type === 'AUCTION' ? 5 : 4;
+
         $validated = $request->validate([
             'verification_level' => ['nullable', 'string', 'in:COMMUNITY_REPORTED,MODERATOR_REVIEWED,EXPERT_VERIFIED'],
             'reason' => ['nullable', 'string', 'max:500'],
+            'criteria_checked' => ['required', 'array', "size:{$expectedCriteriaCount}"],
+            'criteria_checked.*' => ['required', 'string', 'distinct'],
+        ], [
+            'criteria_checked.required' => 'Vui lòng xác nhận đầy đủ các tiêu chuẩn kiểm duyệt bắt buộc.',
+            'criteria_checked.array' => 'Vui lòng xác nhận đầy đủ các tiêu chuẩn kiểm duyệt bắt buộc.',
+            'criteria_checked.size' => 'Vui lòng xác nhận đầy đủ tất cả tiêu chuẩn kiểm duyệt bắt buộc trước khi duyệt.',
         ]);
 
         /** @var \App\Models\User $user */
@@ -111,6 +141,48 @@ class ModerationController extends Controller
             verificationLevel: $validated['verification_level'] ?? 'MODERATOR_REVIEWED',
             reason: $validated['reason'] ?? 'Sản phẩm đã được kiểm duyệt đạt chuẩn chất lượng.'
         );
+
+        if (method_exists($product, 'auction')) {
+            $auction = $product->auction()->first();
+
+            if ($auction !== null) {
+                $statusEnumClass = $auction->status instanceof \BackedEnum
+                    ? $auction->status::class
+                    : (enum_exists(\App\Enums\AuctionStatus::class) ? \App\Enums\AuctionStatus::class : null);
+
+                $currentStatus = $auction->status instanceof \BackedEnum
+                    ? (string) $auction->status->value
+                    : (string) $auction->status;
+
+                if (in_array(strtoupper($currentStatus), ['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL'], true)) {
+                    $startsAt = $auction->starts_at ?? $auction->start_time ?? $auction->auction_starts_at ?? null;
+                    $isUpcoming = $startsAt !== null && now()->lt(\Illuminate\Support\Carbon::parse($startsAt));
+
+                    $preferredStatuses = $isUpcoming
+                        ? ['SCHEDULED', 'UPCOMING', 'ACTIVE', 'LIVE', 'OPEN']
+                        : ['ACTIVE', 'LIVE', 'OPEN', 'ONGOING', 'RUNNING', 'SCHEDULED'];
+
+                    $targetStatus = $isUpcoming ? 'SCHEDULED' : 'ACTIVE';
+
+                    if ($statusEnumClass !== null && is_subclass_of($statusEnumClass, \BackedEnum::class)) {
+                        $caseMap = [];
+                        foreach ($statusEnumClass::cases() as $case) {
+                            $caseMap[strtoupper((string) $case->value)] = $case;
+                        }
+
+                        foreach ($preferredStatuses as $candidate) {
+                            if (isset($caseMap[$candidate])) {
+                                $targetStatus = $caseMap[$candidate];
+                                break;
+                            }
+                        }
+                    }
+
+                    $auction->status = $targetStatus;
+                    $auction->save();
+                }
+            }
+        }
 
         return redirect()->route('admin.moderation.products.index')
             ->with('success', "Đã duyệt và xuất bản sản phẩm '{$product->title}' thành công.");

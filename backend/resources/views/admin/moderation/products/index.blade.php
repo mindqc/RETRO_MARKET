@@ -20,9 +20,31 @@
         </div>
     </div>
 
+    <!-- Tab phân loại kiểm duyệt -->
+    @php
+        $baseTabQuery = collect($filters ?? [])->except(['tab', 'listing_type'])->filter(fn ($value) => $value !== null && $value !== '')->all();
+    @endphp
+    <div class="flex flex-wrap items-center gap-2">
+        <a href="{{ route('admin.moderation.products.index', $baseTabQuery) }}"
+           class="inline-flex items-center px-4 py-2 text-sm font-semibold rounded-lg border transition-colors {{ ($activeTab ?? 'all') === 'all' ? 'bg-[#148F68] border-[#148F68] text-white' : 'bg-white border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]' }}">
+            Tất cả
+        </a>
+        <a href="{{ route('admin.moderation.products.index', array_merge($baseTabQuery, ['tab' => 'buy_now'])) }}"
+           class="inline-flex items-center px-4 py-2 text-sm font-semibold rounded-lg border transition-colors {{ ($activeTab ?? 'all') === 'buy_now' ? 'bg-[#148F68] border-[#148F68] text-white' : 'bg-white border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]' }}">
+            Kiểm duyệt Mua ngay ({{ $buyNowCount ?? 0 }})
+        </a>
+        <a href="{{ route('admin.moderation.products.index', array_merge($baseTabQuery, ['tab' => 'auction'])) }}"
+           class="inline-flex items-center px-4 py-2 text-sm font-semibold rounded-lg border transition-colors {{ ($activeTab ?? 'all') === 'auction' ? 'bg-[#148F68] border-[#148F68] text-white' : 'bg-white border-[#E2E8F0] text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]' }}">
+            Kiểm duyệt Đấu giá ({{ $auctionCount ?? 0 }})
+        </a>
+    </div>
+
     <!-- Filter & Search Toolbar -->
     <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
         <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+            @if (($activeTab ?? 'all') !== 'all')
+                <input type="hidden" name="tab" value="{{ $activeTab }}">
+            @endif
             <div class="lg:col-span-2">
                 <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
                 <input type="text"
@@ -35,10 +57,13 @@
 
             <div>
                 <label for="listing_type" class="block text-xs font-medium text-[#64748B] mb-1">Hình thức bán</label>
-                <select name="listing_type" id="listing_type" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                <select name="listing_type"
+                        id="listing_type"
+                        {{ ($activeTab ?? 'all') !== 'all' ? 'disabled' : '' }}
+                        class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] {{ ($activeTab ?? 'all') !== 'all' ? 'bg-[#F8FAFC] text-[#64748B] cursor-not-allowed' : 'bg-white text-[#0F172A]' }} focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
                     <option value="">Tất cả</option>
-                    <option value="FIXED_PRICE" {{ ($filters['listing_type'] ?? '') === 'FIXED_PRICE' ? 'selected' : '' }}>Giá cố định</option>
-                    <option value="AUCTION" {{ ($filters['listing_type'] ?? '') === 'AUCTION' ? 'selected' : '' }}>Đấu giá</option>
+                    <option value="FIXED_PRICE" {{ (($activeTab ?? 'all') === 'buy_now' || (($activeTab ?? 'all') === 'all' && ($filters['listing_type'] ?? '') === 'FIXED_PRICE')) ? 'selected' : '' }}>Giá cố định</option>
+                    <option value="AUCTION" {{ (($activeTab ?? 'all') === 'auction' || (($activeTab ?? 'all') === 'all' && ($filters['listing_type'] ?? '') === 'AUCTION')) ? 'selected' : '' }}>Đấu giá</option>
                 </select>
             </div>
 

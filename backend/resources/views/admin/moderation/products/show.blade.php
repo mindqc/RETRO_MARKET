@@ -159,7 +159,7 @@
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
                     <!-- Approve Form -->
-                    <form method="POST" action="{{ route('admin.moderation.products.approve', $product->id) }}" class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3.5">
+                    <form id="approve-product-form" method="POST" action="{{ route('admin.moderation.products.approve', $product->id) }}" class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3.5">
                         @csrf
                         <div class="font-bold text-sm text-[#0F7655]">Duyệt đăng bán</div>
 
@@ -176,8 +176,46 @@
                             <input type="text" name="reason" id="approve_reason" placeholder="Đạt yêu cầu hiển thị..." class="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
                         </div>
 
-                        <button type="submit" class="w-full py-2.5 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer">
-                            Duyệt sản phẩm
+                        @php
+                            $moderationCriteria = [
+                                'real_photos' => 'Ảnh thật, rõ nét, không dùng ảnh mạng.',
+                                'matched_details' => 'Mô tả, phân loại và độ mới (%) khớp với ảnh.',
+                                'authentic_item' => 'Không phải hàng giả, hàng nhái hoặc hàng cấm.',
+                            ];
+
+                            if ($product->listing_type === 'AUCTION') {
+                                $moderationCriteria['reasonable_auction_pricing'] = 'Giá khởi điểm & bước giá hợp lý.';
+                                $moderationCriteria['valid_auction_duration'] = 'Thời gian phiên đấu giá hợp lệ.';
+                            } else {
+                                $moderationCriteria['reasonable_price'] = 'Giá bán niêm yết hợp lý.';
+                            }
+                        @endphp
+
+                        <div class="p-3.5 rounded-lg border border-[#E2E8F0] bg-white space-y-2.5">
+                            <div class="text-xs font-bold text-[#0F172A]">
+                                Tiêu chuẩn kiểm duyệt bắt buộc
+                            </div>
+                            <div class="space-y-2">
+                                @foreach ($moderationCriteria as $criterionKey => $criterionLabel)
+                                    <label class="flex items-start gap-2.5 text-xs text-[#0F172A] cursor-pointer select-none leading-snug">
+                                        <input type="checkbox"
+                                               name="criteria_checked[]"
+                                               value="{{ $criterionKey }}"
+                                               class="moderation-criterion-checkbox mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#148F68] focus:ring-[#148F68]">
+                                        <span>{{ $criterionLabel }}</span>
+                                    </label>
+                                @endforeach
+                            </div>
+                            @error('criteria_checked')
+                                <p class="text-xs text-rose-600 font-medium">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        <button type="submit"
+                                id="approve-submit-btn"
+                                disabled
+                                class="w-full py-2.5 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[#148F68]">
+                            Duyệt đăng bán
                         </button>
                     </form>
 
@@ -207,4 +245,27 @@
         </div>
     </div>
 </div>
+
+<script>
+    (function () {
+        const form = document.getElementById('approve-product-form');
+        const submitBtn = document.getElementById('approve-submit-btn');
+        if (!form || !submitBtn) {
+            return;
+        }
+
+        const checkboxes = Array.from(form.querySelectorAll('.moderation-criterion-checkbox'));
+
+        const updateSubmitState = () => {
+            const allChecked = checkboxes.length > 0 && checkboxes.every((checkbox) => checkbox.checked);
+            submitBtn.disabled = !allChecked;
+        };
+
+        checkboxes.forEach((checkbox) => {
+            checkbox.addEventListener('change', updateSubmitState);
+        });
+
+        updateSubmitState();
+    })();
+</script>
 @endsection
