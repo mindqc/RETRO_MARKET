@@ -23,19 +23,19 @@ class UpdateStaffAndDisputeDemoSeeder extends Seeder
             [
                 'display_name' => 'Độ Mixi',
                 'email' => 'domixi@izithrift.vn',
-                'role' => $this->resolveUserRole(['admin', 'moderator', 'support']),
+                'role' => $this->resolveUserRole(['ADMIN', 'MODERATOR']),
                 'phone' => '0901234501',
             ],
             [
                 'display_name' => 'Tú Sena',
                 'email' => 'tusena@izithrift.vn',
-                'role' => $this->resolveUserRole(['moderator', 'support', 'admin']),
+                'role' => $this->resolveUserRole(['MODERATOR', 'ADMIN']),
                 'phone' => '0901234502',
             ],
             [
                 'display_name' => 'Minh TK',
                 'email' => 'minhtk@izithrift.vn',
-                'role' => $this->resolveUserRole(['support', 'moderator', 'admin']),
+                'role' => $this->resolveUserRole(['MODERATOR', 'ADMIN']),
                 'phone' => '0901234503',
             ],
         ];
@@ -47,7 +47,7 @@ class UpdateStaffAndDisputeDemoSeeder extends Seeder
                 'display_name' => $spec['display_name'],
                 'name' => $spec['display_name'],
                 'full_name' => $spec['display_name'],
-                'password' => Hash::make('12345678'),
+                'password_hash' => Hash::make('12345678'),
                 'role' => $spec['role'],
                 'status' => $activeStatus,
                 'phone' => $spec['phone'],
@@ -92,7 +92,7 @@ class UpdateStaffAndDisputeDemoSeeder extends Seeder
         $disputeColumns = Schema::getColumnListing($disputeTable);
 
         $disputeUpdates = [];
-        foreach (['description', 'buyer_statement', 'buyer_reason', 'reason_detail', 'reason_description', 'details'] as $descColumn) {
+        foreach (['buyer_description', 'description', 'buyer_statement', 'buyer_reason', 'reason_detail', 'reason_description', 'details'] as $descColumn) {
             if (in_array($descColumn, $disputeColumns, true)) {
                 $disputeUpdates[$descColumn] = $buyerStatement;
             }
