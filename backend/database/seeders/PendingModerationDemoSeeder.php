@@ -117,6 +117,9 @@ class PendingModerationDemoSeeder extends Seeder
         $hasAuctionsTable = Schema::hasTable('auctions');
         $auctionColumns = $hasAuctionsTable ? Schema::getColumnListing('auctions') : [];
         $pendingAuctionStatus = $this->resolvePendingAuctionStatus();
+        $sessionId = Schema::hasTable('auction_sessions')
+            ? DB::table('auction_sessions')->orderBy('id')->value('id')
+            : null;
 
         foreach ($productsData as $pd) {
             $product = Product::firstOrCreate(
@@ -157,10 +160,17 @@ class PendingModerationDemoSeeder extends Seeder
             );
 
             if ($pd['type'] === 'AUCTION' && $hasAuctionsTable) {
+                if (in_array('session_id', $auctionColumns, true) && $sessionId === null) {
+                    $this->command?->warn('Thiếu dữ liệu phiên đấu giá trong bảng auction_sessions.');
+
+                    continue;
+                }
+
                 $startsAt = now('Asia/Ho_Chi_Minh')->addHour();
                 $endsAt = now('Asia/Ho_Chi_Minh')->addDays(3);
 
                 $candidateAuctionData = [
+                    'session_id' => $sessionId,
                     'seller_id' => $seller->id,
                     'auction_code' => $pd['auction_code'],
                     'code' => $pd['auction_code'],
