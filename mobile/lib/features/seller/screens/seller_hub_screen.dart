@@ -160,8 +160,9 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen>
           children: [
             Expanded(
               child: ElevatedButton.icon(
-                onPressed: () =>
-                    _navigateAndRefresh(AppRoutes.sellerCreateListing),
+                onPressed: () => _navigateAndRefresh(
+                  AppRoutes.sellerCreateListingPath(tab: 'buy_now'),
+                ),
                 icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
                 label: const Text(
                   'Đăng bán đồ',
@@ -180,8 +181,9 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen>
             Expanded(
               child: OutlinedButton.icon(
                 key: const Key('btn_create_new_auction'),
-                onPressed: () =>
-                    _navigateAndRefresh(AppRoutes.sellerCreateAuction),
+                onPressed: () => _navigateAndRefresh(
+                  AppRoutes.sellerCreateListingPath(tab: 'auction'),
+                ),
                 icon: const Icon(Icons.gavel_rounded, size: 18),
                 label: const Text(
                   'Tạo đấu giá',

@@ -91,7 +91,9 @@ class _SellActionBottomSheetContent extends StatelessWidget {
               badgeColor: AppColors.pineDeep,
               onTap: () {
                 Navigator.of(context).pop();
-                context.push(AppRoutes.sellerCreateListing);
+                context.push(
+                  AppRoutes.sellerCreateListingPath(tab: 'buy_now'),
+                );
               },
             ),
             const SizedBox(height: 12),
@@ -106,7 +108,9 @@ class _SellActionBottomSheetContent extends StatelessWidget {
               badgeColor: AppColors.ctaTerracotta,
               onTap: () {
                 Navigator.of(context).pop();
-                context.push(AppRoutes.sellerCreateAuction);
+                context.push(
+                  AppRoutes.sellerCreateListingPath(tab: 'auction'),
+                );
               },
             ),
             const SizedBox(height: 14),

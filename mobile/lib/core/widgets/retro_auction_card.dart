@@ -31,6 +31,7 @@ class RetroAuctionCard extends StatelessWidget {
   final bool showCtaButton;
   final bool compactCarousel;
   final bool showAuctionTypeBadge;
+  final bool isSpotlight;
   final VoidCallback? onTap;
 
   const RetroAuctionCard({
@@ -51,6 +52,7 @@ class RetroAuctionCard extends StatelessWidget {
     this.showCtaButton = true,
     this.compactCarousel = false,
     this.showAuctionTypeBadge = false,
+    this.isSpotlight = false,
     this.onTap,
   });
 
@@ -128,8 +130,12 @@ class RetroAuctionCard extends StatelessWidget {
             color: footerTint,
             borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
             border: Border.all(
-              color: cardBorderColor,
-              width: isEndingSoon ? 1.4 : DesignTokens.borderThin,
+              color: isSpotlight && !isEndingSoon
+                  ? const Color(0xFFF97316)
+                  : cardBorderColor,
+              width: (isEndingSoon || isSpotlight)
+                  ? 1.4
+                  : DesignTokens.borderThin,
             ),
             boxShadow: DesignTokens.cardElevation,
           ),
@@ -176,31 +182,48 @@ class RetroAuctionCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        // Top-left state pill (Ending Soon / Upcoming / Live / Completed)
+                        // Top-left spotlight & state badges
                         Positioned(
                           top: 6,
                           left: 6,
-                          child: isEndingSoon
-                              ? Container(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (isSpotlight) ...[
+                                Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 7.5,
                                     vertical: 3,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: AppColors.priceCrimson,
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        Color(0xFFFF6B00),
+                                        Color(0xFFDC2626),
+                                      ],
+                                    ),
                                     borderRadius: DesignTokens.borderRadiusFull,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: const Color(0xFFDC2626)
+                                            .withValues(alpha: 0.35),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
                                   ),
                                   child: const Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        Icons.bolt_rounded,
-                                        size: 11,
-                                        color: AppColors.creamBadgeBg,
+                                        Icons.local_fire_department,
+                                        size: 12,
+                                        color: Colors.white,
                                       ),
-                                      SizedBox(width: 2),
+                                      SizedBox(width: 2.5),
                                       Text(
-                                        'Sắp kết thúc',
+                                        'Tâm điểm',
                                         style: TextStyle(
                                           fontFamily: AppTypography.fontBody,
                                           color: Colors.white,
@@ -210,48 +233,86 @@ class RetroAuctionCard extends StatelessWidget {
                                       ),
                                     ],
                                   ),
-                                )
-                              : isScheduled
+                                ),
+                                const SizedBox(height: 4),
+                              ],
+                              isEndingSoon
                                   ? Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 7.5,
                                         vertical: 3,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: AppColors.creamBadgeBg,
+                                        color: AppColors.priceCrimson,
                                         borderRadius:
                                             DesignTokens.borderRadiusFull,
-                                        border: Border.all(
-                                          color: AppColors.starGold,
-                                          width: 0.9,
-                                        ),
                                       ),
                                       child: const Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
-                                            Icons.schedule_rounded,
-                                            size: 10.5,
-                                            color: AppColors.creamBadgeText,
+                                            Icons.bolt_rounded,
+                                            size: 11,
+                                            color: AppColors.creamBadgeBg,
                                           ),
-                                          SizedBox(width: 3),
+                                          SizedBox(width: 2),
                                           Text(
-                                            'Sắp mở phiên',
+                                            'Sắp kết thúc',
                                             style: TextStyle(
                                               fontFamily:
                                                   AppTypography.fontBody,
-                                              color: AppColors.creamBadgeText,
-                                              fontSize: 9.6,
+                                              color: Colors.white,
+                                              fontSize: 9.8,
                                               fontWeight: FontWeight.w800,
                                             ),
                                           ),
                                         ],
                                       ),
                                     )
-                                  : StatusPillBadge(
-                                      status: status,
-                                      isCompact: true,
-                                    ),
+                                  : isScheduled
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7.5,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.creamBadgeBg,
+                                            borderRadius:
+                                                DesignTokens.borderRadiusFull,
+                                            border: Border.all(
+                                              color: AppColors.starGold,
+                                              width: 0.9,
+                                            ),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.schedule_rounded,
+                                                size: 10.5,
+                                                color: AppColors.creamBadgeText,
+                                              ),
+                                              SizedBox(width: 3),
+                                              Text(
+                                                'Sắp mở phiên',
+                                                style: TextStyle(
+                                                  fontFamily:
+                                                      AppTypography.fontBody,
+                                                  color:
+                                                      AppColors.creamBadgeText,
+                                                  fontSize: 9.6,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : StatusPillBadge(
+                                          status: status,
+                                          isCompact: true,
+                                        ),
+                            ],
+                          ),
                         ),
                         if (showAuctionTypeBadge)
                           Positioned(

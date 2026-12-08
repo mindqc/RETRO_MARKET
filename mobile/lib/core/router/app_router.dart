@@ -44,7 +44,6 @@ import '../../features/orders/screens/submit_counter_evidence_screen.dart';
 import '../../features/auctions/screens/scheduled_auction_hub_screen.dart';
 import '../../features/auctions/screens/my_auctions_screen.dart';
 import '../../features/auctions/screens/live_bidding_room_screen.dart';
-import '../../features/auctions/screens/create_auction_screen.dart';
 import '../../features/engagement/models/chat_context_card_model.dart';
 import '../../features/engagement/screens/conversation_inbox_screen.dart';
 import '../../features/engagement/screens/chat_room_screen.dart';
@@ -193,11 +192,10 @@ class AppRouter {
       ),
       GoRoute(
         path: AppRoutes.sellerCreateListing,
-        builder: (context, state) => const CreateListingScreen(),
-      ),
-      GoRoute(
-        path: AppRoutes.sellerCreateAuction,
-        builder: (context, state) => const CreateAuctionScreen(),
+        builder: (context, state) {
+          final tab = state.uri.queryParameters['tab'] ?? 'buy_now';
+          return CreateListingScreen(initialTab: tab);
+        },
       ),
       GoRoute(
         path: AppRoutes.sellerEditListing,

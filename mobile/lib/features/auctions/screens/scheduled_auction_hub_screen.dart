@@ -7,7 +7,6 @@ import '../../../core/services/server_time_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
-import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
 import '../../../core/widgets/retro_auction_card.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
@@ -17,8 +16,8 @@ import '../models/auction_card_model.dart';
 import '../viewmodels/auction_hub_view_model.dart';
 
 /// Screen M-AC-01: Scheduled Auction Hub (Auctions Tab)
-/// Displays rich Ongoing, Ending Soon, Upcoming, Completed, and grouped All sections,
-/// plus a flagship interactive live auction spotlight card.
+/// Displays rich Ongoing, Ending Soon, Upcoming, Completed, and grouped All sections
+/// with a spotlight flame badge on the top active auction card.
 class ScheduledAuctionHubScreen extends ConsumerStatefulWidget {
   const ScheduledAuctionHubScreen({super.key});
 
@@ -134,19 +133,21 @@ class _ScheduledAuctionHubScreenState
                       const SizedBox(width: 8),
                       TextButton.icon(
                         onPressed: () {
+                          final createAuctionRoute =
+                              AppRoutes.sellerCreateListingPath(tab: 'auction');
                           final allowed = requireAuthOrPrompt(
                             context,
                             ref,
                             featureTitle: 'Đăng nhập để tạo phiên đấu giá',
                             description:
                                 'Đăng món đồ vintage hiếm lên sàn đấu giá và tự chọn giá khởi điểm.',
-                            intendedTarget: const PendingNavigationTarget(
-                              route: AppRoutes.sellerCreateAuction,
+                            intendedTarget: PendingNavigationTarget(
+                              route: createAuctionRoute,
                             ),
                             icon: Icons.add_circle_outline_rounded,
                           );
                           if (allowed) {
-                            context.push(AppRoutes.sellerCreateAuction);
+                            context.push(createAuctionRoute);
                           }
                         },
                         icon: const Icon(
@@ -282,33 +283,22 @@ class _ScheduledAuctionHubScreenState
       );
     }
 
-    final spotlight = vm.items.firstWhere(
-      (a) => a.isLive,
-      orElse: () => vm.items.first,
-    );
+    final spotlightId = _resolveSpotlightAuctionId(vm.items, vm.currentTab);
 
     if (vm.currentTab == 'all') {
-      return _buildGroupedAllView(vm, spotlight);
+      return _buildGroupedAllView(vm, spotlightId);
     }
-
-    final showSpotlight =
-        vm.currentTab != 'completed' && !spotlight.isCompleted;
 
     return CustomScrollView(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        if (showSpotlight)
-          SliverToBoxAdapter(
-            child: _buildFlagshipSpotlightBanner(
-              context,
-              spotlight,
-              vm.items.length,
-            ),
-          ),
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-          sliver: _buildAuctionGridSliver(vm.items),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          sliver: _buildAuctionGridSliver(
+            vm.items,
+            spotlightId: spotlightId,
+          ),
         ),
         if (vm.isLoadingMore)
           const SliverToBoxAdapter(
@@ -326,11 +316,50 @@ class _ScheduledAuctionHubScreenState
     );
   }
 
+  /// Picks the spotlight auction ID (most active live session by bid count,
+  /// or top upcoming session when browsing upcoming listings).
+  int? _resolveSpotlightAuctionId(
+    List<AuctionCardModel> items,
+    String currentTab,
+  ) {
+    if (items.isEmpty || currentTab == 'completed') {
+      return null;
+    }
+
+    final liveItems = items.where((a) => a.isLive).toList();
+    if (liveItems.isNotEmpty) {
+      AuctionCardModel top = liveItems.first;
+      for (final candidate in liveItems.skip(1)) {
+        if (candidate.bidCount > top.bidCount ||
+            (candidate.bidCount == top.bidCount &&
+                candidate.watchCount > top.watchCount)) {
+          top = candidate;
+        }
+      }
+      return top.id;
+    }
+
+    final activeItems = items.where((a) => !a.isCompleted).toList();
+    if (activeItems.isEmpty) {
+      return null;
+    }
+
+    AuctionCardModel top = activeItems.first;
+    for (final candidate in activeItems.skip(1)) {
+      if (candidate.watchCount > top.watchCount ||
+          (candidate.watchCount == top.watchCount &&
+              candidate.bidCount > top.bidCount)) {
+        top = candidate;
+      }
+    }
+    return top.id;
+  }
+
   /// Renders the '✨ Tất cả' tab with visually separated Ending Soon, Ongoing,
   /// Upcoming, and Completed sections so all states are easy to explore.
   Widget _buildGroupedAllView(
     AuctionHubViewModel vm,
-    AuctionCardModel spotlight,
+    int? spotlightId,
   ) {
     final now = ServerTimeService.instance.now();
     final endingSoon = <AuctionCardModel>[];
@@ -357,14 +386,6 @@ class _ScheduledAuctionHubScreenState
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
-        if (!spotlight.isCompleted)
-          SliverToBoxAdapter(
-            child: _buildFlagshipSpotlightBanner(
-              context,
-              spotlight,
-              vm.items.length,
-            ),
-          ),
         if (endingSoon.isNotEmpty) ...[
           _buildGroupHeaderSliver(
             title: 'Sắp kết thúc',
@@ -375,7 +396,10 @@ class _ScheduledAuctionHubScreenState
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            sliver: _buildAuctionGridSliver(endingSoon),
+            sliver: _buildAuctionGridSliver(
+              endingSoon,
+              spotlightId: spotlightId,
+            ),
           ),
         ],
         if (ongoing.isNotEmpty) ...[
@@ -388,7 +412,10 @@ class _ScheduledAuctionHubScreenState
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            sliver: _buildAuctionGridSliver(ongoing),
+            sliver: _buildAuctionGridSliver(
+              ongoing,
+              spotlightId: spotlightId,
+            ),
           ),
         ],
         if (upcoming.isNotEmpty) ...[
@@ -401,7 +428,10 @@ class _ScheduledAuctionHubScreenState
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            sliver: _buildAuctionGridSliver(upcoming),
+            sliver: _buildAuctionGridSliver(
+              upcoming,
+              spotlightId: spotlightId,
+            ),
           ),
         ],
         if (completed.isNotEmpty) ...[
@@ -494,137 +524,10 @@ class _ScheduledAuctionHubScreenState
     );
   }
 
-  Widget _buildFlagshipSpotlightBanner(
-    BuildContext context,
-    AuctionCardModel spotlight,
-    int totalCount,
-  ) {
-    final countdownTarget =
-        spotlight.isScheduled && spotlight.auctionStartsAt != null
-            ? spotlight.auctionStartsAt!
-            : spotlight.auctionEndsAt;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-      child: GestureDetector(
-        onTap: () => _openAuctionRoom(context, spotlight.id),
-        child: RetroPineSpotlightContainer(
-          padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.ctaTerracotta,
-                      borderRadius: DesignTokens.borderRadiusFull,
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.local_fire_department_rounded,
-                          size: 11,
-                          color: Colors.white,
-                        ),
-                        SizedBox(width: 3),
-                        Text(
-                          'PHIÊN TÂM ĐIỂM',
-                          style: TextStyle(
-                            fontFamily: AppTypography.fontBody,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                            letterSpacing: 0.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '$totalCount phiên đang mở • Anti-Sniping +2p',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.78),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  RetroSegmentedCountdown(
-                    endsAt: countdownTarget,
-                    customClock: () => ServerTimeService.instance.now(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          spotlight.productTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.headingSmall.copyWith(
-                            color: Colors.white,
-                            fontSize: 15,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Giá hiện tại: ${VndFormatter.format(spotlight.currentHighestBid)} • ${spotlight.bidCount} lượt trả',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.starGold,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: DesignTokens.borderRadiusFull,
-                    ),
-                    child: const Text(
-                      'Vào đấu giá →',
-                      style: TextStyle(
-                        fontFamily: AppTypography.fontBody,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.pineDeep,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  SliverGrid _buildAuctionGridSliver(List<AuctionCardModel> cards) {
+  SliverGrid _buildAuctionGridSliver(
+    List<AuctionCardModel> cards, {
+    int? spotlightId,
+  }) {
     return SliverGrid(
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
@@ -635,6 +538,7 @@ class _ScheduledAuctionHubScreenState
       delegate: SliverChildBuilderDelegate(
         (context, index) {
           final card = cards[index];
+          final isSpotlight = spotlightId != null && card.id == spotlightId;
           return Stack(
             children: [
               RetroAuctionCard(
@@ -651,6 +555,7 @@ class _ScheduledAuctionHubScreenState
                 status: card.listDisplayStatus,
                 extendedCount: card.extendedCount,
                 isOwner: card.isOwner,
+                isSpotlight: isSpotlight,
                 onTap: () => _openAuctionRoom(context, card.id),
               ),
               Positioned(

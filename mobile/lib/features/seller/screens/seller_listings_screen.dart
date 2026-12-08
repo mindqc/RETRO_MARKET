@@ -112,7 +112,9 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
         actions: [
           TextButton.icon(
             onPressed: () async {
-              await context.push(AppRoutes.sellerCreateAuction);
+              await context.push(
+                AppRoutes.sellerCreateListingPath(tab: 'auction'),
+              );
               if (mounted) {
                 ref
                     .read(sellerListingsViewModelProvider)

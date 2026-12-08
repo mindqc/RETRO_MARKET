@@ -169,7 +169,7 @@ class _EditResubmitListingScreenState
   }
 
   InputDecoration _editorialInputDecoration({
-    required String labelText,
+    String? labelText,
     String? hintText,
     String? helperText,
     String? errorText,
@@ -187,6 +187,10 @@ class _EditResubmitListingScreenState
       alignLabelWithHint: alignLabelWithHint,
       filled: true,
       fillColor: AppColors.surfaceWarm,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      hintStyle: AppTypography.bodySmall.copyWith(
+        color: AppColors.textMuted,
+      ),
       border: OutlineInputBorder(
         borderRadius: DesignTokens.borderRadiusMd,
         borderSide: const BorderSide(color: AppColors.borderWarm),
@@ -198,6 +202,100 @@ class _EditResubmitListingScreenState
       focusedBorder: OutlineInputBorder(
         borderRadius: DesignTokens.borderRadiusMd,
         borderSide: const BorderSide(color: AppColors.pineDeep, width: 1.5),
+      ),
+    );
+  }
+
+  Widget _buildLabeledField({
+    required String label,
+    required Widget child,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF1E293B),
+            height: 1.3,
+          ),
+        ),
+        const SizedBox(height: 6),
+        child,
+      ],
+    );
+  }
+
+  Widget _buildPhotoGuidanceBox() {
+    const items = [
+      'Ảnh toàn cảnh mặt trước và mặt sau sản phẩm.',
+      'Ảnh cận cảnh tem, nhãn mác hoặc chi tiết nhận diện.',
+      'Ảnh chụp rõ vết xước/khuyết điểm (nếu có).',
+      'Ảnh định danh chụp sản phẩm cùng mảnh giấy ghi tên shop và ngày đăng.',
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: DesignTokens.borderRadiusMd,
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.photo_camera_outlined,
+                size: 16,
+                color: Color(0xFF065F46),
+              ),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '4 ảnh cần có để bài được duyệt nhanh:',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1E293B),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (int i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 5),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 5),
+                  child: Icon(
+                    Icons.circle,
+                    size: 5,
+                    color: Color(0xFF148F68),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    items[i],
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF475569),
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -391,6 +489,8 @@ class _EditResubmitListingScreenState
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          _buildPhotoGuidanceBox(),
           const SizedBox(height: 12),
           SizedBox(
             height: 92,
@@ -670,170 +770,193 @@ class _EditResubmitListingScreenState
           const SizedBox(height: 14),
 
           // Title
-          TextFormField(
-            controller: _titleController,
-            decoration: _editorialInputDecoration(labelText: 'Tên sản phẩm *'),
-            validator: (v) {
-              if (v == null || v.trim().length < 5) {
-                return 'Tên phải >= 5 ký tự';
-              }
-              return null;
-            },
-            onChanged: (v) => vm.title = v.trim(),
+          _buildLabeledField(
+            label: 'Tên sản phẩm *',
+            child: TextFormField(
+              controller: _titleController,
+              decoration: _editorialInputDecoration(
+                hintText: 'VD: Áo khoác da Bomber Vintage thập niên 90s',
+              ),
+              validator: (v) {
+                if (v == null || v.trim().length < 5) {
+                  return 'Tên phải >= 5 ký tự';
+                }
+                return null;
+              },
+              onChanged: (v) => vm.title = v.trim(),
+            ),
           ),
           const SizedBox(height: 14),
 
-          TextFormField(
-            controller: _descriptionController,
-            maxLines: 4,
-            maxLength: 5000,
-            decoration: _editorialInputDecoration(
-              labelText: 'Mô tả sản phẩm',
-              hintText: 'Chất liệu, kiểu dáng, nguồn gốc, cách phối...',
-              alignLabelWithHint: true,
+          _buildLabeledField(
+            label: 'Mô tả sản phẩm',
+            child: TextFormField(
+              controller: _descriptionController,
+              maxLines: 4,
+              maxLength: 5000,
+              decoration: _editorialInputDecoration(
+                hintText: 'Chất liệu, kiểu dáng, nguồn gốc, cách phối...',
+              ),
+              onChanged: (value) => vm.description = value,
             ),
-            onChanged: (value) => vm.description = value,
           ),
           const SizedBox(height: 12),
 
           // Category Dropdown
-          Builder(
-            builder: (context) {
-              final taxonomyVm = ref.watch(catalogSearchViewModelProvider);
-              final taxonomy = taxonomyVm.taxonomy;
-              final categories = taxonomy == null
-                  ? <CategoryModel>[]
-                  : _flattenCategories(taxonomy.categories);
-              final selectedCategoryId = vm.categoryId;
-              final hasSelectedCategory = categories.any(
-                (category) => category.id == selectedCategoryId,
-              );
-              return DropdownButtonFormField<int>(
-                value: hasSelectedCategory ? selectedCategoryId : null,
-                isExpanded: true,
-                decoration: _editorialInputDecoration(
-                  labelText: 'Danh mục *',
-                  prefixIcon: const Icon(Icons.category_outlined),
-                  helperText: taxonomyVm.isLoadingTaxonomy
-                      ? 'Đang tải danh mục...'
-                      : null,
-                  errorText: taxonomyVm.taxonomyError,
-                  suffixIcon: taxonomyVm.taxonomyError != null
-                      ? IconButton(
-                          icon: const Icon(Icons.refresh),
-                          tooltip: 'Tải lại danh mục',
-                          onPressed: () => _loadTaxonomy(forceRefresh: true),
-                        )
-                      : null,
-                ),
-                hint: Text(
-                  taxonomyVm.isLoadingTaxonomy
-                      ? 'Đang tải danh mục...'
-                      : 'Chọn danh mục sản phẩm',
-                ),
-                items: categories.map((category) {
-                  final parent = category.parentId == null
+          _buildLabeledField(
+            label: 'Danh mục *',
+            child: Builder(
+              builder: (context) {
+                final taxonomyVm = ref.watch(catalogSearchViewModelProvider);
+                final taxonomy = taxonomyVm.taxonomy;
+                final categories = taxonomy == null
+                    ? <CategoryModel>[]
+                    : _flattenCategories(taxonomy.categories);
+                final selectedCategoryId = vm.categoryId;
+                final hasSelectedCategory = categories.any(
+                  (category) => category.id == selectedCategoryId,
+                );
+                return DropdownButtonFormField<int>(
+                  value: hasSelectedCategory ? selectedCategoryId : null,
+                  isExpanded: true,
+                  decoration: _editorialInputDecoration(
+                    prefixIcon: const Icon(Icons.category_outlined),
+                    helperText: taxonomyVm.isLoadingTaxonomy
+                        ? 'Đang tải danh mục...'
+                        : null,
+                    errorText: taxonomyVm.taxonomyError,
+                    suffixIcon: taxonomyVm.taxonomyError != null
+                        ? IconButton(
+                            icon: const Icon(Icons.refresh),
+                            tooltip: 'Tải lại danh mục',
+                            onPressed: () => _loadTaxonomy(forceRefresh: true),
+                          )
+                        : null,
+                  ),
+                  hint: Text(
+                    taxonomyVm.isLoadingTaxonomy
+                        ? 'Đang tải danh mục...'
+                        : 'Chọn danh mục sản phẩm',
+                  ),
+                  items: categories.map((category) {
+                    final parent = category.parentId == null
+                        ? null
+                        : taxonomy?.categories
+                            .where((root) => root.id == category.parentId)
+                            .firstOrNull;
+                    return DropdownMenuItem<int>(
+                      value: category.id,
+                      child: Text(
+                        parent == null
+                            ? category.name
+                            : '${parent.name} › ${category.name}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: taxonomyVm.isLoadingTaxonomy ||
+                          (taxonomyVm.taxonomyError != null &&
+                              categories.isEmpty) ||
+                          categories.isEmpty
                       ? null
-                      : taxonomy?.categories
-                          .where((root) => root.id == category.parentId)
-                          .firstOrNull;
-                  return DropdownMenuItem<int>(
-                    value: category.id,
-                    child: Text(
-                      parent == null
-                          ? category.name
-                          : '${parent.name} › ${category.name}',
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  );
-                }).toList(),
-                onChanged: taxonomyVm.isLoadingTaxonomy ||
-                        (taxonomyVm.taxonomyError != null &&
-                            categories.isEmpty) ||
-                        categories.isEmpty
-                    ? null
-                    : (categoryId) {
-                        if (categoryId == null) return;
-                        final category = categories.firstWhere(
-                          (item) => item.id == categoryId,
-                        );
-                        vm.setCategory(category.id, category.name);
-                      },
-                validator: (value) {
-                  if (value == null) {
-                    return 'Vui lòng chọn danh mục sản phẩm';
-                  }
-                  return null;
-                },
-              );
-            },
+                      : (categoryId) {
+                          if (categoryId == null) return;
+                          final category = categories.firstWhere(
+                            (item) => item.id == categoryId,
+                          );
+                          vm.setCategory(category.id, category.name);
+                        },
+                  validator: (value) {
+                    if (value == null) {
+                      return 'Vui lòng chọn danh mục sản phẩm';
+                    }
+                    return null;
+                  },
+                );
+              },
+            ),
           ),
           const SizedBox(height: 14),
 
           // Brand
-          TextFormField(
-            controller: _brandController,
-            decoration: _editorialInputDecoration(labelText: 'Thương hiệu'),
-            onChanged: (v) => vm.brandName = v.trim(),
+          _buildLabeledField(
+            label: 'Thương hiệu',
+            child: TextFormField(
+              controller: _brandController,
+              decoration: _editorialInputDecoration(
+                hintText: 'VD: Levi\'s, Burberry, Harley Davidson...',
+              ),
+              onChanged: (v) => vm.brandName = v.trim(),
+            ),
           ),
           const SizedBox(height: 14),
 
           // Price & Quantity
           if (!isAuction) ...[
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   flex: 2,
-                  child: TextFormField(
-                    controller: _priceController,
-                    keyboardType: TextInputType.number,
-                    decoration: _editorialInputDecoration(
-                      labelText: 'Giá bán (VNĐ) *',
+                  child: _buildLabeledField(
+                    label: 'Giá bán (VNĐ) *',
+                    child: TextFormField(
+                      controller: _priceController,
+                      keyboardType: TextInputType.number,
+                      decoration: _editorialInputDecoration(
+                        hintText: 'VD: 350000',
+                      ),
+                      validator: (v) {
+                        final p = double.tryParse(v ?? '');
+                        if (p == null || p <= 0) return 'Giá phải > 0';
+                        return null;
+                      },
+                      onChanged: (v) => vm.price = double.tryParse(v) ?? 0.0,
                     ),
-                    validator: (v) {
-                      final p = double.tryParse(v ?? '');
-                      if (p == null || p <= 0) return 'Giá phải > 0';
-                      return null;
-                    },
-                    onChanged: (v) => vm.price = double.tryParse(v) ?? 0.0,
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   flex: 1,
-                  child: TextFormField(
-                    controller: _quantityController,
-                    keyboardType: TextInputType.number,
-                    decoration: _editorialInputDecoration(
-                      labelText: 'Số lượng *',
+                  child: _buildLabeledField(
+                    label: 'Số lượng *',
+                    child: TextFormField(
+                      controller: _quantityController,
+                      keyboardType: TextInputType.number,
+                      decoration: _editorialInputDecoration(
+                        hintText: '1',
+                      ),
+                      validator: (v) {
+                        final q = int.tryParse(v ?? '');
+                        if (q == null || q < 1) return '>= 1';
+                        return null;
+                      },
+                      onChanged: (v) => vm.quantity = int.tryParse(v) ?? 1,
                     ),
-                    validator: (v) {
-                      final q = int.tryParse(v ?? '');
-                      if (q == null || q < 1) return '>= 1';
-                      return null;
-                    },
-                    onChanged: (v) => vm.quantity = int.tryParse(v) ?? 1,
                   ),
                 ),
               ],
             ),
           ] else ...[
-            TextFormField(
-              controller: _startPriceController,
-              keyboardType: TextInputType.number,
-              decoration: _editorialInputDecoration(
-                labelText: 'Giá khởi điểm (VNĐ) *',
+            _buildLabeledField(
+              label: 'Giá khởi điểm (VNĐ) *',
+              child: TextFormField(
+                controller: _startPriceController,
+                keyboardType: TextInputType.number,
+                decoration: _editorialInputDecoration(
+                  hintText: 'VD: 100000',
+                ),
+                validator: (v) {
+                  final p = double.tryParse(v ?? '');
+                  if (p == null || p <= 0) return 'Giá KĐ > 0';
+                  return null;
+                },
+                onChanged: (v) {
+                  final p = double.tryParse(v) ?? 0.0;
+                  vm.startingPrice = p;
+                  vm.price = p;
+                },
               ),
-              validator: (v) {
-                final p = double.tryParse(v ?? '');
-                if (p == null || p <= 0) return 'Giá KĐ > 0';
-                return null;
-              },
-              onChanged: (v) {
-                final p = double.tryParse(v) ?? 0.0;
-                vm.startingPrice = p;
-                vm.price = p;
-              },
             ),
           ],
         ],
@@ -890,21 +1013,24 @@ class _EditResubmitListingScreenState
           const SizedBox(height: 16),
 
           // BR-PR-03: Mandatory Defect Info
-          TextFormField(
-            key: const Key('input_defect_info_edit'),
-            controller: _defectController,
-            maxLines: 3,
-            decoration: _editorialInputDecoration(
-              labelText: 'Mô tả khuyết điểm & độ sờn rách (Bắt buộc) *',
-              alignLabelWithHint: true,
+          _buildLabeledField(
+            label: 'Mô tả khuyết điểm & độ sờn rách (Bắt buộc) *',
+            child: TextFormField(
+              key: const Key('input_defect_info_edit'),
+              controller: _defectController,
+              maxLines: 3,
+              decoration: _editorialInputDecoration(
+                hintText:
+                    'VD: Có vết xước nhẹ ở cổ áo, khóa kéo hoạt động bình thường.',
+              ),
+              validator: (v) {
+                if (v == null || v.trim().length < 5) {
+                  return 'BR-PR-03: Mô tả khuyết điểm là bắt buộc (tối thiểu 5 ký tự).';
+                }
+                return null;
+              },
+              onChanged: (v) => vm.defectInfo = v.trim(),
             ),
-            validator: (v) {
-              if (v == null || v.trim().length < 5) {
-                return 'BR-PR-03: Mô tả khuyết điểm là bắt buộc (tối thiểu 5 ký tự).';
-              }
-              return null;
-            },
-            onChanged: (v) => vm.defectInfo = v.trim(),
           ),
         ],
       ),
@@ -916,7 +1042,7 @@ class _EditResubmitListingScreenState
     bool hasRejection,
   ) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
       decoration: const BoxDecoration(
         color: AppColors.surfaceCard,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -924,62 +1050,99 @@ class _EditResubmitListingScreenState
       ),
       child: SafeArea(
         top: false,
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: SizedBox(
-                height: 48,
-                child: OutlinedButton(
-                  onPressed: vm.isSubmitting
-                      ? null
-                      : () => _submitEditForm(vm, submitForReview: false),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.primaryVintageBrown,
-                    side: const BorderSide(color: AppColors.borderWarm),
-                    shape: const StadiumBorder(),
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: DesignTokens.borderRadiusMd,
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.verified_user_outlined,
+                    size: 16,
+                    color: Color(0xFF065F46),
                   ),
-                  child: const Text(
-                    'Lưu thay đổi',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Bài đăng sẽ được đội ngũ izithrift kiểm tra nhanh trước khi hiển thị công khai.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF065F46),
+                        height: 1.35,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: SizedBox(
-                height: 48,
-                child: ElevatedButton(
-                  key: const Key('btn_resubmit_action'),
-                  onPressed: vm.isSubmitting
-                      ? null
-                      : () => _submitEditForm(vm, submitForReview: true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: hasRejection
-                        ? AppColors.priceCrimson
-                        : AppColors.ctaTerracotta,
-                    foregroundColor: AppColors.textLight,
-                    elevation: 0,
-                    shape: const StadiumBorder(),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: OutlinedButton(
+                      onPressed: vm.isSubmitting
+                          ? null
+                          : () => _submitEditForm(vm, submitForReview: false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryVintageBrown,
+                        side: const BorderSide(color: AppColors.borderWarm),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text(
+                        'Lưu thay đổi',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
                   ),
-                  child: vm.isSubmitting
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : Text(
-                          hasRejection
-                              ? 'Gửi duyệt lại (Resubmit)'
-                              : 'Lưu & Gửi phê duyệt',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      key: const Key('btn_resubmit_action'),
+                      onPressed: vm.isSubmitting
+                          ? null
+                          : () => _submitEditForm(vm, submitForReview: true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: hasRejection
+                            ? AppColors.priceCrimson
+                            : AppColors.ctaTerracotta,
+                        foregroundColor: AppColors.textLight,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: vm.isSubmitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : Text(
+                              hasRejection
+                                  ? 'Gửi duyệt lại (Resubmit)'
+                                  : 'Lưu & Gửi phê duyệt',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
