@@ -230,7 +230,7 @@
     @endif
 
     <!-- 4 thẻ chức năng chính -->
-    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+    <div class="grid gap-5" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
         <!-- Thẻ 1 (Nổi bật, viền đỏ nhạt): Khôi phục dữ liệu mẫu của App -->
         <div class="bg-white rounded-2xl border border-red-200 ring-1 ring-red-100/80 p-6 shadow-xs flex flex-col justify-between">
             <div>
@@ -343,15 +343,15 @@
         </div>
 
         <!-- Thẻ 4: Gia hạn & Mở lại phiên đấu giá mẫu -->
-        <div class="bg-white rounded-2xl border border-orange-200/80 hover:border-orange-300 p-6 shadow-xs flex flex-col justify-between transition-colors">
+        <div class="bg-white rounded-2xl border p-6 shadow-xs flex flex-col justify-between transition-colors" style="border-color: #FED7AA;">
             <div>
                 <div class="flex items-center justify-between gap-3 mb-4">
-                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#EA580C] border border-orange-100">
+                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl border" style="background-color: #FFF7ED; color: #EA580C; border-color: #FED7AA;">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
                         </svg>
                     </span>
-                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-orange-50 text-[#9A3412] border border-orange-100">
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border" style="background-color: #FFF7ED; color: #9A3412; border-color: #FED7AA;">
                         Đấu giá mẫu
                     </span>
                 </div>
@@ -364,12 +364,15 @@
                 </p>
             </div>
 
-            <div class="pt-5 mt-6 border-t border-orange-100">
+            <div class="pt-5 mt-6 border-t" style="border-color: #FFEDD5;">
                 <form method="POST" action="{{ route('admin.dev-tools.reopen-auctions') }}">
                     @csrf
                     <button
                         type="submit"
-                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                        style="background-color: #EA580C; color: #FFFFFF;"
+                        onmouseover="this.style.backgroundColor='#C2410C'"
+                        onmouseout="this.style.backgroundColor='#EA580C'"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                     >
                         <span>Mở lại phiên đấu giá</span>
                     </button>
@@ -416,7 +419,10 @@
                                 {{ $trig->actor?->display_name ?? 'Quản trị viên' }}
                             </td>
                             <td class="py-4 px-6 whitespace-nowrap">
-                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : ($isReopenTask ? 'bg-orange-50 text-[#9A3412] border-orange-200' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]') }}">
+                                <span
+                                    class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : ($isReopenTask ? '' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]') }}"
+                                    @if($isReopenTask) style="background-color: #FFF7ED; color: #9A3412; border-color: #FED7AA;" @endif
+                                >
                                     {{ $taskLabel }}
                                 </span>
                             </td>

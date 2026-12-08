@@ -289,23 +289,41 @@ class DeveloperToolsController extends Controller
             $updatedProductsCount = 0;
 
             DB::transaction(function () use ($now, $endsAt, $auctionColumns, &$reopenedCount, &$updatedProductsCount): void {
-                $targetQuery = DB::table('auctions');
+                $hasProductId = in_array('product_id', $auctionColumns, true);
+                $hasStatus = in_array('status', $auctionColumns, true);
 
-                $expiredIds = (clone $targetQuery)
-                    ->where(function ($query) use ($now, $auctionColumns): void {
-                        if (in_array('status', $auctionColumns, true)) {
-                            $query->where('status', '!=', 'LIVE');
-                        }
-                        if (in_array('ends_at', $auctionColumns, true)) {
-                            $query->orWhere('ends_at', '<=', $now);
-                        }
-                    })
-                    ->pluck('id')
-                    ->all();
+                if ($hasProductId) {
+                    $activeByProduct = [];
+                    if ($hasStatus) {
+                        $activeByProduct = DB::table('auctions')
+                            ->selectRaw('product_id, MAX(id) as latest_id')
+                            ->whereNotNull('product_id')
+                            ->whereIn('status', ['LIVE', 'SCHEDULED'])
+                            ->groupBy('product_id')
+                            ->pluck('latest_id', 'product_id')
+                            ->all();
+                    }
 
-                $auctionIds = !empty($expiredIds)
-                    ? $expiredIds
-                    : DB::table('auctions')->pluck('id')->all();
+                    $activeProductIds = array_keys($activeByProduct);
+
+                    $inactiveLatestIds = DB::table('auctions')
+                        ->selectRaw('MAX(id) as latest_id')
+                        ->whereNotNull('product_id')
+                        ->when(!empty($activeProductIds), static function ($query) use ($activeProductIds): void {
+                            $query->whereNotIn('product_id', $activeProductIds);
+                        })
+                        ->groupBy('product_id')
+                        ->pluck('latest_id')
+                        ->all();
+
+                    $auctionIds = array_values(array_unique(array_map(
+                        static fn ($id): int => (int) $id,
+                        array_merge(array_values($activeByProduct), $inactiveLatestIds)
+                    )));
+                } else {
+                    $latestId = DB::table('auctions')->max('id');
+                    $auctionIds = $latestId ? [(int) $latestId] : [];
+                }
 
                 if (empty($auctionIds)) {
                     return;

@@ -12,7 +12,6 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
-import '../../../core/widgets/retro_product_card.dart';
 import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../../catalog/models/category_model.dart';
@@ -2152,25 +2151,116 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     );
   }
 
+  Widget _buildPreviewCoverMedia({
+    required _OrderedPhotoEntry? coverEntry,
+    required String title,
+  }) {
+    if (coverEntry == null) {
+      return Container(
+        color: const Color(0xFFF1F5F9),
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.image_not_supported_outlined,
+                size: 32,
+                color: Color(0xFF94A3B8),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'Chưa có ảnh sản phẩm',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (coverEntry.isLocal && coverEntry.file != null) {
+      return FutureBuilder<Uint8List>(
+        future: coverEntry.file!.readAsBytes(),
+        builder: (context, snapshot) {
+          if (snapshot.hasData) {
+            return Image.memory(
+              snapshot.data!,
+              width: double.infinity,
+              height: double.infinity,
+              fit: BoxFit.cover,
+            );
+          }
+          return Container(
+            color: const Color(0xFFF1F5F9),
+            child: Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: activeColor,
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    return RetroProductImage(
+      imageUrl: coverEntry.url ?? '',
+      title: title,
+      productId: 0,
+      fit: BoxFit.cover,
+    );
+  }
+
   void _showPreviewSheet(SellerProductFormViewModel vm) {
-    final previewTitle = _titleController.text.trim().isNotEmpty
-        ? _titleController.text.trim()
-        : 'Sản phẩm Vintage chưa đặt tên';
-    final previewPrice = vm.listingType == 'AUCTION'
+    final orderedPhotos = List<_OrderedPhotoEntry>.from(_syncOrderedPhotos(vm));
+    final titleText = _titleController.text.trim();
+    final descriptionText = _descriptionController.text.trim();
+    final locationText = _locationController.text.trim();
+    final isAuction = vm.listingType == 'AUCTION';
+    final previewPrice = isAuction
         ? (double.tryParse(_startPriceController.text.trim()) ?? 0)
         : (double.tryParse(_priceController.text.trim()) ?? 0);
-    final previewImage = vm.imageUrls.isNotEmpty
-        ? vm.imageUrls.first
-        : ProductImageResolver.fallbackAssetFor(
-            title: previewTitle,
-            categoryName: vm.categoryName,
-            id: 1,
-          );
 
-    showModalBottomSheet(
+    final bool isEmptyData = orderedPhotos.isEmpty &&
+        titleText.isEmpty &&
+        descriptionText.isEmpty &&
+        previewPrice <= 0;
+
+    final String categoryLabel = vm.categoryName.trim().isNotEmpty
+        ? vm.categoryName.trim()
+        : 'Chưa chọn danh mục';
+    final bool hasCategory = vm.categoryName.trim().isNotEmpty;
+
+    final String conditionLabel = _conditions
+            .where((c) => c.key == vm.condition)
+            .map((c) => c.label)
+            .firstOrNull ??
+        vm.condition;
+
+    final bool hasProductPhoto = orderedPhotos.isNotEmpty;
+    final bool hasTitle = titleText.isNotEmpty;
+    final bool hasPrice = previewPrice > 0;
+    final bool canConfirmSubmit = !vm.isSubmitting &&
+        vm.isLayer1VerificationComplete &&
+        hasProductPhoto &&
+        hasTitle &&
+        hasPrice;
+
+    final missingItems = <String>[
+      if (!hasProductPhoto) 'ảnh sản phẩm',
+      if (!hasTitle) 'tên sản phẩm',
+      if (!hasPrice) isAuction ? 'giá khởi điểm' : 'giá bán',
+      if (!vm.isLayer1VerificationComplete) 'ảnh xác thực & cam kết hàng thật',
+    ];
+
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.surfaceCard,
+      backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(DesignTokens.radius2xl),
@@ -2179,95 +2269,447 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       builder: (ctx) => SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _inputBorder,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
                     child: Text(
                       'Xem trước bài đăng của bạn',
-                      style: AppTypography.headingSmall.copyWith(fontSize: 17),
+                      style: AppTypography.headingSmall.copyWith(
+                        fontSize: 17,
+                        color: _textPrimary,
+                      ),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded),
+                    icon: const Icon(Icons.close_rounded, color: _textSecondary),
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.pop(ctx),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Center(
-                child: SizedBox(
-                  width: 210,
-                  height: 332,
-                  child: RetroProductCard(
-                    id: 999,
-                    title: previewTitle,
-                    price: previewPrice,
-                    primaryImageUrl: previewImage,
-                    condition: vm.condition,
-                    categoryName: vm.categoryName.isNotEmpty
-                        ? vm.categoryName
-                        : 'Vintage',
-                    distanceLabel: '0,5 km',
-                    showConditionPercent: true,
-                    sellerName: 'Tiệm của bạn',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.creamBadgeSoft,
-                  borderRadius: DesignTokens.borderRadiusMd,
-                  border: Border.all(color: AppColors.creamBadgeBorder),
-                ),
-                child: Row(
-                  children: [
-                    const StatusPillBadge(
-                      status: 'PENDING_REVIEW',
-                      isCompact: true,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Khi gửi, bài đăng sẽ chuyển vào hàng đợi duyệt của quản trị viên.',
-                        style: AppTypography.caption.copyWith(
-                          color: AppColors.creamBadgeText,
-                          fontWeight: FontWeight.w600,
+              if (isEmptyData) ...[
+                const SizedBox(height: 16),
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: activeLightBg,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.edit_note_rounded,
+                          size: 34,
+                          color: activeColor,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Bạn chưa điền dữ liệu',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: _textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'Hãy thêm ảnh hoặc nhập thông tin sản phẩm để xem trước giao diện hiển thị trên sàn.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: _textSecondary,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: activeColor,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text(
+                            'Quay lại điền thông tin',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: activeColor,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+              ] else ...[
+                const SizedBox(height: 10),
+                Center(
+                  child: Container(
+                    width: 248,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: _cardBorder),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x0F0F172A),
+                          blurRadius: 14,
+                          offset: Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ClipRRect(
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(15),
+                          ),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 196,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                _buildPreviewCoverMedia(
+                                  coverEntry: orderedPhotos.isNotEmpty
+                                      ? orderedPhotos.first
+                                      : null,
+                                  title: titleText,
+                                ),
+                                if (isAuction)
+                                  Positioned(
+                                    top: 10,
+                                    left: 10,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _auctionPrimary,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Text(
+                                        'Đấu giá',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                if (orderedPhotos.length > 1)
+                                  Positioned(
+                                    bottom: 8,
+                                    right: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.6),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '1/${orderedPhotos.length}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      categoryLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: hasCategory
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                        fontStyle: hasCategory
+                                            ? FontStyle.normal
+                                            : FontStyle.italic,
+                                        color: hasCategory
+                                            ? activeDarkText
+                                            : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: activeLightBg,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      conditionLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: activeDarkText,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                hasTitle
+                                    ? titleText
+                                    : 'Chưa nhập tên sản phẩm',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: hasTitle
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  fontStyle: hasTitle
+                                      ? FontStyle.normal
+                                      : FontStyle.italic,
+                                  color: hasTitle
+                                      ? _textPrimary
+                                      : const Color(0xFF94A3B8),
+                                  height: 1.3,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (isAuction)
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _auctionLightBg,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: _auctionSoftBorder,
+                                        ),
+                                      ),
+                                      child: const Text(
+                                        'Đấu giá',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: _auctionDarkText,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        hasPrice
+                                            ? 'Giá khởi điểm: ${VndFormatter.format(previewPrice)}'
+                                            : 'Chưa nhập giá khởi điểm',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: hasPrice
+                                              ? FontWeight.w800
+                                              : FontWeight.w500,
+                                          fontStyle: hasPrice
+                                              ? FontStyle.normal
+                                              : FontStyle.italic,
+                                          color: hasPrice
+                                              ? _auctionPrimary
+                                              : const Color(0xFF94A3B8),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              else
+                                Text(
+                                  hasPrice
+                                      ? VndFormatter.format(previewPrice)
+                                      : 'Chưa nhập giá',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: hasPrice
+                                        ? FontWeight.w800
+                                        : FontWeight.w500,
+                                    fontStyle: hasPrice
+                                        ? FontStyle.normal
+                                        : FontStyle.italic,
+                                    color: hasPrice
+                                        ? activeColor
+                                        : const Color(0xFF94A3B8),
+                                  ),
+                                ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.location_on_outlined,
+                                    size: 13,
+                                    color: _textSecondary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      locationText.isNotEmpty
+                                          ? locationText
+                                          : 'Chưa nhập khu vực bán',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontStyle: locationText.isNotEmpty
+                                            ? FontStyle.normal
+                                            : FontStyle.italic,
+                                        color: locationText.isNotEmpty
+                                            ? _textSecondary
+                                            : const Color(0xFF94A3B8),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _submitForm(vm, submitForReview: true);
-                  },
-                  child: const Text(
-                    'Xác nhận gửi phê duyệt',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: activeLightBg,
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    border: Border.all(color: _activeSoftBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      const StatusPillBadge(
+                        status: 'PENDING_REVIEW',
+                        isCompact: true,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Khi gửi, bài đăng sẽ chuyển vào hàng đợi duyệt của quản trị viên.',
+                          style: AppTypography.caption.copyWith(
+                            color: activeDarkText,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
+                const SizedBox(height: 12),
+                if (!canConfirmSubmit && missingItems.isNotEmpty) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          size: 14,
+                          color: AppColors.priceCrimson,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Còn thiếu ${missingItems.join(', ')} để gửi phê duyệt.',
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.priceCrimson,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: activeColor,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: _cardBorder,
+                      disabledForegroundColor: const Color(0xFF94A3B8),
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: canConfirmSubmit
+                        ? () {
+                            Navigator.pop(ctx);
+                            _submitForm(vm, submitForReview: true);
+                          }
+                        : null,
+                    child: const Text(
+                      'Xác nhận gửi phê duyệt',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
