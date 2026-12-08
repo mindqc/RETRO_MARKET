@@ -5,11 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\ProductCondition;
 use App\Enums\ProductStatus;
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductModerationLog;
 use App\Models\User;
+use App\Services\Governance\AuditLogService;
 use App\Services\Governance\ProductModerationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,7 +22,8 @@ use Illuminate\View\View;
 class ModerationController extends Controller
 {
     public function __construct(
-        protected ProductModerationService $moderationService
+        protected ProductModerationService $moderationService,
+        protected AuditLogService $auditLogService
     ) {}
 
     /**
@@ -248,16 +251,18 @@ class ModerationController extends Controller
             'criteria_checked.size' => 'Vui lòng xác nhận đầy đủ tất cả tiêu chuẩn kiểm duyệt bắt buộc trước khi duyệt.',
         ]);
 
-        /** @var \App\Models\User $user */
-        $user = Auth::guard('web')->user();
+        /** @var \App\Models\User|null $user */
+        $user = Auth::guard('web')->user() ?? $request->user();
 
         $previousStatus = $product->status instanceof \BackedEnum
             ? (string) $product->status->value
             : (string) $product->status;
+        $previousVerificationLevel = $product->verification_level;
         $verificationLevel = $validated['verification_level'] ?? 'MODERATOR_REVIEWED';
         $reason = trim((string) ($validated['reason'] ?? '')) ?: 'Sản phẩm đã được kiểm duyệt đạt chuẩn chất lượng.';
         $reviewedAt = now('Asia/Ho_Chi_Minh');
         $logCountBefore = ProductModerationLog::where('product_id', $product->id)->count();
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
         $this->moderationService->approveProduct(
             moderator: $user,
@@ -292,6 +297,34 @@ class ModerationController extends Controller
                 'created_at' => $reviewedAt,
                 'updated_at' => $reviewedAt,
             ]);
+        }
+
+        $auditLogged = AuditLog::query()
+            ->where('id', '>', $latestAuditLogIdBefore)
+            ->where('target_id', $product->id)
+            ->whereIn('target_type', ['products', 'product', Product::class])
+            ->exists();
+
+        if (! $auditLogged) {
+            $this->auditLogService->record(
+                actor: $user,
+                action: 'PRODUCT_APPROVED',
+                targetType: 'products',
+                targetId: $product->id,
+                reason: "Duyệt sản phẩm {$product->product_code} ({$product->title}): {$reason}",
+                oldValues: [
+                    'status' => $previousStatus,
+                    'verification_level' => $previousVerificationLevel,
+                ],
+                newValues: [
+                    'status' => ProductStatus::APPROVED->value,
+                    'verification_level' => $verificationLevel,
+                    'product_code' => $product->product_code,
+                    'title' => $product->title,
+                    'listing_type' => $product->listing_type,
+                ],
+                ipAddress: $request->ip()
+            );
         }
 
         if (method_exists($product, 'auction')) {
@@ -439,8 +472,8 @@ class ModerationController extends Controller
             'reason.min' => 'Lý do từ chối phải chứa tối thiểu 5 ký tự để hướng dẫn người bán sửa bài.',
         ]);
 
-        /** @var \App\Models\User $user */
-        $user = Auth::guard('web')->user();
+        /** @var \App\Models\User|null $user */
+        $user = Auth::guard('web')->user() ?? $request->user();
 
         $previousStatus = $product->status instanceof \BackedEnum
             ? (string) $product->status->value
@@ -448,6 +481,7 @@ class ModerationController extends Controller
         $reason = trim($validated['reason']);
         $reviewedAt = now('Asia/Ho_Chi_Minh');
         $logCountBefore = ProductModerationLog::where('product_id', $product->id)->count();
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
         $this->moderationService->rejectOrHideProduct(
             moderator: $user,
@@ -474,6 +508,32 @@ class ModerationController extends Controller
                 'created_at' => $reviewedAt,
                 'updated_at' => $reviewedAt,
             ]);
+        }
+
+        $auditLogged = AuditLog::query()
+            ->where('id', '>', $latestAuditLogIdBefore)
+            ->where('target_id', $product->id)
+            ->whereIn('target_type', ['products', 'product', Product::class])
+            ->exists();
+
+        if (! $auditLogged) {
+            $this->auditLogService->record(
+                actor: $user,
+                action: 'PRODUCT_REJECTED',
+                targetType: 'products',
+                targetId: $product->id,
+                reason: "Từ chối sản phẩm {$product->product_code} ({$product->title}): {$reason}",
+                oldValues: [
+                    'status' => $previousStatus,
+                ],
+                newValues: [
+                    'status' => ProductStatus::REJECTED->value,
+                    'product_code' => $product->product_code,
+                    'title' => $product->title,
+                    'rejection_reason' => $reason,
+                ],
+                ipAddress: $request->ip()
+            );
         }
 
         return redirect()->route('admin.moderation.products.index')

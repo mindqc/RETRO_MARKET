@@ -25,6 +25,7 @@ class AuditLog extends Model
         'old_values',
         'new_values',
         'ip_address',
+        'created_at',
     ];
 
     protected function casts(): array
@@ -33,6 +34,7 @@ class AuditLog extends Model
             'old_values' => 'array',
             'new_values' => 'array',
             'target_id' => 'integer',
+            'created_at' => 'datetime',
         ];
     }
 

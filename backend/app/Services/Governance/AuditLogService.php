@@ -21,13 +21,22 @@ class AuditLogService
         ?array $newValues = null,
         ?string $ipAddress = null
     ): AuditLog {
-        $actorRole = 'system';
-        if ($actor) {
-            $actorRole = $actor->role instanceof UserRole ? $actor->role->value : (string) $actor->role;
+        $resolvedActor = $actor;
+        if ($resolvedActor === null && ! app()->runningInConsole()) {
+            $resolvedActor = auth('web')->user() ?? auth()->user();
         }
 
+        $actorRole = 'system';
+        if ($resolvedActor) {
+            $actorRole = $resolvedActor->role instanceof UserRole
+                ? $resolvedActor->role->value
+                : (string) $resolvedActor->role;
+        }
+
+        $resolvedIp = $ipAddress ?? (app()->runningInConsole() ? null : request()?->ip());
+
         return AuditLog::create([
-            'actor_id' => $actor?->id,
+            'actor_id' => $resolvedActor?->id,
             'actor_role' => $actorRole,
             'action' => $action,
             'target_type' => $targetType,
@@ -35,7 +44,8 @@ class AuditLogService
             'reason' => $reason,
             'old_values' => $oldValues,
             'new_values' => $newValues,
-            'ip_address' => $ipAddress,
+            'ip_address' => $resolvedIp,
+            'created_at' => now('Asia/Ho_Chi_Minh'),
         ]);
     }
 }

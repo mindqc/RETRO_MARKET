@@ -6,20 +6,24 @@ use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Dispute;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Escrow\DisputeService;
+use App\Services\Governance\AuditLogService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class DisputeManagementController extends Controller
 {
     public function __construct(
-        protected DisputeService $disputeService
+        protected DisputeService $disputeService,
+        protected AuditLogService $auditLogService
     ) {}
 
     /**
@@ -207,12 +211,50 @@ class DisputeManagementController extends Controller
             'message_note.min' => 'Nội dung yêu cầu phải có ít nhất 5 ký tự.',
         ]);
 
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+        $previousStatus = $dispute->status instanceof \BackedEnum
+            ? (string) $dispute->status->value
+            : (string) $dispute->status;
+        $messageNote = trim($validated['message_note']);
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
+
         try {
             $this->disputeService->submitEvidenceOrResponse(
-                $request->user(),
+                $actor,
                 $dispute,
-                ['message_note' => $validated['message_note']]
+                ['message_note' => $messageNote]
             );
+
+            $dispute->refresh();
+            $newStatus = $dispute->status instanceof \BackedEnum
+                ? (string) $dispute->status->value
+                : (string) $dispute->status;
+
+            $auditLogged = AuditLog::query()
+                ->where('id', '>', $latestAuditLogIdBefore)
+                ->where('target_id', $dispute->id)
+                ->whereIn('target_type', ['disputes', 'dispute', Dispute::class])
+                ->exists();
+
+            if (! $auditLogged) {
+                $this->auditLogService->record(
+                    actor: $actor,
+                    action: 'DISPUTE_REQUEST_MORE_INFO',
+                    targetType: 'disputes',
+                    targetId: $dispute->id,
+                    reason: "Yêu cầu bổ sung bằng chứng khiếu nại {$dispute->dispute_code}: {$messageNote}",
+                    oldValues: [
+                        'status' => $previousStatus,
+                    ],
+                    newValues: [
+                        'status' => $newStatus,
+                        'dispute_code' => $dispute->dispute_code,
+                        'message_note' => $messageNote,
+                    ],
+                    ipAddress: $request->ip()
+                );
+            }
 
             return redirect()->route('admin.disputes.show', $dispute->id)
                 ->with('success', 'Đã gửi yêu cầu bổ sung bằng chứng (STAFF_REQUEST_NOTE) thành công.');
@@ -229,8 +271,11 @@ class DisputeManagementController extends Controller
      */
     public function verdict(Request $request, int $id): RedirectResponse
     {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+
         // Enforce strict Separation of Duties at controller entrypoint
-        if (! $request->user()?->isAdmin()) {
+        if (! $actor?->isAdmin()) {
             throw new RolePermissionDeniedException('Chỉ có quản trị viên tối cao (Admin) mới có thẩm quyền ra phán quyết khiếu nại tài chính (PERM-CM-09 / DEC-08-03).');
         }
 
@@ -247,18 +292,63 @@ class DisputeManagementController extends Controller
             'resolution_note.min' => 'Ghi chú phán quyết phải có ít nhất 5 ký tự.',
         ]);
 
+        $previousStatus = $dispute->status instanceof \BackedEnum
+            ? (string) $dispute->status->value
+            : (string) $dispute->status;
+        $resolutionNote = trim($validated['resolution_note']);
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
+
         try {
             $partialAmount = ! empty($validated['partial_refund_to_buyer'])
                 ? (float) $validated['partial_refund_to_buyer']
                 : null;
 
             $this->disputeService->resolveDisputeByAdmin(
-                $request->user(),
+                $actor,
                 $dispute,
                 $validated['verdict'],
                 $partialAmount,
-                $validated['resolution_note']
+                $resolutionNote
             );
+
+            $dispute->refresh();
+            $newStatus = $dispute->status instanceof \BackedEnum
+                ? (string) $dispute->status->value
+                : (string) $dispute->status;
+
+            $auditLogged = AuditLog::query()
+                ->where('id', '>', $latestAuditLogIdBefore)
+                ->where('target_id', $dispute->id)
+                ->whereIn('target_type', ['disputes', 'dispute', Dispute::class])
+                ->exists();
+
+            if (! $auditLogged) {
+                $verdictLabel = match ($validated['verdict']) {
+                    'APPROVE_BUYER_REFUND' => 'Hoàn tiền cho người mua',
+                    'RELEASE_TO_SELLER' => 'Giải ngân cho người bán',
+                    'PARTIAL_REFUND' => 'Hoàn tiền một phần',
+                    default => $validated['verdict'],
+                };
+
+                $this->auditLogService->record(
+                    actor: $actor,
+                    action: 'DISPUTE_RESOLVED',
+                    targetType: 'disputes',
+                    targetId: $dispute->id,
+                    reason: "Ra quyết định xử lý khiếu nại {$dispute->dispute_code} ({$verdictLabel}): {$resolutionNote}",
+                    oldValues: [
+                        'status' => $previousStatus,
+                    ],
+                    newValues: [
+                        'status' => $newStatus,
+                        'dispute_code' => $dispute->dispute_code,
+                        'verdict' => $validated['verdict'],
+                        'partial_refund_to_buyer' => $partialAmount,
+                        'resolution_note' => $resolutionNote,
+                    ],
+                    ipAddress: $request->ip()
+                );
+            }
 
             return redirect()->route('admin.disputes.show', $dispute->id)
                 ->with('success', 'Phán quyết tài chính đã được thực thi thành công theo chuẩn DEC-07.');

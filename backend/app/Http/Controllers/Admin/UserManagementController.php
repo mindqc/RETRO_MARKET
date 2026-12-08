@@ -12,15 +12,18 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\SellerProfile;
 use App\Models\User;
+use App\Services\Governance\AuditLogService;
 use App\Services\Governance\UserGovernanceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
 class UserManagementController extends Controller
 {
     public function __construct(
-        protected UserGovernanceService $userGovernanceService
+        protected UserGovernanceService $userGovernanceService,
+        protected AuditLogService $auditLogService
     ) {}
 
     /**
@@ -116,7 +119,10 @@ class UserManagementController extends Controller
      */
     public function updateStatus(Request $request, int $id): RedirectResponse
     {
-        if (!$request->user()?->isAdmin()) {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+
+        if (! $actor?->isAdmin()) {
             abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền khóa/mở khóa tài khoản.');
         }
 
@@ -131,14 +137,46 @@ class UserManagementController extends Controller
         ]);
 
         $targetUser = User::findOrFail($id);
+        $previousStatus = $targetUser->status instanceof \BackedEnum
+            ? (string) $targetUser->status->value
+            : (string) $targetUser->status;
+        $reason = trim($validated['reason']);
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
         try {
             $this->userGovernanceService->updateAccountStatus(
-                $request->user(),
+                $actor,
                 $targetUser,
                 $validated['status'],
-                $validated['reason']
+                $reason
             );
+
+            $auditLogged = AuditLog::query()
+                ->where('id', '>', $latestAuditLogIdBefore)
+                ->where('target_id', $targetUser->id)
+                ->whereIn('target_type', ['users', 'user', User::class])
+                ->exists();
+
+            if (! $auditLogged) {
+                $isSuspended = $validated['status'] === 'SUSPENDED';
+
+                $this->auditLogService->record(
+                    actor: $actor,
+                    action: $isSuspended ? 'USER_SUSPENDED' : 'USER_ACTIVATED',
+                    targetType: 'users',
+                    targetId: $targetUser->id,
+                    reason: ($isSuspended ? 'Khóa tài khoản ' : 'Mở khóa tài khoản ') . "{$targetUser->display_name} ({$targetUser->email}): {$reason}",
+                    oldValues: [
+                        'status' => $previousStatus,
+                    ],
+                    newValues: [
+                        'status' => $validated['status'],
+                        'display_name' => $targetUser->display_name,
+                        'email' => $targetUser->email,
+                    ],
+                    ipAddress: $request->ip()
+                );
+            }
 
             $actionText = ($validated['status'] === 'ACTIVE') ? 'kích hoạt lại' : 'khóa (tạm dừng)';
 
@@ -156,7 +194,10 @@ class UserManagementController extends Controller
      */
     public function updateRole(Request $request, int $id): RedirectResponse
     {
-        if (!$request->user()?->isAdmin()) {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+
+        if (! $actor?->isAdmin()) {
             abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền thay đổi vai trò tài khoản.');
         }
 
@@ -171,14 +212,44 @@ class UserManagementController extends Controller
         ]);
 
         $targetUser = User::findOrFail($id);
+        $previousRole = $targetUser->role instanceof \BackedEnum
+            ? (string) $targetUser->role->value
+            : (string) $targetUser->role;
+        $reason = trim($validated['reason']);
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
         try {
             $this->userGovernanceService->updateUserRole(
-                $request->user(),
+                $actor,
                 $targetUser,
                 $validated['role'],
-                $validated['reason']
+                $reason
             );
+
+            $auditLogged = AuditLog::query()
+                ->where('id', '>', $latestAuditLogIdBefore)
+                ->where('target_id', $targetUser->id)
+                ->whereIn('target_type', ['users', 'user', User::class])
+                ->exists();
+
+            if (! $auditLogged) {
+                $this->auditLogService->record(
+                    actor: $actor,
+                    action: 'USER_ROLE_UPDATED',
+                    targetType: 'users',
+                    targetId: $targetUser->id,
+                    reason: "Đổi vai trò tài khoản {$targetUser->display_name} ({$targetUser->email}) từ {$previousRole} sang {$validated['role']}: {$reason}",
+                    oldValues: [
+                        'role' => $previousRole,
+                    ],
+                    newValues: [
+                        'role' => $validated['role'],
+                        'display_name' => $targetUser->display_name,
+                        'email' => $targetUser->email,
+                    ],
+                    ipAddress: $request->ip()
+                );
+            }
 
             return redirect()->route('admin.users.show', $id)
                 ->with('success', "Vai trò của {$targetUser->display_name} đã được cập nhật thành {$validated['role']}.");

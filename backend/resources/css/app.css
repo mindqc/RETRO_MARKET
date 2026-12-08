@@ -63,3 +63,199 @@ body:has(.admin-sidebar) {
 .izi-carousel::-webkit-scrollbar-thumb:hover {
     background: #148F68;
 }
+
+/* Admin Sidebar: fixed comfortable width, single-line menu items & smooth collapse */
+.admin-sidebar-shell {
+    width: 270px;
+    min-width: 270px;
+    flex: 0 0 270px;
+    flex-basis: 270px;
+    height: 100%;
+    overflow: hidden;
+    transition: all 0.3s ease;
+}
+
+.admin-sidebar-shell > *,
+.admin-sidebar {
+    width: 270px !important;
+    min-width: 270px !important;
+    max-width: 270px !important;
+    height: 100%;
+    transform: translateX(0);
+    opacity: 1;
+    transition: all 0.3s ease;
+}
+
+.admin-sidebar-shell nav,
+.admin-sidebar nav {
+    overflow-x: hidden;
+}
+
+.admin-sidebar-shell nav a,
+.admin-sidebar-shell nav button,
+.admin-sidebar nav a,
+.admin-sidebar nav button {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+}
+
+.admin-sidebar-shell nav a *,
+.admin-sidebar-shell nav button *,
+.admin-sidebar nav a *,
+.admin-sidebar nav button * {
+    white-space: nowrap;
+}
+
+.admin-sidebar-shell nav a svg,
+.admin-sidebar-shell nav button svg,
+.admin-sidebar nav a svg,
+.admin-sidebar nav button svg {
+    flex-shrink: 0;
+}
+
+/* Admin Sidebar: slim translucent scrollbar without default Windows track/arrows */
+.admin-sidebar-shell aside,
+.admin-sidebar-shell nav,
+.admin-sidebar-shell [class*="overflow-y"],
+.admin-sidebar,
+.admin-sidebar nav,
+.admin-sidebar [class*="overflow-y"] {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.admin-sidebar-shell aside::-webkit-scrollbar,
+.admin-sidebar-shell nav::-webkit-scrollbar,
+.admin-sidebar-shell [class*="overflow-y"]::-webkit-scrollbar,
+.admin-sidebar::-webkit-scrollbar,
+.admin-sidebar nav::-webkit-scrollbar,
+.admin-sidebar [class*="overflow-y"]::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+}
+
+.admin-sidebar-shell aside::-webkit-scrollbar-button,
+.admin-sidebar-shell nav::-webkit-scrollbar-button,
+.admin-sidebar-shell [class*="overflow-y"]::-webkit-scrollbar-button,
+.admin-sidebar::-webkit-scrollbar-button,
+.admin-sidebar nav::-webkit-scrollbar-button,
+.admin-sidebar [class*="overflow-y"]::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+.admin-sidebar-shell aside::-webkit-scrollbar-track,
+.admin-sidebar-shell nav::-webkit-scrollbar-track,
+.admin-sidebar-shell [class*="overflow-y"]::-webkit-scrollbar-track,
+.admin-sidebar::-webkit-scrollbar-track,
+.admin-sidebar nav::-webkit-scrollbar-track,
+.admin-sidebar [class*="overflow-y"]::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.admin-sidebar-shell aside::-webkit-scrollbar-corner,
+.admin-sidebar-shell nav::-webkit-scrollbar-corner,
+.admin-sidebar-shell [class*="overflow-y"]::-webkit-scrollbar-corner,
+.admin-sidebar::-webkit-scrollbar-corner,
+.admin-sidebar nav::-webkit-scrollbar-corner,
+.admin-sidebar [class*="overflow-y"]::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+.admin-sidebar-shell aside::-webkit-scrollbar-thumb,
+.admin-sidebar-shell nav::-webkit-scrollbar-thumb,
+.admin-sidebar-shell [class*="overflow-y"]::-webkit-scrollbar-thumb,
+.admin-sidebar::-webkit-scrollbar-thumb,
+.admin-sidebar nav::-webkit-scrollbar-thumb,
+.admin-sidebar [class*="overflow-y"]::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.2);
+    border-radius: 9999px;
+    transition: background-color 0.2s ease;
+}
+
+.admin-sidebar-shell:hover aside::-webkit-scrollbar-thumb,
+.admin-sidebar-shell:hover nav::-webkit-scrollbar-thumb,
+.admin-sidebar-shell:hover [class*="overflow-y"]::-webkit-scrollbar-thumb,
+.admin-sidebar:hover::-webkit-scrollbar-thumb,
+.admin-sidebar:hover nav::-webkit-scrollbar-thumb,
+.admin-sidebar:hover [class*="overflow-y"]::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.38);
+}
+
+.admin-sidebar-shell aside::-webkit-scrollbar-thumb:hover,
+.admin-sidebar-shell nav::-webkit-scrollbar-thumb:hover,
+.admin-sidebar-shell [class*="overflow-y"]::-webkit-scrollbar-thumb:hover,
+.admin-sidebar::-webkit-scrollbar-thumb:hover,
+.admin-sidebar nav::-webkit-scrollbar-thumb:hover,
+.admin-sidebar [class*="overflow-y"]::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, 0.55);
+}
+
+/* Admin Sidebar collapsed state & full-width content expansion */
+.admin-main-content,
+.admin-main-container {
+    transition: all 0.3s ease;
+}
+
+html.sidebar-collapsed .admin-sidebar-shell {
+    width: 0px !important;
+    min-width: 0px !important;
+    flex: 0 0 0px !important;
+    flex-basis: 0px !important;
+}
+
+html.sidebar-collapsed .admin-sidebar-shell > *,
+html.sidebar-collapsed .admin-sidebar {
+    transform: translateX(-100%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+html.sidebar-collapsed .admin-main-container {
+    max-width: 100%;
+}
+
+html.sidebar-no-transition .admin-sidebar-shell,
+html.sidebar-no-transition .admin-sidebar-shell > *,
+html.sidebar-no-transition .admin-sidebar,
+html.sidebar-no-transition .admin-main-content,
+html.sidebar-no-transition .admin-main-container {
+    transition: none !important;
+}
+
+/* Topbar left group & hamburger toggle button */
+.admin-header-left {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.admin-sidebar-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.5rem;
+    border: 1px solid #E2E8F0;
+    background-color: #FFFFFF;
+    color: #334155;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.admin-sidebar-toggle-btn:hover {
+    background-color: #F8FAFC;
+    border-color: #CBD5E1;
+    color: #0F172A;
+}
+
+.admin-sidebar-toggle-btn:focus-visible {
+    outline: 2px solid rgba(20, 143, 104, 0.35);
+    outline-offset: 2px;
+}
