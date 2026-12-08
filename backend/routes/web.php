@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\PlatformSettingsController;
 use App\Http\Controllers\Admin\ProductManagementController;
 use App\Http\Controllers\Admin\ReportManagementController;
 use App\Http\Controllers\Admin\UserManagementController;
+use App\Http\Middleware\EnsureAdminRole;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -213,18 +214,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         });
 
         // System Section — Strictly ADMIN only (403 for MODERATOR / SUPPORT)
-        Route::middleware([function (\Illuminate\Http\Request $request, \Closure $next) {
-            $user = \Illuminate\Support\Facades\Auth::guard('web')->user() ?? $request->user();
-            $roleValue = $user?->role instanceof \BackedEnum
-                ? strtolower((string) $user->role->value)
-                : strtolower((string) ($user?->role ?? ''));
-
-            if (! (($user?->isAdmin() ?? false) || $roleValue === 'admin')) {
-                abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền truy cập khu vực Hệ thống.');
-            }
-
-            return $next($request);
-        }])->group(function () {
+        Route::middleware([EnsureAdminRole::class])->group(function () {
             // Internal Staff Management
             Route::get('/staff', [UserManagementController::class, 'staffIndex'])
                 ->name('staff.index');
