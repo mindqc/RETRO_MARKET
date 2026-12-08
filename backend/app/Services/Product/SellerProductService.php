@@ -256,9 +256,14 @@ class SellerProductService
     /**
      * Create a new product listing (M-SL-03 / BR-PR-01 / BR-PR-03).
      */
-    public function createListing(User $seller, array $data, array $uploadedImages = []): Product
-    {
-        return DB::transaction(function () use ($seller, $data, $uploadedImages) {
+    public function createListing(
+        User $seller,
+        array $data,
+        array $uploadedImages = [],
+        ?UploadedFile $labelImage = null,
+        ?UploadedFile $verificationImage = null
+    ): Product {
+        return DB::transaction(function () use ($seller, $data, $uploadedImages, $labelImage, $verificationImage) {
             $isAuction = ($data['listing_type'] ?? 'FIXED_PRICE') === 'AUCTION';
 
             // Enforce BR-PR-01: Auction listings are strictly single quantity (1)
@@ -271,6 +276,14 @@ class SellerProductService
 
             $productCode = 'PRD-' . date('Y') . '-' . strtoupper(Str::random(6));
             $slug = Str::slug($data['title']) . '-' . strtolower(Str::random(5));
+
+            $labelImageUrl = is_string($data['label_image_url'] ?? null)
+                ? (trim($data['label_image_url']) ?: null)
+                : null;
+            $verificationImageUrl = is_string($data['verification_image_url'] ?? null)
+                ? (trim($data['verification_image_url']) ?: null)
+                : null;
+            $authenticityCommitted = filter_var($data['authenticity_committed'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
             $product = Product::create([
                 'product_code' => $productCode,
@@ -288,9 +301,28 @@ class SellerProductService
                 'available_quantity' => $availableQuantity,
                 'verification_level' => 'UNVERIFIED',
                 'status' => $status,
+                'label_image_url' => $labelImageUrl,
+                'verification_image_url' => $verificationImageUrl,
+                'authenticity_committed' => $authenticityCommitted,
             ]);
 
-            // Save Images (UploadedFile[] or image_urls array)
+            // Store Layer 1 verification uploads directly on products table (verification_image_url is strictly for admin moderation, never added to public product_images)
+            $verificationDirty = false;
+            if ($labelImage instanceof UploadedFile) {
+                $labelPath = $labelImage->store("products/{$product->id}/label", 'public');
+                $product->label_image_url = Storage::disk('public')->url($labelPath);
+                $verificationDirty = true;
+            }
+            if ($verificationImage instanceof UploadedFile) {
+                $verificationPath = $verificationImage->store("products/{$product->id}/verification", 'public');
+                $product->verification_image_url = Storage::disk('public')->url($verificationPath);
+                $verificationDirty = true;
+            }
+            if ($verificationDirty) {
+                $product->save();
+            }
+
+            // Save public gallery images (UploadedFile[] or image_urls array) — never uses verification_image_url as cover image
             $this->storeProductImages($product, $uploadedImages, $data['image_urls'] ?? []);
 
             // If submitted for review immediately, create log

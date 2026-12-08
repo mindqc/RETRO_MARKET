@@ -17,6 +17,12 @@ class SellerProductFormPayload {
 
   /// Local paths for images selected from the device; uploaded separately as multipart.
   final List<XFile> imageFiles;
+  final String? labelImageUrl;
+  final XFile? labelImageFile;
+  final String? verificationImageUrl;
+  final XFile? verificationImageFile;
+  final bool authenticityCommitted;
+  final bool requireVerification;
   final bool submitForReview;
 
   // Auction specific
@@ -38,6 +44,12 @@ class SellerProductFormPayload {
     required this.defectInfo,
     this.imageUrls = const [],
     this.imageFiles = const [],
+    this.labelImageUrl,
+    this.labelImageFile,
+    this.verificationImageUrl,
+    this.verificationImageFile,
+    this.authenticityCommitted = false,
+    this.requireVerification = false,
     this.submitForReview = true,
     this.startingPrice,
     this.minBidIncrement,
@@ -45,6 +57,19 @@ class SellerProductFormPayload {
     this.auctionStartsAt,
     this.auctionEndsAt,
   });
+
+  bool get hasLabelImage =>
+      labelImageFile != null ||
+      (labelImageUrl != null && labelImageUrl!.trim().isNotEmpty);
+
+  bool get hasVerificationImage =>
+      verificationImageFile != null ||
+      (verificationImageUrl != null && verificationImageUrl!.trim().isNotEmpty);
+
+  bool get hasMultipartFiles =>
+      imageFiles.isNotEmpty ||
+      labelImageFile != null ||
+      verificationImageFile != null;
 
   /// Client-side validation ensuring strict adherence to Retro Market business rules.
   String? validate() {
@@ -82,6 +107,18 @@ class SellerProductFormPayload {
     }
     if (imageUrls.length + imageFiles.length > 10) {
       return 'Tổng số ảnh cho sản phẩm không được vượt quá 10.';
+    }
+
+    if (requireVerification) {
+      if (!hasLabelImage) {
+        return 'Vui lòng tải lên ảnh tem, mác hoặc chi tiết nhận diện sản phẩm.';
+      }
+      if (!hasVerificationImage) {
+        return 'Vui lòng tải lên ảnh định danh sản phẩm đặt cạnh giấy viết tay tên shop và ngày đăng.';
+      }
+      if (!authenticityCommitted) {
+        return 'Vui lòng tích cam kết hàng thật trước khi đăng bán sản phẩm.';
+      }
     }
 
     // BR-PR-01: Auction constraints
@@ -123,6 +160,7 @@ class SellerProductFormPayload {
       'condition': condition.toUpperCase(),
       'defect_info': defectInfo.trim(),
       'submit_for_review': submitForReview,
+      'authenticity_committed': authenticityCommitted,
     };
 
     if (description != null && description!.trim().isNotEmpty) {
@@ -133,6 +171,13 @@ class SellerProductFormPayload {
     }
     if (imageUrls.isNotEmpty) {
       map['image_urls'] = imageUrls;
+    }
+    if (labelImageUrl != null && labelImageUrl!.trim().isNotEmpty) {
+      map['label_image_url'] = labelImageUrl!.trim();
+    }
+    if (verificationImageUrl != null &&
+        verificationImageUrl!.trim().isNotEmpty) {
+      map['verification_image_url'] = verificationImageUrl!.trim();
     }
 
     if (listingType.toUpperCase() == 'AUCTION') {

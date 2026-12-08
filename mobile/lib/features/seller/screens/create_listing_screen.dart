@@ -142,6 +142,74 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     }
   }
 
+  Future<void> _pickSingleVerificationImage({
+    required ValueChanged<XFile> onPicked,
+  }) async {
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (!mounted || picked == null) return;
+      onPicked(picked);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Không thể chọn ảnh: $e')));
+      }
+    }
+  }
+
+  void _promptSingleImageUrl({
+    required String dialogTitle,
+    required ValueChanged<String> onConfirm,
+  }) {
+    final urlController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusBanner,
+          side: const BorderSide(color: AppColors.borderWarm),
+        ),
+        title: Text(
+          dialogTitle,
+          style: AppTypography.headingSmall.copyWith(fontSize: 16.5),
+        ),
+        content: TextField(
+          controller: urlController,
+          decoration: _editorialInputDecoration(
+            labelText: 'URL hình ảnh (jpg, png, webp)',
+            hintText: 'https://...',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.ctaTerracotta,
+              foregroundColor: AppColors.textLight,
+              shape: const StadiumBorder(),
+              elevation: 0,
+            ),
+            onPressed: () {
+              final text = urlController.text.trim();
+              if (text.isNotEmpty) {
+                onConfirm(text);
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('Lưu ảnh'),
+          ),
+        ],
+      ),
+    ).whenComplete(urlController.dispose);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -265,6 +333,10 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                 _buildPhotosSection(vm),
                 const SizedBox(height: 16),
 
+                // 2b. Layer 1 Mandatory Verification Photos (Label + Anti-Stock Identity Photo)
+                _buildVerificationPhotosSection(vm),
+                const SizedBox(height: 16),
+
                 // 3. Basic Information Card
                 _buildBasicInfoSection(vm, isAuction),
                 const SizedBox(height: 16),
@@ -275,6 +347,10 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
 
                 // 5. Location & Shipping Options
                 _buildLocationAndShippingSection(vm),
+                const SizedBox(height: 16),
+
+                // 6. Mandatory Authenticity Commitment Checkbox
+                _buildAuthenticityCommitmentSection(vm),
               ],
             ),
           ),
@@ -518,6 +594,333 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildVerificationPhotosSection(SellerProductFormViewModel vm) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusBanner,
+        border: Border.all(color: AppColors.borderWarm),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.verified_user_outlined,
+                size: 19,
+                color: AppColors.pineDeep,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ảnh xác thực sản phẩm (Bắt buộc)',
+                  style: AppTypography.headingSmall.copyWith(fontSize: 15.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildVerificationUploadSlot(
+            slotKey: const Key('slot_label_verification_image'),
+            title: 'Ảnh tem, mác hoặc chi tiết nhận diện (Bắt buộc)',
+            description: 'Chụp rõ tag cổ, care tag, đường may hoặc số serial.',
+            imageFile: vm.labelImageFile,
+            imageUrl: vm.labelImageUrl,
+            onPickImage: () => _pickSingleVerificationImage(
+              onPicked: vm.setLabelImageFile,
+            ),
+            onEnterUrl: () => _promptSingleImageUrl(
+              dialogTitle: 'URL ảnh tem, mác sản phẩm',
+              onConfirm: vm.setLabelImageUrl,
+            ),
+            onClear: vm.clearLabelImage,
+          ),
+          const SizedBox(height: 12),
+          _buildVerificationUploadSlot(
+            slotKey: const Key('slot_identity_verification_image'),
+            title: 'Ảnh định danh chống ảnh mạng (Bắt buộc)',
+            description:
+                'Chụp sản phẩm đặt cạnh mảnh giấy viết tay Tên shop + Ngày đăng.',
+            privacyNote:
+                'Chỉ hiển thị cho quản trị viên kiểm duyệt, không hiện công khai.',
+            imageFile: vm.verificationImageFile,
+            imageUrl: vm.verificationImageUrl,
+            onPickImage: () => _pickSingleVerificationImage(
+              onPicked: vm.setVerificationImageFile,
+            ),
+            onEnterUrl: () => _promptSingleImageUrl(
+              dialogTitle: 'URL ảnh định danh sản phẩm',
+              onConfirm: vm.setVerificationImageUrl,
+            ),
+            onClear: vm.clearVerificationImage,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVerificationUploadSlot({
+    required Key slotKey,
+    required String title,
+    required String description,
+    String? privacyNote,
+    required XFile? imageFile,
+    required String? imageUrl,
+    required VoidCallback onPickImage,
+    required VoidCallback onEnterUrl,
+    required VoidCallback onClear,
+  }) {
+    final bool hasImage =
+        imageFile != null || (imageUrl != null && imageUrl.trim().isNotEmpty);
+
+    return Container(
+      key: slotKey,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceWarm,
+        borderRadius: DesignTokens.borderRadiusMd,
+        border: Border.all(
+          color: hasImage
+              ? AppColors.pineDeep.withValues(alpha: 0.45)
+              : AppColors.borderWarm,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: onPickImage,
+            child: Stack(
+              children: [
+                Container(
+                  width: 82,
+                  height: 82,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceCard,
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    border: Border.all(
+                      color: hasImage
+                          ? AppColors.pineDeep
+                          : AppColors.ctaTerracotta.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      DesignTokens.radiusMd - 1,
+                    ),
+                    child: imageFile != null
+                        ? FutureBuilder<Uint8List>(
+                            future: imageFile.readAsBytes(),
+                            builder: (context, snap) => snap.hasData
+                                ? Image.memory(
+                                    snap.data!,
+                                    width: 82,
+                                    height: 82,
+                                    fit: BoxFit.cover,
+                                  )
+                                : const Center(
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: AppColors.pineDeep,
+                                    ),
+                                  ),
+                          )
+                        : (imageUrl != null && imageUrl.trim().isNotEmpty)
+                            ? RetroProductImage(
+                                imageUrl: imageUrl,
+                                title: title,
+                                productId: 0,
+                                fit: BoxFit.cover,
+                              )
+                            : const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.add_a_photo_outlined,
+                                    color: AppColors.ctaTerracotta,
+                                    size: 24,
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'Tải ảnh',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.ctaTerracotta,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                  ),
+                ),
+                if (hasImage)
+                  Positioned(
+                    top: 3,
+                    right: 3,
+                    child: InkWell(
+                      onTap: onClear,
+                      child: const CircleAvatar(
+                        radius: 10,
+                        backgroundColor: Colors.black54,
+                        child: Icon(Icons.close, size: 12, color: Colors.white),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: AppTypography.labelStrong.copyWith(
+                    fontSize: 13,
+                    color: AppColors.textCharcoal,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.textMuted,
+                    height: 1.35,
+                  ),
+                ),
+                if (privacyNote != null) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 13,
+                        color: AppColors.pineDeep,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          privacyNote,
+                          style: AppTypography.caption.copyWith(
+                            fontSize: 11,
+                            color: AppColors.pineDeep,
+                            fontStyle: FontStyle.italic,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: onPickImage,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.pineDeep,
+                        backgroundColor: AppColors.surfaceCard,
+                        side: const BorderSide(color: AppColors.borderWarm),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: const StadiumBorder(),
+                      ),
+                      icon: const Icon(Icons.upload_outlined, size: 14),
+                      label: Text(
+                        hasImage ? 'Đổi ảnh' : 'Chọn từ máy',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: onEnterUrl,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.pineDeep,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.link_rounded, size: 14),
+                      label: const Text(
+                        'Nhập URL',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAuthenticityCommitmentSection(SellerProductFormViewModel vm) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusBanner,
+        border: Border.all(
+          color: vm.authenticityCommitted
+              ? AppColors.pineDeep
+              : AppColors.creamBadgeBorder,
+        ),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      child: InkWell(
+        onTap: () => vm.setAuthenticityCommitted(!vm.authenticityCommitted),
+        borderRadius: DesignTokens.borderRadiusMd,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Checkbox(
+              key: const Key('checkbox_authenticity_committed'),
+              value: vm.authenticityCommitted,
+              activeColor: AppColors.pineDeep,
+              visualDensity: VisualDensity.compact,
+              onChanged: (value) => vm.setAuthenticityCommitted(value ?? false),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Tôi cam kết sản phẩm đúng nguồn gốc, đúng mô tả tình trạng và chịu trách nhiệm hoàn tiền nếu phát hiện hàng giả.',
+                  style: AppTypography.bodySmall.copyWith(
+                    color: AppColors.textCharcoal,
+                    fontWeight: FontWeight.w600,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1428,8 +1831,11 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   }
 
   Widget _buildBottomActionBar(SellerProductFormViewModel vm) {
+    final bool canSubmitForReview =
+        !vm.isSubmitting && vm.isLayer1VerificationComplete;
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
       decoration: const BoxDecoration(
         color: AppColors.surfaceCard,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -1437,59 +1843,90 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       ),
       child: SafeArea(
         top: false,
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: SizedBox(
-                height: 48,
-                child: OutlinedButton(
-                  key: const Key('btn_save_draft'),
-                  onPressed: vm.isSubmitting
-                      ? null
-                      : () => _submitForm(vm, submitForReview: false),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.primaryVintageBrown,
-                    side: const BorderSide(color: AppColors.borderWarm),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text(
-                    'Lưu bản nháp',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: SizedBox(
-                height: 48,
-                child: ElevatedButton(
-                  key: const Key('btn_submit_for_review'),
-                  onPressed: vm.isSubmitting
-                      ? null
-                      : () => _submitForm(vm, submitForReview: true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.ctaTerracotta,
-                    foregroundColor: AppColors.textLight,
-                    elevation: 0,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: vm.isSubmitting
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Text(
-                          'Gửi phê duyệt ngay',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+            if (!vm.isLayer1VerificationComplete)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      size: 14,
+                      color: AppColors.priceCrimson,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Vui lòng tải đủ 2 ảnh xác thực bắt buộc và tích cam kết hàng thật để mở khóa đăng bán.',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.priceCrimson,
+                          fontWeight: FontWeight.w600,
                         ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: OutlinedButton(
+                      key: const Key('btn_save_draft'),
+                      onPressed: vm.isSubmitting
+                          ? null
+                          : () => _submitForm(vm, submitForReview: false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryVintageBrown,
+                        side: const BorderSide(color: AppColors.borderWarm),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text(
+                        'Lưu bản nháp',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      key: const Key('btn_submit_for_review'),
+                      onPressed: canSubmitForReview
+                          ? () => _submitForm(vm, submitForReview: true)
+                          : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.ctaTerracotta,
+                        foregroundColor: AppColors.textLight,
+                        disabledBackgroundColor: AppColors.borderWarm,
+                        disabledForegroundColor: AppColors.textMuted,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: vm.isSubmitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Text(
+                              'Gửi phê duyệt ngay',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1509,6 +1946,39 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
 
     if (submitForReview) {
       if (!_formKey.currentState!.validate()) {
+        return;
+      }
+      if (!vm.hasLabelImage) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            content: Text(
+              'Vui lòng tải lên ảnh tem, mác hoặc chi tiết nhận diện sản phẩm.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!vm.hasVerificationImage) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            content: Text(
+              'Vui lòng tải lên ảnh định danh đặt cạnh giấy viết tay tên shop + ngày đăng.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!vm.authenticityCommitted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            content: Text(
+              'Vui lòng tích cam kết hàng thật trước khi gửi đăng bán.',
+            ),
+          ),
+        );
         return;
       }
     } else {

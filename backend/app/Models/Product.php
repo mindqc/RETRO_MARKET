@@ -39,6 +39,9 @@ class Product extends Model
         'approved_by',
         'discount_percent',
         'is_featured',
+        'label_image_url',
+        'verification_image_url',
+        'authenticity_committed',
     ];
 
     protected function casts(): array
@@ -53,6 +56,7 @@ class Product extends Model
             'approved_at' => 'datetime',
             'discount_percent' => 'integer',
             'is_featured' => 'boolean',
+            'authenticity_committed' => 'boolean',
         ];
     }
 

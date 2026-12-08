@@ -56,10 +56,17 @@ class SellerProductController extends Controller
      */
     public function store(StoreProductRequest $request): JsonResponse
     {
+        $labelImageFile = $request->file('label_image')
+            ?? ($request->hasFile('label_image_url') ? $request->file('label_image_url') : null);
+        $verificationImageFile = $request->file('verification_image')
+            ?? ($request->hasFile('verification_image_url') ? $request->file('verification_image_url') : null);
+
         $product = $this->sellerProductService->createListing(
             $request->user(),
             $request->validated(),
-            $request->file('images', [])
+            $request->file('images', []),
+            $labelImageFile,
+            $verificationImageFile
         );
 
         return ApiResponse::created(

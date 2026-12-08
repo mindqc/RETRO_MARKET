@@ -18,6 +18,7 @@ use App\Models\SellerProfile;
 use App\Models\User;
 use App\Models\WalletTransaction;
 use App\Services\Governance\AuditLogService;
+use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -42,10 +43,25 @@ class DisputeService
     {
         return DB::transaction(function () use ($buyer, $order, $data, $uploadedFiles) {
             /** @var Order $lockedOrder */
-            $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
+            $lockedOrder = Order::with('shipment')->where('id', $order->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedOrder->buyer_id !== $buyer->id) {
                 throw new RolePermissionDeniedException('Bạn không có quyền mở khiếu nại cho đơn hàng này.');
+            }
+
+            $referenceTimestamp = $lockedOrder->completed_at
+                ?? $lockedOrder->delivered_at
+                ?? $lockedOrder->shipment?->delivered_at;
+
+            if ($referenceTimestamp !== null) {
+                $referenceAt = Carbon::parse($referenceTimestamp)->setTimezone('Asia/Ho_Chi_Minh');
+                $now = now('Asia/Ho_Chi_Minh');
+
+                if ($referenceAt->copy()->addDays(14)->lt($now)) {
+                    throw ValidationException::withMessages([
+                        'order_id' => 'Đơn hàng đã quá 14 ngày kể từ khi giao/hoàn tất nên không còn hỗ trợ yêu cầu trả hàng hoàn tiền.',
+                    ]);
+                }
             }
 
             $orderStatus = $lockedOrder->order_status instanceof OrderStatus

@@ -26,6 +26,22 @@ class SellerChannelRepository {
       );
     }
     if (files.isNotEmpty) fields['images'] = files;
+    if (payload.labelImageFile != null) {
+      final labelFile = payload.labelImageFile!;
+      fields['label_image'] = MultipartFile.fromBytes(
+        await labelFile.readAsBytes(),
+        filename: labelFile.name.isNotEmpty ? labelFile.name : 'label_image.jpg',
+      );
+    }
+    if (payload.verificationImageFile != null) {
+      final verifyFile = payload.verificationImageFile!;
+      fields['verification_image'] = MultipartFile.fromBytes(
+        await verifyFile.readAsBytes(),
+        filename: verifyFile.name.isNotEmpty
+            ? verifyFile.name
+            : 'verification_image.jpg',
+      );
+    }
     return FormData.fromMap(fields);
   }
 
@@ -67,7 +83,7 @@ class SellerChannelRepository {
   Future<SellerProductItemModel> createProduct(
     SellerProductFormPayload payload,
   ) async {
-    final response = payload.imageFiles.isNotEmpty
+    final response = payload.hasMultipartFiles
         ? await dioClient.postMultipart<Map<String, dynamic>>(
             ApiEndpoints.sellerProducts,
             formData: await _buildProductFormData(payload),
@@ -99,7 +115,7 @@ class SellerChannelRepository {
     int productId,
     SellerProductFormPayload payload,
   ) async {
-    final response = payload.imageFiles.isNotEmpty
+    final response = payload.hasMultipartFiles
         ? await dioClient.putMultipart<Map<String, dynamic>>(
             ApiEndpoints.sellerProductDetail(productId),
             formData: await _buildProductFormData(payload),

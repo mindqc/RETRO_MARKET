@@ -12,6 +12,7 @@ use App\Models\Dispute;
 use App\Models\Order;
 use App\Services\Escrow\DisputeService;
 use App\Support\ApiResponse;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -77,7 +78,28 @@ class DisputeController extends Controller
      */
     public function store(OpenDisputeRequest $request, int $id): JsonResponse
     {
-        $order = Order::findOrFail($id);
+        $order = Order::with('shipment')->findOrFail($id);
+
+        if ($order->buyer_id !== $request->user()->id) {
+            throw new RolePermissionDeniedException('Bạn không có quyền mở khiếu nại cho đơn hàng này.');
+        }
+
+        $referenceTimestamp = $order->completed_at
+            ?? $order->delivered_at
+            ?? $order->shipment?->delivered_at;
+
+        if ($referenceTimestamp !== null) {
+            $referenceAt = Carbon::parse($referenceTimestamp)->setTimezone('Asia/Ho_Chi_Minh');
+            $now = now('Asia/Ho_Chi_Minh');
+
+            if ($referenceAt->copy()->addDays(14)->lt($now)) {
+                return ApiResponse::error(
+                    'Đơn hàng đã quá 14 ngày kể từ khi giao/hoàn tất nên không còn hỗ trợ yêu cầu trả hàng hoàn tiền.',
+                    422
+                );
+            }
+        }
+
         $uploadedFiles = $request->file('files', []);
         if (!is_array($uploadedFiles)) {
             $uploadedFiles = [$uploadedFiles];

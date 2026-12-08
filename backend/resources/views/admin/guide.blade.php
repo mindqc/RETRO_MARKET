@@ -50,6 +50,10 @@
                     </li>
                     <li class="flex items-start gap-2.5">
                         <span class="w-1.5 h-1.5 rounded-full bg-[#148F68] mt-2 shrink-0"></span>
+                        <span><strong>Đối chiếu hồ sơ xác thực hàng thật:</strong> Khi kiểm duyệt cả sản phẩm Mua ngay và Đấu giá, bắt buộc đối chiếu ảnh tem mác và ảnh kèm giấy viết tay ghi tên shop cùng ngày đăng khớp với sản phẩm.</span>
+                    </li>
+                    <li class="flex items-start gap-2.5">
+                        <span class="w-1.5 h-1.5 rounded-full bg-[#148F68] mt-2 shrink-0"></span>
                         <span><strong>Kiểm tra giá và độ mới:</strong> Giá bán hợp lý, tình trạng độ mới và mô tả khuyết điểm khớp với hình ảnh thực tế.</span>
                     </li>
                     <li class="flex items-start gap-2.5">
@@ -174,6 +178,10 @@
                     <li class="flex items-start gap-2.5">
                         <span class="w-1.5 h-1.5 rounded-full bg-[#148F68] mt-2 shrink-0"></span>
                         <span><strong>Chốt phương án xử lý:</strong> Quyết định <strong>Hoàn tiền cho người mua</strong> nếu hàng sai/hư hỏng rõ ràng, hoặc <strong>Giải ngân cho người bán</strong> nếu shop giao đúng mô tả.</span>
+                    </li>
+                    <li class="flex items-start gap-2.5">
+                        <span class="w-1.5 h-1.5 rounded-full bg-[#148F68] mt-2 shrink-0"></span>
+                        <span><strong>Chính sách hoàn tiền:</strong> Đơn hàng quá <strong>14 ngày</strong> kể từ khi hoàn tất sẽ không còn hỗ trợ trả hàng hoàn tiền.</span>
                     </li>
                 </ul>
             </div>

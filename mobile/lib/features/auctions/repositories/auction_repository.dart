@@ -307,6 +307,11 @@ class AuctionRepository {
     DateTime? auctionEndsAt,
     List<String> imageUrls = const [],
     List<XFile> imageFiles = const [],
+    String? labelImageUrl,
+    XFile? labelImageFile,
+    String? verificationImageUrl,
+    XFile? verificationImageFile,
+    bool authenticityCommitted = false,
     int? currentUserId,
   }) async {
     final validUrls = imageUrls
@@ -321,8 +326,13 @@ class AuctionRepository {
         )
         .toList();
 
+    final hasMultipart =
+        imageFiles.isNotEmpty ||
+        labelImageFile != null ||
+        verificationImageFile != null;
+
     final Response<Map<String, dynamic>> response;
-    if (imageFiles.isNotEmpty) {
+    if (hasMultipart) {
       final formData = FormData();
       formData.fields.add(MapEntry('title', title));
       if (description != null && description.trim().isNotEmpty) {
@@ -363,6 +373,18 @@ class AuctionRepository {
         formData.fields.add(MapEntry('auction_ends_at', endIso));
         formData.fields.add(MapEntry('end_time', endIso));
       }
+      formData.fields.add(
+        MapEntry('authenticity_committed', authenticityCommitted ? '1' : '0'),
+      );
+      if (labelImageUrl != null && labelImageUrl.trim().isNotEmpty) {
+        formData.fields.add(MapEntry('label_image_url', labelImageUrl.trim()));
+      }
+      if (verificationImageUrl != null &&
+          verificationImageUrl.trim().isNotEmpty) {
+        formData.fields.add(
+          MapEntry('verification_image_url', verificationImageUrl.trim()),
+        );
+      }
       for (final url in validUrls) {
         formData.fields.add(MapEntry('image_urls[]', url));
       }
@@ -372,6 +394,30 @@ class AuctionRepository {
         formData.files.add(
           MapEntry(
             'images[]',
+            MultipartFile.fromBytes(bytes, filename: fileName),
+          ),
+        );
+      }
+      if (labelImageFile != null) {
+        final bytes = await labelImageFile.readAsBytes();
+        final fileName = labelImageFile.name.isNotEmpty
+            ? labelImageFile.name
+            : 'label_image.jpg';
+        formData.files.add(
+          MapEntry(
+            'label_image',
+            MultipartFile.fromBytes(bytes, filename: fileName),
+          ),
+        );
+      }
+      if (verificationImageFile != null) {
+        final bytes = await verificationImageFile.readAsBytes();
+        final fileName = verificationImageFile.name.isNotEmpty
+            ? verificationImageFile.name
+            : 'verification_image.jpg';
+        formData.files.add(
+          MapEntry(
+            'verification_image',
             MultipartFile.fromBytes(bytes, filename: fileName),
           ),
         );
@@ -402,6 +448,12 @@ class AuctionRepository {
         if (auctionEndsAt != null)
           'end_time': auctionEndsAt.toUtc().toIso8601String(),
         if (validUrls.isNotEmpty) 'image_urls': validUrls,
+        if (labelImageUrl != null && labelImageUrl.trim().isNotEmpty)
+          'label_image_url': labelImageUrl.trim(),
+        if (verificationImageUrl != null &&
+            verificationImageUrl.trim().isNotEmpty)
+          'verification_image_url': verificationImageUrl.trim(),
+        'authenticity_committed': authenticityCommitted,
       };
 
       response = await dioClient.post<Map<String, dynamic>>(

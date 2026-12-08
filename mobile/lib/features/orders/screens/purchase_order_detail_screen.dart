@@ -965,7 +965,24 @@ class _PurchaseOrderDetailScreenState
     );
   }
 
+  bool _isOver14DaysSinceDeliveryOrCompletion(OrderModel order) {
+    final DateTime? referenceAt =
+        order.completedAt ?? order.deliveredAt ?? order.shipment?.deliveredAt;
+    if (referenceAt == null) return false;
+    final DateTime now = ServerTimeService.instance.now();
+    return now.difference(referenceAt) > const Duration(days: 14);
+  }
+
   Widget _buildBottomActionBar(OrderModel order, BuyerOrderViewModel vm) {
+    final bool isReturnWindowExpired =
+        _isOver14DaysSinceDeliveryOrCompletion(order);
+    final bool canRequestReturnOrDispute =
+        order.canBuyerOpenDispute && !isReturnWindowExpired;
+    final bool showReturnExpiredNote =
+        (order.isDelivered || order.isCompleted) &&
+        isReturnWindowExpired &&
+        order.activeDisputeId == null;
+
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: DesignTokens.spaceMd,
@@ -983,6 +1000,30 @@ class _PurchaseOrderDetailScreenState
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (showReturnExpiredNote)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      size: 14,
+                      color: AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Đã quá thời hạn 14 ngày hỗ trợ trả hàng hoàn tiền.',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textMuted,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (order.canBuyerConfirmDelivery) ...[
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1040,7 +1081,7 @@ class _PurchaseOrderDetailScreenState
                     ? null
                     : () => _handleConfirmReceived(order, vm),
               ),
-              if (order.canBuyerOpenDispute) const SizedBox(height: 8),
+              if (canRequestReturnOrDispute) const SizedBox(height: 8),
             ],
             Wrap(
               alignment: WrapAlignment.end,
@@ -1062,11 +1103,11 @@ class _PurchaseOrderDetailScreenState
                       order.isPreparing ? 'Xin hủy đơn' : 'Hủy đơn hàng',
                     ),
                   ),
-                if (order.canBuyerOpenDispute)
+                if (canRequestReturnOrDispute)
                   OutlinedButton.icon(
                     key: const Key('btn_open_dispute_cta'),
                     icon: const Icon(Icons.report_problem_outlined, size: 16),
-                    label: const Text('Khiếu nại / Trả hàng'),
+                    label: const Text('Yêu cầu trả hàng / Hoàn tiền'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.statusWarning,
                       side: const BorderSide(color: AppColors.statusWarning),

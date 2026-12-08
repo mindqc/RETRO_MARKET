@@ -34,6 +34,24 @@ class SellerProductFormViewModel
   List<String> imageUrls = [];
   List<XFile> imageFiles = [];
 
+  // Layer 1 product verification
+  String? labelImageUrl;
+  XFile? labelImageFile;
+  String? verificationImageUrl;
+  XFile? verificationImageFile;
+  bool authenticityCommitted = false;
+
+  bool get hasLabelImage =>
+      labelImageFile != null ||
+      (labelImageUrl != null && labelImageUrl!.trim().isNotEmpty);
+
+  bool get hasVerificationImage =>
+      verificationImageFile != null ||
+      (verificationImageUrl != null && verificationImageUrl!.trim().isNotEmpty);
+
+  bool get isLayer1VerificationComplete =>
+      hasLabelImage && hasVerificationImage && authenticityCommitted;
+
   // Auction specific
   double? startingPrice;
   double? minBidIncrement;
@@ -67,6 +85,11 @@ class SellerProductFormViewModel
     shippingNote = 'Giao hàng toàn quốc • Cho kiểm tra trước khi nhận';
     imageUrls = [];
     imageFiles = [];
+    labelImageUrl = null;
+    labelImageFile = null;
+    verificationImageUrl = null;
+    verificationImageFile = null;
+    authenticityCommitted = false;
     startingPrice = null;
     minBidIncrement = listingType == 'AUCTION' ? 20000.0 : null;
     reservePrice = null;
@@ -101,6 +124,11 @@ class SellerProductFormViewModel
         ? List<String>.from(product.imageUrls)
         : (product.primaryImageUrl != null ? [product.primaryImageUrl!] : []);
     imageFiles = [];
+    labelImageUrl = null;
+    labelImageFile = null;
+    verificationImageUrl = null;
+    verificationImageFile = null;
+    authenticityCommitted = false;
     startingPrice = product.startingPrice;
     minBidIncrement = product.bidIncrement;
     reservePrice = product.reservePrice;
@@ -208,6 +236,58 @@ class SellerProductFormViewModel
     }
   }
 
+  void setLabelImageFile(XFile? file) {
+    labelImageFile = file;
+    if (file != null) {
+      labelImageUrl = null;
+    }
+    notifyListeners();
+  }
+
+  void setLabelImageUrl(String? url) {
+    final trimmed = url?.trim();
+    labelImageUrl = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    if (labelImageUrl != null) {
+      labelImageFile = null;
+    }
+    notifyListeners();
+  }
+
+  void clearLabelImage() {
+    labelImageFile = null;
+    labelImageUrl = null;
+    notifyListeners();
+  }
+
+  void setVerificationImageFile(XFile? file) {
+    verificationImageFile = file;
+    if (file != null) {
+      verificationImageUrl = null;
+    }
+    notifyListeners();
+  }
+
+  void setVerificationImageUrl(String? url) {
+    final trimmed = url?.trim();
+    verificationImageUrl =
+        (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+    if (verificationImageUrl != null) {
+      verificationImageFile = null;
+    }
+    notifyListeners();
+  }
+
+  void clearVerificationImage() {
+    verificationImageFile = null;
+    verificationImageUrl = null;
+    notifyListeners();
+  }
+
+  void setAuthenticityCommitted(bool value) {
+    authenticityCommitted = value;
+    notifyListeners();
+  }
+
   /// Validates and submits product or auction listing.
   /// Strict Moderation Policy: Newly submitted listings ALWAYS enter PENDING_REVIEW
   /// (never auto-published to public marketplace feeds).
@@ -249,6 +329,12 @@ class SellerProductFormViewModel
       defectInfo: resolvedDefectInfo,
       imageUrls: validImageUrls,
       imageFiles: imageFiles,
+      labelImageUrl: labelImageUrl,
+      labelImageFile: labelImageFile,
+      verificationImageUrl: verificationImageUrl,
+      verificationImageFile: verificationImageFile,
+      authenticityCommitted: authenticityCommitted,
+      requireVerification: editingProductId == null && submitForReview,
       submitForReview: submitForReview,
       startingPrice: startingPrice,
       minBidIncrement: minBidIncrement,
