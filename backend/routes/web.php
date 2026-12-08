@@ -239,6 +239,14 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 ->name('trigger');
         });
 
+        Route::prefix('dev-tools')->name('dev-tools.')->group(function () {
+            Route::post('/reset-app-data', [DeveloperToolsController::class, 'resetAppData'])
+                ->name('reset-app-data');
+
+            Route::post('/seed-pending', [DeveloperToolsController::class, 'seedPendingProducts'])
+                ->name('seed-pending');
+        });
+
         Route::get('/devtools', fn () => redirect()->route('admin.dev_tools.index'))->name('devtools.redirect');
     });
 });

@@ -8,10 +8,47 @@ use App\Services\Governance\PlatformConfigService;
 use App\Services\Governance\SystemDevToolsService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class DeveloperToolsController extends Controller
 {
+    /**
+     * System & governance tables that must NEVER be truncated during App Data reset.
+     *
+     * @var array<int, string>
+     */
+    private const PROTECTED_TABLES = [
+        'audit_logs',
+        'users',
+        'categories',
+        'brands',
+        'system_settings',
+        'platform_settings',
+        'settings',
+        'wallets',
+        'migrations',
+        'sessions',
+        'cache',
+        'cache_locks',
+        'jobs',
+        'job_batches',
+        'failed_jobs',
+        'password_reset_tokens',
+        'personal_access_tokens',
+        'roles',
+        'permissions',
+        'role_permissions',
+        'admin_roles',
+        'admin_permissions',
+        'model_has_roles',
+        'model_has_permissions',
+        'role_has_permissions',
+    ];
+
     public function __construct(
         protected SystemDevToolsService $devToolsService,
         protected PlatformConfigService $configService
@@ -114,6 +151,331 @@ class DeveloperToolsController extends Controller
         } catch (\Exception $e) {
             return redirect()->route('admin.dev_tools.index')
                 ->with('error', $e->getMessage());
+        }
+    }
+
+    /**
+     * Reset only App transactional/listing tables (strictly preserving audit_logs, users,
+     * categories, brands, and system_settings), then re-seed sample App data.
+     */
+    public function resetAppData(Request $request): RedirectResponse
+    {
+        $this->ensureDualGate($request);
+
+        try {
+            $driver = DB::getDriverName();
+            $allTables = $this->listDatabaseTables($driver);
+
+            $tablesToTruncate = array_values(array_filter(
+                $allTables,
+                static fn (string $table): bool => !in_array($table, self::PROTECTED_TABLES, true)
+                    && preg_match('/^[a-zA-Z0-9_]+$/', $table) === 1
+            ));
+
+            if (!empty($tablesToTruncate)) {
+                if ($driver === 'pgsql') {
+                    $quotedTables = implode(', ', array_map(
+                        static fn (string $table): string => '"' . $table . '"',
+                        $tablesToTruncate
+                    ));
+                    DB::statement("TRUNCATE TABLE {$quotedTables} RESTART IDENTITY");
+                } else {
+                    Schema::disableForeignKeyConstraints();
+                    try {
+                        foreach ($tablesToTruncate as $table) {
+                            DB::table($table)->truncate();
+                        }
+                    } finally {
+                        Schema::enableForeignKeyConstraints();
+                    }
+                }
+            }
+
+            // Reset preserved user wallet balances to 0 if the wallets table exists
+            if (Schema::hasTable('wallets')) {
+                $walletColumns = Schema::getColumnListing('wallets');
+                $walletReset = [];
+                foreach (['balance', 'available_balance', 'pending_balance', 'frozen_balance'] as $col) {
+                    if (in_array($col, $walletColumns, true)) {
+                        $walletReset[$col] = 0;
+                    }
+                }
+                if (!empty($walletReset)) {
+                    if (in_array('updated_at', $walletColumns, true)) {
+                        $walletReset['updated_at'] = now();
+                    }
+                    DB::table('wallets')->update($walletReset);
+                }
+            }
+
+            // Re-seed App sample data
+            $seedMessage = 'đã seed lại dữ liệu mẫu App';
+            try {
+                Artisan::call('db:seed', ['--force' => true]);
+            } catch (\Throwable) {
+                $createdCount = $this->insertSampleProducts($request, [
+                    [
+                        'title' => 'Áo khoác Denim Levi\'s Vintage 90s Wash Nhẹ',
+                        'price' => 580000,
+                        'condition' => 'LIKE_NEW',
+                        'status' => 'ACTIVE',
+                        'defect_info' => 'Bạc màu tự nhiên nhẹ ở cổ tay, cúc đồng nguyên bản còn rất đẹp.',
+                    ],
+                    [
+                        'title' => 'Túi đeo chéo Da Thật Retro Khóa Đồng Cổ',
+                        'price' => 750000,
+                        'condition' => 'GOOD',
+                        'status' => 'ACTIVE',
+                        'defect_info' => 'Có vết xước mảnh 1cm ở mặt đáy túi, lớp lót bên trong sạch sẽ.',
+                    ],
+                    [
+                        'title' => 'Áo len Cardigan Giáng Sinh Họa Tiết Bắc Âu',
+                        'price' => 390000,
+                        'condition' => 'LIKE_NEW',
+                        'status' => 'PENDING_REVIEW',
+                        'defect_info' => 'Không xù lông, không rách, khuy gỗ còn đủ nguyên vẹn.',
+                    ],
+                ]);
+                $seedMessage = "đã khởi tạo lại {$createdCount} sản phẩm mẫu App";
+            }
+
+            $this->recordDevToolsAudit($request, 'DEVTOOLS_RESET_APP_DATA', [
+                'truncated_tables_count' => count($tablesToTruncate),
+                'preserved_tables' => ['audit_logs', 'users', 'categories', 'brands', 'system_settings'],
+            ]);
+
+            return redirect()->route('admin.dev_tools.index')
+                ->with('success', "Đã làm mới dữ liệu App (giữ nguyên audit_logs, users, categories, brands, system_settings) và {$seedMessage}.");
+        } catch (\Throwable $e) {
+            return redirect()->route('admin.dev_tools.index')
+                ->with('error', 'Không thể đặt lại dữ liệu App: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Seed sample PENDING_REVIEW products for quick moderation queue testing.
+     */
+    public function seedPendingProducts(Request $request): RedirectResponse
+    {
+        $this->ensureDualGate($request);
+
+        try {
+            $count = max(1, min(10, (int) $request->input('count', 3)));
+
+            $templates = [
+                [
+                    'title' => 'Áo khoác Bomber Da Lộn Vintage Thập Niên 90',
+                    'price' => 620000,
+                    'condition' => 'LIKE_NEW',
+                    'status' => 'PENDING_REVIEW',
+                    'defect_info' => 'Sờn nhẹ phần bo tay áo, khóa kéo kim loại hoạt động trơn tru.',
+                ],
+                [
+                    'title' => 'Máy ảnh Film Compact Olympus Retro Đời Cổ',
+                    'price' => 1450000,
+                    'condition' => 'GOOD',
+                    'status' => 'PENDING_REVIEW',
+                    'defect_info' => 'Thân máy có vài vết xước dăm theo thời gian, ống kính sạch không mốc.',
+                ],
+                [
+                    'title' => 'Áo sơ mi Flannel Kẻ Caro Đỏ Rượu Ấm Áp',
+                    'price' => 290000,
+                    'condition' => 'LIKE_NEW',
+                    'status' => 'PENDING_REVIEW',
+                    'defect_info' => 'Vải cotton dày dặn, không bung chỉ, màu sắc còn rất tươi.',
+                ],
+            ];
+
+            $items = [];
+            for ($i = 0; $i < $count; $i++) {
+                $base = $templates[$i % count($templates)];
+                if ($i >= count($templates)) {
+                    $base['title'] .= ' #' . ($i + 1);
+                }
+                $items[] = $base;
+            }
+
+            $createdCount = $this->insertSampleProducts($request, $items);
+
+            $this->recordDevToolsAudit($request, 'DEVTOOLS_SEED_PENDING_PRODUCTS', [
+                'created_count' => $createdCount,
+            ]);
+
+            return redirect()->route('admin.dev_tools.index')
+                ->with('success', "Đã tạo thêm {$createdCount} sản phẩm mẫu ở trạng thái PENDING_REVIEW để kiểm duyệt.");
+        } catch (\Throwable $e) {
+            return redirect()->route('admin.dev_tools.index')
+                ->with('error', 'Không thể tạo sản phẩm mẫu chờ duyệt: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * List all table names in the current database schema.
+     *
+     * @return array<int, string>
+     */
+    protected function listDatabaseTables(string $driver): array
+    {
+        if ($driver === 'pgsql') {
+            return collect(DB::select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'))
+                ->pluck('tablename')
+                ->map(static fn ($name): string => (string) $name)
+                ->all();
+        }
+
+        return array_map(
+            static fn (string $table): string => str_contains($table, '.')
+                ? substr($table, strrpos($table, '.') + 1)
+                : $table,
+            Schema::getTableListing()
+        );
+    }
+
+    /**
+     * Insert sample products safely using only columns present on the products table.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    protected function insertSampleProducts(Request $request, array $items): int
+    {
+        if (!Schema::hasTable('products')) {
+            return 0;
+        }
+
+        $productColumns = Schema::getColumnListing('products');
+        $sellerId = $this->resolveDemoSellerId($request);
+        $categoryId = Schema::hasTable('categories')
+            ? DB::table('categories')->orderBy('id')->value('id')
+            : null;
+        $brand = Schema::hasTable('brands')
+            ? DB::table('brands')->orderBy('id')->first()
+            : null;
+
+        $hasProductImages = Schema::hasTable('product_images');
+        $imageColumns = $hasProductImages ? Schema::getColumnListing('product_images') : [];
+
+        $created = 0;
+        $now = now();
+
+        foreach ($items as $item) {
+            $title = (string) $item['title'];
+            $slug = Str::slug($title) . '-' . Str::lower(Str::random(6));
+            $sampleImage = 'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=800&q=80';
+
+            $candidate = [
+                'seller_id' => $sellerId,
+                'user_id' => $sellerId,
+                'category_id' => $categoryId,
+                'brand_id' => $brand->id ?? null,
+                'brand_name' => $brand->name ?? 'Vintage Curated',
+                'title' => $title,
+                'name' => $title,
+                'slug' => $slug,
+                'description' => 'Sản phẩm đồ si tuyển chọn phong cách vintage, đã kiểm tra chất lượng cơ bản và chụp ảnh thực tế.',
+                'listing_type' => 'FIXED_PRICE',
+                'price' => $item['price'],
+                'quantity' => 1,
+                'stock_quantity' => 1,
+                'condition' => $item['condition'],
+                'defect_info' => $item['defect_info'],
+                'status' => $item['status'],
+                'location' => 'Quận 1, TP. Hồ Chí Minh',
+                'shipping_note' => 'Giao hàng toàn quốc • Cho kiểm tra trước khi nhận',
+                'label_image_url' => $sampleImage,
+                'verification_image_url' => $sampleImage,
+                'primary_image_url' => $sampleImage,
+                'image_url' => $sampleImage,
+                'authenticity_committed' => true,
+                'submitted_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+
+            $payload = array_intersect_key($candidate, array_flip($productColumns));
+            $productId = DB::table('products')->insertGetId($payload);
+            $created++;
+
+            if ($hasProductImages && $productId) {
+                $imageCandidate = [
+                    'product_id' => $productId,
+                    'image_url' => $sampleImage,
+                    'url' => $sampleImage,
+                    'path' => $sampleImage,
+                    'is_primary' => true,
+                    'sort_order' => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+                $imagePayload = array_intersect_key($imageCandidate, array_flip($imageColumns));
+                if (!empty($imagePayload)) {
+                    DB::table('product_images')->insert($imagePayload);
+                }
+            }
+        }
+
+        return $created;
+    }
+
+    /**
+     * Resolve a regular user ID to own seeded products, falling back to the current admin.
+     */
+    protected function resolveDemoSellerId(Request $request): int
+    {
+        if (Schema::hasTable('users')) {
+            $userColumns = Schema::getColumnListing('users');
+            $query = DB::table('users');
+            if (in_array('role', $userColumns, true)) {
+                $regularUserId = (clone $query)->where('role', 'USER')->orderBy('id')->value('id');
+                if ($regularUserId) {
+                    return (int) $regularUserId;
+                }
+            }
+            $firstUserId = $query->orderBy('id')->value('id');
+            if ($firstUserId) {
+                return (int) $firstUserId;
+            }
+        }
+
+        return (int) $request->user()->id;
+    }
+
+    /**
+     * Record a Developer Tools action in audit_logs safely.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    protected function recordDevToolsAudit(Request $request, string $action, array $metadata = []): void
+    {
+        if (!Schema::hasTable('audit_logs')) {
+            return;
+        }
+
+        try {
+            $columns = Schema::getColumnListing('audit_logs');
+            $now = now();
+            $candidate = [
+                'actor_id' => $request->user()?->id,
+                'user_id' => $request->user()?->id,
+                'action' => $action,
+                'target_type' => 'SYSTEM',
+                'target_id' => null,
+                'entity_type' => 'SYSTEM',
+                'entity_id' => null,
+                'metadata' => json_encode($metadata, JSON_UNESCAPED_UNICODE),
+                'details' => json_encode($metadata, JSON_UNESCAPED_UNICODE),
+                'payload' => json_encode($metadata, JSON_UNESCAPED_UNICODE),
+                'ip_address' => $request->ip(),
+                'user_agent' => (string) $request->userAgent(),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+
+            $payload = array_intersect_key($candidate, array_flip($columns));
+            if (!empty($payload)) {
+                DB::table('audit_logs')->insert($payload);
+            }
+        } catch (\Throwable) {
+            // Do not block DevTools action if audit log schema differs
         }
     }
 }
