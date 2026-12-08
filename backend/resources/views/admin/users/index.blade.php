@@ -16,7 +16,7 @@
     </div>
 
     <!-- Metrics Cards -->
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
             <span class="text-xs font-medium text-[#64748B]">Tổng tài khoản</span>
             <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['total']) }}</p>
@@ -33,10 +33,6 @@
             <span class="text-xs font-medium text-[#64748B]">Cửa hàng</span>
             <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['sellers']) }}</p>
         </div>
-        <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-            <span class="text-xs font-medium text-[#64748B]">Nhân viên nội bộ</span>
-            <p class="text-2xl font-bold tabular-nums text-[#0F172A] mt-1.5">{{ number_format($stats['staff']) }}</p>
-        </div>
     </div>
 
     <!-- Filter & Search Toolbar -->
@@ -52,16 +48,6 @@
             </div>
 
             <div class="w-full md:w-48">
-                <select name="role" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả vai trò</option>
-                    <option value="registered_user" {{ request('role') === 'registered_user' ? 'selected' : '' }}>Người dùng</option>
-                    <option value="moderator" {{ request('role') === 'moderator' ? 'selected' : '' }}>Kiểm duyệt viên</option>
-                    <option value="support" {{ request('role') === 'support' ? 'selected' : '' }}>Nhân viên hỗ trợ</option>
-                    <option value="admin" {{ request('role') === 'admin' ? 'selected' : '' }}>Quản trị viên</option>
-                </select>
-            </div>
-
-            <div class="w-full md:w-44">
                 <select name="status" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
                     <option value="">Tất cả trạng thái</option>
                     <option value="ACTIVE" {{ request('status') === 'ACTIVE' ? 'selected' : '' }}>Đang hoạt động</option>
@@ -73,7 +59,7 @@
                 <button type="submit" class="px-4 py-2.5 bg-[#148F68] text-white rounded-lg text-sm font-semibold hover:bg-[#0F7655] transition-colors cursor-pointer">
                     Lọc
                 </button>
-                @if(request()->anyFilled(['search', 'role', 'status']))
+                @if(request()->anyFilled(['search', 'status']))
                     <a href="{{ route('admin.users.index') }}" class="px-3.5 py-2.5 bg-white border border-[#E2E8F0] text-[#64748B] rounded-lg text-sm font-medium hover:bg-[#F8FAFC] hover:text-[#0F172A] transition-colors flex items-center justify-center">
                         Xóa lọc
                     </a>
@@ -129,11 +115,28 @@
                             </td>
                             <td class="py-4 px-5 text-xs">
                                 @if($user->sellerProfile)
+                                    @php
+                                        $trustScore = (float) $user->sellerProfile->trust_score;
+                                        $isLowTrust = $trustScore < 70;
+                                    @endphp
                                     <div class="font-semibold text-[#0F172A]">
                                         {{ $user->sellerProfile->shop_slug }}
                                     </div>
-                                    <div class="text-[#64748B] mt-0.5">
-                                        Uy tín: <strong class="font-mono text-[#148F68] tabular-nums">{{ number_format((float) $user->sellerProfile->trust_score, 1) }}</strong>
+                                    <div class="mt-0.5 flex items-center gap-1.5 {{ $isLowTrust ? 'font-semibold' : 'text-[#64748B]' }}" @if($isLowTrust) style="color: #DC2626;" @endif>
+                                        <span>Uy tín:</span>
+                                        <strong class="font-mono tabular-nums {{ $isLowTrust ? '' : 'text-[#148F68]' }}" @if($isLowTrust) style="color: #DC2626;" @endif>
+                                            {{ number_format($trustScore, 1) }}
+                                        </strong>
+                                        @if($isLowTrust)
+                                            <span
+                                                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none"
+                                                style="background-color: #FEF2F2; color: #DC2626; border: 1px solid #FECACA;"
+                                                title="Cảnh báo: Điểm uy tín dưới 70"
+                                            >
+                                                <span class="inline-block w-2 h-2 rounded-full" style="background-color: #DC2626;"></span>
+                                                <span>!</span>
+                                            </span>
+                                        @endif
                                     </div>
                                 @else
                                     <span class="text-[#94A3B8]">Chưa mở cửa hàng</span>

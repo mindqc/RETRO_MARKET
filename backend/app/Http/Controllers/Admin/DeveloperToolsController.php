@@ -124,6 +124,7 @@ class DeveloperToolsController extends Controller
                 'DEVTOOLS_RESET_APP_DATA',
                 'DEVTOOLS_SEED_PENDING_PRODUCTS',
                 'DEVTOOLS_REOPEN_AUCTIONS',
+                'DEVTOOLS_FAST_FORWARD_AUCTIONS',
             ])
             ->with('actor')
             ->orderByDesc('id')
@@ -329,44 +330,85 @@ class DeveloperToolsController extends Controller
                     return;
                 }
 
-                $auctionCandidate = [
-                    'status' => 'LIVE',
-                    'starts_at' => $now,
-                    'ends_at' => $endsAt,
-                    'updated_at' => $now,
-                ];
-                $auctionUpdate = array_intersect_key($auctionCandidate, array_flip($auctionColumns));
+                $hasStartingPrice = in_array('starting_price', $auctionColumns, true);
+                $hasCurrentPrice = in_array('current_price', $auctionColumns, true);
 
-                if (!empty($auctionUpdate)) {
-                    $reopenedCount = DB::table('auctions')
-                        ->whereIn('id', $auctionIds)
-                        ->update($auctionUpdate);
+                $selectColumns = ['id'];
+                if ($hasProductId) {
+                    $selectColumns[] = 'product_id';
+                }
+                if ($hasStartingPrice) {
+                    $selectColumns[] = 'starting_price';
+                }
+                if ($hasCurrentPrice) {
+                    $selectColumns[] = 'current_price';
                 }
 
-                if (Schema::hasTable('products') && in_array('product_id', $auctionColumns, true)) {
-                    $productIds = DB::table('auctions')
-                        ->whereIn('id', $auctionIds)
-                        ->whereNotNull('product_id')
-                        ->pluck('product_id')
-                        ->unique()
-                        ->values()
-                        ->all();
+                $auctions = DB::table('auctions')
+                    ->whereIn('id', $auctionIds)
+                    ->get($selectColumns);
 
-                    if (!empty($productIds)) {
-                        $productColumns = Schema::getColumnListing('products');
-                        $productCandidate = [
-                            'status' => 'APPROVED',
-                            'is_hidden' => false,
-                            'is_visible' => true,
-                            'updated_at' => $now,
-                        ];
-                        $productUpdate = array_intersect_key($productCandidate, array_flip($productColumns));
+                $productIds = $hasProductId
+                    ? $auctions->pluck('product_id')->filter(static fn ($id): bool => $id !== null)->unique()->values()->all()
+                    : [];
 
-                        if (!empty($productUpdate)) {
-                            $updatedProductsCount = DB::table('products')
-                                ->whereIn('id', $productIds)
-                                ->update($productUpdate);
+                $productPrices = [];
+                if (Schema::hasTable('products') && !empty($productIds)) {
+                    $productColumns = Schema::getColumnListing('products');
+                    if (in_array('price', $productColumns, true)) {
+                        $productPrices = DB::table('products')
+                            ->whereIn('id', $productIds)
+                            ->pluck('price', 'id')
+                            ->all();
+                    }
+                }
+
+                foreach ($auctions as $auction) {
+                    $auctionCandidate = [
+                        'status' => 'LIVE',
+                        'starts_at' => $now,
+                        'ends_at' => $endsAt,
+                        'updated_at' => $now,
+                    ];
+
+                    $resolvedStartingPrice = $hasStartingPrice ? (float) ($auction->starting_price ?? 0) : 0.0;
+                    if ($hasStartingPrice && $resolvedStartingPrice <= 0) {
+                        $productPrice = ($hasProductId && $auction->product_id !== null)
+                            ? (float) ($productPrices[$auction->product_id] ?? 0)
+                            : 0.0;
+                        $resolvedStartingPrice = $productPrice > 0 ? $productPrice : 250000.0;
+                        $auctionCandidate['starting_price'] = $resolvedStartingPrice;
+                    }
+
+                    if ($hasCurrentPrice) {
+                        $currentPrice = (float) ($auction->current_price ?? 0);
+                        if ($currentPrice <= 0 || ($hasStartingPrice && $currentPrice < $resolvedStartingPrice)) {
+                            $auctionCandidate['current_price'] = $resolvedStartingPrice > 0 ? $resolvedStartingPrice : 250000.0;
                         }
+                    }
+
+                    $auctionUpdate = array_intersect_key($auctionCandidate, array_flip($auctionColumns));
+                    if (!empty($auctionUpdate)) {
+                        $reopenedCount += DB::table('auctions')
+                            ->where('id', $auction->id)
+                            ->update($auctionUpdate);
+                    }
+                }
+
+                if (Schema::hasTable('products') && !empty($productIds)) {
+                    $productColumns = Schema::getColumnListing('products');
+                    $productCandidate = [
+                        'status' => 'APPROVED',
+                        'is_hidden' => false,
+                        'is_visible' => true,
+                        'updated_at' => $now,
+                    ];
+                    $productUpdate = array_intersect_key($productCandidate, array_flip($productColumns));
+
+                    if (!empty($productUpdate)) {
+                        $updatedProductsCount = DB::table('products')
+                            ->whereIn('id', $productIds)
+                            ->update($productUpdate);
                     }
                 }
             });
@@ -392,6 +434,120 @@ class DeveloperToolsController extends Controller
         } catch (\Throwable $e) {
             return redirect()->route('admin.dev_tools.index')
                 ->with('error', 'Không thể mở lại phiên đấu giá mẫu: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Fast-forward all currently LIVE auctions so they end in 3 minutes for demo purposes.
+     */
+    public function fastForwardAuctions(Request $request): RedirectResponse
+    {
+        $this->ensureDualGate($request);
+
+        try {
+            if (!Schema::hasTable('auctions')) {
+                return redirect()->route('admin.dev_tools.index')
+                    ->with('error', 'Không tìm thấy bảng auctions trong cơ sở dữ liệu.');
+            }
+
+            $now = now();
+            $endsAt = $now->copy()->addMinutes(3);
+            $auctionColumns = Schema::getColumnListing('auctions');
+            $updatedCount = 0;
+
+            DB::transaction(function () use ($now, $endsAt, $auctionColumns, &$updatedCount): void {
+                $hasStatus = in_array('status', $auctionColumns, true);
+                $hasProductId = in_array('product_id', $auctionColumns, true);
+                $hasStartingPrice = in_array('starting_price', $auctionColumns, true);
+                $hasCurrentPrice = in_array('current_price', $auctionColumns, true);
+
+                $selectColumns = ['id'];
+                if ($hasProductId) {
+                    $selectColumns[] = 'product_id';
+                }
+                if ($hasStartingPrice) {
+                    $selectColumns[] = 'starting_price';
+                }
+                if ($hasCurrentPrice) {
+                    $selectColumns[] = 'current_price';
+                }
+
+                $query = DB::table('auctions');
+                if ($hasStatus) {
+                    $query->where('status', 'LIVE');
+                }
+                $liveAuctions = $query->get($selectColumns);
+
+                if ($liveAuctions->isEmpty()) {
+                    return;
+                }
+
+                $productPrices = [];
+                if ($hasProductId && Schema::hasTable('products')) {
+                    $productIds = $liveAuctions->pluck('product_id')
+                        ->filter(static fn ($id): bool => $id !== null)
+                        ->unique()
+                        ->values()
+                        ->all();
+                    $productColumns = Schema::getColumnListing('products');
+                    if (!empty($productIds) && in_array('price', $productColumns, true)) {
+                        $productPrices = DB::table('products')
+                            ->whereIn('id', $productIds)
+                            ->pluck('price', 'id')
+                            ->all();
+                    }
+                }
+
+                foreach ($liveAuctions as $auction) {
+                    $candidate = [
+                        'ends_at' => $endsAt,
+                        'updated_at' => $now,
+                    ];
+
+                    $resolvedStartingPrice = $hasStartingPrice ? (float) ($auction->starting_price ?? 0) : 0.0;
+                    if ($hasStartingPrice && $resolvedStartingPrice <= 0) {
+                        $productPrice = ($hasProductId && $auction->product_id !== null)
+                            ? (float) ($productPrices[$auction->product_id] ?? 0)
+                            : 0.0;
+                        $resolvedStartingPrice = $productPrice > 0 ? $productPrice : 250000.0;
+                        $candidate['starting_price'] = $resolvedStartingPrice;
+                    }
+
+                    if ($hasCurrentPrice) {
+                        $currentPrice = (float) ($auction->current_price ?? 0);
+                        if ($currentPrice <= 0) {
+                            $candidate['current_price'] = $resolvedStartingPrice > 0 ? $resolvedStartingPrice : 250000.0;
+                        }
+                    }
+
+                    $payload = array_intersect_key($candidate, array_flip($auctionColumns));
+                    if (!empty($payload)) {
+                        $updatedCount += DB::table('auctions')
+                            ->where('id', $auction->id)
+                            ->update($payload);
+                    }
+                }
+            });
+
+            $this->recordDevToolsAudit(
+                $request,
+                'DEVTOOLS_FAST_FORWARD_AUCTIONS',
+                [
+                    'action_key' => 'FAST_FORWARD_AUCTIONS',
+                    'fast_forwarded_auctions' => $updatedCount,
+                    'ends_at' => $endsAt->toDateTimeString(),
+                ],
+                'Tua nhanh tất cả phiên đấu giá đang diễn ra xuống còn 3 phút'
+            );
+
+            return redirect()->route('admin.dev_tools.index')
+                ->with('success', 'Đã tua nhanh tất cả phiên đấu giá đang diễn ra xuống còn 3 phút.')
+                ->with('job_result', [
+                    'fast_forwarded_auctions' => $updatedCount,
+                ]);
+        } catch (\Throwable $e) {
+            return redirect()->route('admin.dev_tools.index')
+                ->with('error', 'Không thể tua nhanh phiên đấu giá: ' . $e->getMessage());
         }
     }
 

@@ -23,6 +23,8 @@
         'SEED_PENDING' => 'Nạp nhanh bài chờ kiểm duyệt',
         'REOPEN_AUCTIONS' => 'Gia hạn & Mở lại phiên đấu giá mẫu',
         'DEVTOOLS_REOPEN_AUCTIONS' => 'Gia hạn & Mở lại phiên đấu giá mẫu',
+        'FAST_FORWARD_AUCTIONS' => 'Tua nhanh phiên đấu giá còn 3 phút',
+        'DEVTOOLS_FAST_FORWARD_AUCTIONS' => 'Tua nhanh phiên đấu giá còn 3 phút',
     ];
 
     $resolveTaskName = static function ($trig) use ($taskLabelMap, $stripParentheses): string {
@@ -96,6 +98,7 @@
         'products_created' => 'Sản phẩm đã nạp',
         'products_updated' => 'Sản phẩm đã hiển thị',
         'reopened_auctions' => 'Phiên đã mở lại',
+        'fast_forwarded_auctions' => 'Phiên đã tua nhanh',
         'fixed_price_count' => 'Sản phẩm Mua ngay',
         'auction_count' => 'Sản phẩm Đấu giá',
         'status' => 'Trạng thái',
@@ -365,18 +368,32 @@
             </div>
 
             <div class="pt-5 mt-6 border-t" style="border-color: #FFEDD5;">
-                <form method="POST" action="{{ route('admin.dev-tools.reopen-auctions') }}">
-                    @csrf
-                    <button
-                        type="submit"
-                        style="background-color: #EA580C; color: #FFFFFF;"
-                        onmouseover="this.style.backgroundColor='#C2410C'"
-                        onmouseout="this.style.backgroundColor='#EA580C'"
-                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                    >
-                        <span>Mở lại phiên đấu giá</span>
-                    </button>
-                </form>
+                <div class="flex flex-wrap gap-2">
+                    <form method="POST" action="{{ route('admin.dev-tools.reopen-auctions') }}" class="flex-1 min-w-[135px]">
+                        @csrf
+                        <button
+                            type="submit"
+                            style="background-color: #EA580C; color: #FFFFFF;"
+                            onmouseover="this.style.backgroundColor='#C2410C'"
+                            onmouseout="this.style.backgroundColor='#EA580C'"
+                            class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                        >
+                            <span>Mở lại phiên đấu giá</span>
+                        </button>
+                    </form>
+                    <form method="POST" action="{{ route('admin.dev-tools.fast-forward-auctions') }}" class="flex-1 min-w-[135px]">
+                        @csrf
+                        <button
+                            type="submit"
+                            style="background-color: #4F46E5; color: #FFFFFF;"
+                            onmouseover="this.style.backgroundColor='#4338CA'"
+                            onmouseout="this.style.backgroundColor='#4F46E5'"
+                            class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                        >
+                            <span>Tua nhanh còn 3 phút</span>
+                        </button>
+                    </form>
+                </div>
             </div>
         </div>
     </div>
@@ -409,6 +426,7 @@
                             $taskLabel = $resolveTaskName($trig);
                             $isResetTask = ($taskLabel === 'Khôi phục dữ liệu mẫu của App');
                             $isReopenTask = ($taskLabel === 'Gia hạn & Mở lại phiên đấu giá mẫu');
+                            $isFastForwardTask = ($taskLabel === 'Tua nhanh phiên đấu giá còn 3 phút');
                             $summaryItems = $formatResultSummary($trig->new_values ?? null);
                         @endphp
                         <tr class="hover:bg-[#F8FAFC] transition-colors">
@@ -420,8 +438,8 @@
                             </td>
                             <td class="py-4 px-6 whitespace-nowrap">
                                 <span
-                                    class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : ($isReopenTask ? '' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]') }}"
-                                    @if($isReopenTask) style="background-color: #FFF7ED; color: #9A3412; border-color: #FED7AA;" @endif
+                                    class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : (($isReopenTask || $isFastForwardTask) ? '' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]') }}"
+                                    @if($isReopenTask) style="background-color: #FFF7ED; color: #9A3412; border-color: #FED7AA;" @elseif($isFastForwardTask) style="background-color: #EEF2FF; color: #3730A3; border-color: #C7D2FE;" @endif
                                 >
                                     {{ $taskLabel }}
                                 </span>

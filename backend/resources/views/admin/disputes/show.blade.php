@@ -176,7 +176,7 @@
                 </div>
 
                 <!-- Nhân viên phụ trách xử lý -->
-                <div class="pt-3 border-t border-[#E2E8F0] space-y-1">
+                <div class="pt-3 border-t border-[#E2E8F0] space-y-2">
                     <span class="text-xs text-[#64748B] block">Nhân viên phụ trách xử lý</span>
                     <div class="flex items-center justify-between gap-2">
                         <span class="font-semibold text-xs text-[#0F172A]">{{ $assignedStaffName }}</span>
@@ -184,6 +184,30 @@
                             <span class="text-[11px] text-[#64748B] truncate">{{ $resolvedAssignedStaff->email }}</span>
                         @endif
                     </div>
+
+                    @if($isAdmin && !$isResolved && $availableStaff->isNotEmpty())
+                        <form method="POST" action="{{ route('admin.disputes.assign', $dispute->id) }}" class="pt-1 flex items-center gap-2">
+                            @csrf
+                            <select
+                                name="assigned_support_id"
+                                required
+                                class="flex-1 min-w-0 py-1.5 px-2.5 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
+                            >
+                                <option value="" disabled {{ $resolvedAssignedStaff ? '' : 'selected' }}>Chọn người phụ trách...</option>
+                                @foreach($availableStaff as $staff)
+                                    <option value="{{ $staff->id }}" {{ (string) ($resolvedAssignedStaff?->id ?? '') === (string) $staff->id ? 'selected' : '' }}>
+                                        {{ $staff->display_name ?? $staff->email }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            <button
+                                type="submit"
+                                class="shrink-0 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer"
+                            >
+                                Đổi
+                            </button>
+                        </form>
+                    @endif
                 </div>
 
                 <div class="pt-3 border-t border-[#E2E8F0]">

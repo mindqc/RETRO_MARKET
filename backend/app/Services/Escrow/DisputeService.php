@@ -6,6 +6,8 @@ use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Models\Dispute;
@@ -21,6 +23,7 @@ use App\Services\Governance\AuditLogService;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -82,6 +85,8 @@ class DisputeService
             }
 
             $disputeCode = 'DSP-' . date('Y') . '-' . strtoupper(Str::random(6));
+            $assigneeColumn = $this->resolveDisputeAssigneeColumn();
+            $assignedStaffId = $this->resolveLeastLoadedStaffId($assigneeColumn);
 
             $dispute = Dispute::create([
                 'dispute_code' => $disputeCode,
@@ -93,6 +98,11 @@ class DisputeService
                 'buyer_description' => trim($data['description'] ?? ''),
                 'status' => DisputeStatus::OPEN,
             ]);
+
+            if ($assigneeColumn !== null && $assignedStaffId !== null) {
+                $dispute->{$assigneeColumn} = $assignedStaffId;
+                $dispute->save();
+            }
 
             // Save evidences if files were uploaded or URLs provided
             $hasFiles = false;
@@ -457,5 +467,73 @@ class DisputeService
 
             return $lockedDispute->fresh(['order', 'buyer.profile', 'seller.sellerProfile', 'evidences', 'resolvedByAdmin']);
         });
+    }
+
+    /**
+     * Resolve the assignee foreign key column present on the disputes table.
+     */
+    protected function resolveDisputeAssigneeColumn(): ?string
+    {
+        if (! Schema::hasTable('disputes')) {
+            return null;
+        }
+
+        $columns = Schema::getColumnListing('disputes');
+        foreach (['assigned_support_id', 'assigned_to', 'assigned_admin_id'] as $candidate) {
+            if (in_array($candidate, $columns, true)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Pick the active MODERATOR/SUPPORT staff member with the fewest open disputes
+     * (tie-breaking by smallest user ID).
+     */
+    protected function resolveLeastLoadedStaffId(?string $assigneeColumn): ?int
+    {
+        if ($assigneeColumn === null) {
+            return null;
+        }
+
+        $staffIds = User::query()
+            ->where('status', UserStatus::ACTIVE)
+            ->whereIn('role', [UserRole::MODERATOR, UserRole::SUPPORT])
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(static fn ($id): int => (int) $id)
+            ->all();
+
+        if (empty($staffIds)) {
+            return null;
+        }
+
+        $activeLoadMap = DB::table('disputes')
+            ->selectRaw("{$assigneeColumn} as staff_id, COUNT(*) as active_count")
+            ->whereIn($assigneeColumn, $staffIds)
+            ->whereNotIn('status', [
+                DisputeStatus::RESOLVED->value,
+                'CLOSED',
+                'CANCELLED',
+                'REJECTED',
+            ])
+            ->groupBy($assigneeColumn)
+            ->pluck('active_count', 'staff_id')
+            ->all();
+
+        $selectedStaffId = null;
+        $minCount = PHP_INT_MAX;
+
+        foreach ($staffIds as $staffId) {
+            $count = (int) ($activeLoadMap[$staffId] ?? 0);
+            if ($count < $minCount) {
+                $minCount = $count;
+                $selectedStaffId = $staffId;
+            }
+        }
+
+        return $selectedStaffId;
     }
 }

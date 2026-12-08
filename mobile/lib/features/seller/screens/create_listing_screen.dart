@@ -42,10 +42,12 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   late TextEditingController _quantityController;
   late TextEditingController _defectController;
   late TextEditingController _brandController;
-  late TextEditingController _locationController;
-  late TextEditingController _shippingController;
+  late TextEditingController _streetAddressController;
   late TextEditingController _startPriceController;
   late TextEditingController _bidIncrementController;
+
+  String? _selectedProvince;
+  String? _selectedWard;
 
   final List<_OrderedPhotoEntry> _orderedPhotos = [];
   final List<_OrderedPhotoEntry> _defectPhotos = [];
@@ -99,13 +101,185 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     });
   }
 
+  static const String _defaultShippingCarrier = 'SPX Express';
+
+  static const Map<String, List<String>> _vietnamProvinceWards = {
+    'TP. Hồ Chí Minh': [
+      'Phường Bến Nghé',
+      'Phường Bến Thành',
+      'Phường Đa Kao',
+      'Phường Tân Định',
+      'Phường Võ Thị Sáu',
+      'Phường Thảo Điền',
+      'Phường An Phú',
+      'Phường Tân Phong',
+      'Phường Linh Trung',
+      'Phường Hiệp Bình Chánh',
+      'Phường Bình Thọ',
+      'Phường 1 (Quận 10)',
+      'Phường 2 (Quận Tân Bình)',
+      'Xã Bình Hưng',
+      'Xã Nhà Bè',
+    ],
+    'Hà Nội': [
+      'Phường Hàng Bạc',
+      'Phường Hàng Trống',
+      'Phường Tràng Tiền',
+      'Phường Điện Biên',
+      'Phường Kim Mã',
+      'Phường Láng Hạ',
+      'Phường Trung Hòa',
+      'Phường Dịch Vọng',
+      'Phường Mỹ Đình 1',
+      'Phường Quảng An',
+      'Phường Bạch Mai',
+      'Phường Bồ Đề',
+      'Phường Văn Quán',
+      'Xã Đông Anh',
+      'Xã Gia Lâm',
+    ],
+    'Đà Nẵng': [
+      'Phường Hải Châu 1',
+      'Phường Thạch Thang',
+      'Phường Thuận Phước',
+      'Phường An Hải Bắc',
+      'Phường Phước Mỹ',
+      'Phường Mỹ An',
+      'Phường Khuê Mỹ',
+      'Phường Thanh Khê Đông',
+      'Phường Hòa Khánh Bắc',
+      'Phường Hòa Xuân',
+      'Xã Hòa Tiến',
+    ],
+    'Bình Dương': [
+      'Phường Phú Cường',
+      'Phường Chánh Nghĩa',
+      'Phường Hiệp Thành',
+      'Phường Phú Hòa',
+      'Phường Dĩ An',
+      'Phường Đông Hòa',
+      'Phường Lái Thiêu',
+      'Phường Thuận Giao',
+      'Phường Mỹ Phước',
+      'Phường Tân Phước Khánh',
+    ],
+    'Đồng Nai': [
+      'Phường Quyết Thắng',
+      'Phường Thống Nhất',
+      'Phường Tân Mai',
+      'Phường Trảng Dài',
+      'Phường Tam Hiệp',
+      'Phường Long Bình',
+      'Phường Xuân An',
+      'Thị trấn Long Thành',
+      'Thị trấn Trảng Bom',
+      'Xã Phước Tân',
+    ],
+    'Cần Thơ': [
+      'Phường Tân An',
+      'Phường An Cư',
+      'Phường Xuân Khánh',
+      'Phường Hưng Lợi',
+      'Phường An Khánh',
+      'Phường Bình Thủy',
+      'Phường An Thới',
+      'Phường Lê Bình',
+      'Phường Hưng Phú',
+      'Xã Mỹ Khánh',
+    ],
+    'Hải Phòng': [
+      'Phường Minh Khai',
+      'Phường Hoàng Văn Thụ',
+      'Phường Máy Tơ',
+      'Phường Lạc Viên',
+      'Phường Cầu Đất',
+      'Phường Gia Viên',
+      'Phường Cát Bi',
+      'Phường Đằng Hải',
+      'Phường Lãm Hà',
+      'Thị trấn Núi Đèo',
+    ],
+    'Khánh Hòa': [
+      'Phường Lộc Thọ',
+      'Phường Tân Lập',
+      'Phường Phước Tiến',
+      'Phường Vĩnh Nguyên',
+      'Phường Vĩnh Hải',
+      'Phường Vĩnh Hòa',
+      'Phường Cam Nghĩa',
+      'Phường Ninh Hiệp',
+      'Xã Vĩnh Ngọc',
+      'Xã Diên An',
+    ],
+    'Thừa Thiên Huế': [
+      'Phường Phú Hội',
+      'Phường Phú Nhuận',
+      'Phường Vĩnh Ninh',
+      'Phường Thuận Hòa',
+      'Phường Kim Long',
+      'Phường Vỹ Dạ',
+      'Phường An Đông',
+      'Phường Hương Sơ',
+      'Thị trấn Phú Bài',
+    ],
+    'Lâm Đồng': [
+      'Phường 1 (Đà Lạt)',
+      'Phường 2 (Đà Lạt)',
+      'Phường 3 (Đà Lạt)',
+      'Phường 4 (Đà Lạt)',
+      'Phường 8 (Đà Lạt)',
+      'Phường 9 (Đà Lạt)',
+      'Phường 10 (Đà Lạt)',
+      'Phường 1 (Bảo Lộc)',
+      'Phường B\'Lao',
+      'Thị trấn Liên Nghĩa',
+    ],
+    'Bà Rịa - Vũng Tàu': [
+      'Phường 1 (Vũng Tàu)',
+      'Phường 2 (Vũng Tàu)',
+      'Phường Thắng Tam',
+      'Phường Nguyễn An Ninh',
+      'Phường Rạch Dừa',
+      'Phường Phước Trung',
+      'Phường Long Toàn',
+      'Phường Phú Mỹ',
+      'Thị trấn Long Điền',
+    ],
+    'Nghệ An': [
+      'Phường Lê Mao',
+      'Phường Trường Thi',
+      'Phường Hưng Bình',
+      'Phường Quang Trung',
+      'Phường Hà Huy Tập',
+      'Phường Bến Thủy',
+      'Phường Vinh Tân',
+      'Phường Nghi Hương',
+      'Thị trấn Hưng Nguyên',
+    ],
+  };
+
+  String _composeLocationString() {
+    final parts = <String>[
+      _streetAddressController.text.trim(),
+      if (_selectedWard != null && _selectedWard!.trim().isNotEmpty)
+        _selectedWard!.trim(),
+      if (_selectedProvince != null && _selectedProvince!.trim().isNotEmpty)
+        _selectedProvince!.trim(),
+    ].where((part) => part.isNotEmpty).toList();
+    return parts.join(', ');
+  }
+
+  void _syncLocationToViewModel(SellerProductFormViewModel vm) {
+    vm.setLocation(_composeLocationString());
+  }
+
   void _syncSharedFieldsToViewModel(SellerProductFormViewModel vm) {
     vm.title = _titleController.text.trim();
     vm.description = _descriptionController.text.trim();
     vm.brandName = _brandController.text.trim();
     vm.defectInfo = _defectController.text.trim();
-    vm.location = _locationController.text.trim();
-    vm.shippingNote = _shippingController.text.trim();
+    vm.setLocation(_composeLocationString());
+    vm.setShippingNote(_defaultShippingCarrier);
   }
 
   List<CategoryModel> _flattenCategories(List<CategoryModel> categories) {
@@ -558,21 +732,165 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     ).whenComplete(urlController.dispose);
   }
 
+  static const String _defaultQuantity = '1';
+  static const String _defaultBidIncrement = '10000';
+
+  bool _allowPop = false;
+  bool _isExitDialogOpen = false;
+
+  bool _hasUnsavedInput(SellerProductFormViewModel vm) {
+    final hasPhotos = _syncOrderedPhotos(vm).isNotEmpty ||
+        _defectPhotos.isNotEmpty ||
+        _secondaryLabelPhoto != null ||
+        vm.hasLabelImage ||
+        vm.hasVerificationImage;
+    if (hasPhotos) return true;
+
+    final hasText = _titleController.text.trim().isNotEmpty ||
+        _descriptionController.text.trim().isNotEmpty ||
+        _priceController.text.trim().isNotEmpty ||
+        _startPriceController.text.trim().isNotEmpty ||
+        _defectController.text.trim().isNotEmpty ||
+        _brandController.text.trim().isNotEmpty ||
+        _quantityController.text.trim() != _defaultQuantity ||
+        _bidIncrementController.text.trim() != _defaultBidIncrement ||
+        _selectedProvince != null ||
+        _selectedWard != null ||
+        _streetAddressController.text.trim().isNotEmpty;
+    if (hasText) return true;
+
+    if (vm.categoryId != null || vm.authenticityCommitted) {
+      return true;
+    }
+    return false;
+  }
+
+  void _exitScreen() {
+    if (!mounted) return;
+    setState(() {
+      _allowPop = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    });
+  }
+
+  Future<void> _handleAttemptExit(SellerProductFormViewModel vm) async {
+    if (!_hasUnsavedInput(vm)) {
+      _exitScreen();
+      return;
+    }
+
+    if (_isExitDialogOpen) return;
+    _isExitDialogOpen = true;
+
+    final shouldLeave = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: _cardBorder),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+        contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+        title: const Text(
+          'Rời khỏi trang đăng bán?',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: _textPrimary,
+          ),
+        ),
+        content: const Text(
+          'Nội dung bài đăng bạn đang nhập sẽ bị mất nếu chưa lưu bản nháp. Bạn có chắc chắn muốn thoát không?',
+          style: TextStyle(
+            fontSize: 13.5,
+            color: _textSecondary,
+            height: 1.45,
+          ),
+        ),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: activeColor,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(dialogCtx).pop(false),
+                    child: const Text(
+                      'Ở lại',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _requiredRed,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(dialogCtx).pop(true),
+                    child: const Text(
+                      'Vẫn thoát',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    _isExitDialogOpen = false;
+    if (shouldLeave == true) {
+      _exitScreen();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _titleController = TextEditingController();
     _descriptionController = TextEditingController();
     _priceController = TextEditingController();
-    _quantityController = TextEditingController(text: '1');
+    _quantityController = TextEditingController(text: _defaultQuantity);
     _defectController = TextEditingController();
     _brandController = TextEditingController();
-    _locationController = TextEditingController(text: 'Quận 1, TP. Hồ Chí Minh');
-    _shippingController = TextEditingController(
-      text: 'Giao hàng toàn quốc • Cho kiểm tra trước khi nhận',
-    );
+    _streetAddressController = TextEditingController();
     _startPriceController = TextEditingController();
-    _bidIncrementController = TextEditingController(text: '10000');
+    _bidIncrementController = TextEditingController(text: _defaultBidIncrement);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final vm = ref.read(sellerProductFormViewModelProvider);
@@ -581,6 +899,8 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               ? 'AUCTION'
               : 'FIXED_PRICE';
       vm.initForCreate(initialListingType: initialType);
+      vm.setLocation(_composeLocationString());
+      vm.setShippingNote(_defaultShippingCarrier);
       if (initialType == 'AUCTION') {
         vm.minBidIncrement =
             double.tryParse(_bidIncrementController.text.trim()) ?? 10000.0;
@@ -598,8 +918,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     _quantityController.dispose();
     _defectController.dispose();
     _brandController.dispose();
-    _locationController.dispose();
-    _shippingController.dispose();
+    _streetAddressController.dispose();
     _startPriceController.dispose();
     _bidIncrementController.dispose();
     super.dispose();
@@ -620,6 +939,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   static const Color _inputBorder = Color(0xFFCBD5E1);
   static const Color _textSecondary = Color(0xFF475569);
   static const Color _textPrimary = Color(0xFF1E293B);
+  static const Color _requiredRed = Color(0xFFDC2626);
 
   bool get _isAuctionMode =>
       ref.read(sellerProductFormViewModelProvider).listingType == 'AUCTION';
@@ -697,18 +1017,54 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     required String label,
     required Widget child,
   }) {
+    const baseStyle = TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w600,
+      color: Color(0xFF1E293B),
+      height: 1.3,
+    );
+    const requiredStyle = TextStyle(
+      fontSize: 14,
+      fontWeight: FontWeight.w700,
+      color: _requiredRed,
+      height: 1.3,
+    );
+
+    final pattern = RegExp(r'(\(Bắt buộc\)|\*)');
+    final spans = <TextSpan>[];
+    int lastEnd = 0;
+
+    for (final match in pattern.allMatches(label)) {
+      if (match.start > lastEnd) {
+        spans.add(
+          TextSpan(
+            text: label.substring(lastEnd, match.start),
+            style: baseStyle,
+          ),
+        );
+      }
+      spans.add(
+        TextSpan(
+          text: match.group(0),
+          style: requiredStyle,
+        ),
+      );
+      lastEnd = match.end;
+    }
+
+    if (lastEnd < label.length) {
+      spans.add(
+        TextSpan(
+          text: label.substring(lastEnd),
+          style: baseStyle,
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF1E293B),
-            height: 1.3,
-          ),
-        ),
+        Text.rich(TextSpan(children: spans)),
         const SizedBox(height: 6),
         child,
       ],
@@ -720,66 +1076,78 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     final vm = ref.watch(sellerProductFormViewModelProvider);
     final isAuction = vm.listingType == 'AUCTION';
 
-    return Scaffold(
-      backgroundColor: _pageBackground,
-      appBar: AppBar(
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleAttemptExit(vm);
+      },
+      child: Scaffold(
         backgroundColor: _pageBackground,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        title: Text(
-          'Đăng bán sản phẩm mới',
-          style: AppTypography.headingMedium.copyWith(
-            fontSize: 19,
-            color: _textPrimary,
+        appBar: AppBar(
+          backgroundColor: _pageBackground,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: _textPrimary),
+            tooltip: 'Quay lại',
+            onPressed: () => _handleAttemptExit(vm),
           ),
+          title: Text(
+            'Đăng bán sản phẩm mới',
+            style: AppTypography.headingMedium.copyWith(
+              fontSize: 19,
+              color: _textPrimary,
+            ),
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () => _showPreviewSheet(vm),
+              style: TextButton.styleFrom(
+                foregroundColor: activeColor,
+              ),
+              icon: const Icon(Icons.visibility_outlined, size: 18),
+              label: const Text(
+                'Xem trước',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
         ),
-        actions: [
-          TextButton.icon(
-            onPressed: () => _showPreviewSheet(vm),
-            style: TextButton.styleFrom(
-              foregroundColor: activeColor,
-            ),
-            icon: const Icon(Icons.visibility_outlined, size: 18),
-            label: const Text(
-              'Xem trước',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      bottomNavigationBar: _buildBottomActionBar(vm),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // 1. Listing Type Toggle (Fixed Price vs Auction)
-                _buildListingTypeSelector(vm),
-                const SizedBox(height: 16),
+        bottomNavigationBar: _buildBottomActionBar(vm),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. Listing Type Toggle (Fixed Price vs Auction)
+                  _buildListingTypeSelector(vm),
+                  const SizedBox(height: 16),
 
-                // 2. Unified Media & Verification Card (4 clear sections)
-                _buildMediaAndVerificationCard(vm),
-                const SizedBox(height: 16),
+                  // 2. Unified Media & Verification Card (4 clear sections)
+                  _buildMediaAndVerificationCard(vm),
+                  const SizedBox(height: 16),
 
-                // 3. Basic Information Card
-                _buildBasicInfoSection(vm, isAuction),
-                const SizedBox(height: 16),
+                  // 3. Basic Information Card
+                  _buildBasicInfoSection(vm, isAuction),
+                  const SizedBox(height: 16),
 
-                // 4. Condition & Defect Info
-                _buildConditionAndDefectSection(vm),
-                const SizedBox(height: 16),
+                  // 4. Condition & Defect Info
+                  _buildConditionAndDefectSection(vm),
+                  const SizedBox(height: 16),
 
-                // 5. Location & Shipping Options
-                _buildLocationAndShippingSection(vm),
-                const SizedBox(height: 16),
+                  // 5. Location & Shipping Options
+                  _buildLocationAndShippingSection(vm),
+                  const SizedBox(height: 16),
 
-                // 6. Mandatory Authenticity Commitment Checkbox
-                _buildAuthenticityCommitmentSection(vm),
-              ],
+                  // 6. Mandatory Authenticity Commitment Checkbox
+                  _buildAuthenticityCommitmentSection(vm),
+                ],
+              ),
             ),
           ),
         ),
@@ -2106,6 +2474,13 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   }
 
   Widget _buildLocationAndShippingSection(SellerProductFormViewModel vm) {
+    final provinces = _vietnamProvinceWards.keys.toList();
+    final availableWards = _selectedProvince == null
+        ? const <String>[]
+        : (_vietnamProvinceWards[_selectedProvince!] ?? const <String>[]);
+    final selectedWardValue =
+        availableWards.contains(_selectedWard) ? _selectedWard : null;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _sectionCardDecoration(),
@@ -2120,30 +2495,177 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          _buildLabeledField(
-            label: 'Khu vực bán',
-            child: TextFormField(
-              controller: _locationController,
-              decoration: _editorialInputDecoration(
-                hintText: 'VD: Quận 1, TP. Hồ Chí Minh',
-                prefixIcon: const Icon(Icons.location_on_outlined),
-              ),
-              onChanged: vm.setLocation,
+          const Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: 'Khu vực bán ',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _textPrimary,
+                  ),
+                ),
+                TextSpan(
+                  text: '*',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _requiredRed,
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
+          _buildLabeledField(
+            label: 'Tỉnh / Thành phố *',
+            child: DropdownButtonFormField<String>(
+              value: provinces.contains(_selectedProvince)
+                  ? _selectedProvince
+                  : null,
+              isExpanded: true,
+              decoration: _editorialInputDecoration(
+                prefixIcon: const Icon(Icons.location_city_outlined),
+              ),
+              hint: const Text('Chọn Tỉnh / Thành phố'),
+              items: provinces
+                  .map(
+                    (province) => DropdownMenuItem<String>(
+                      value: province,
+                      child: Text(
+                        province,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                setState(() {
+                  _selectedProvince = value;
+                  _selectedWard = null;
+                });
+                _syncLocationToViewModel(vm);
+              },
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Vui lòng chọn Tỉnh / Thành phố';
+                }
+                return null;
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildLabeledField(
+            label: 'Phường / Xã *',
+            child: DropdownButtonFormField<String>(
+              key: ValueKey('ward_dropdown_${_selectedProvince ?? 'none'}'),
+              value: selectedWardValue,
+              isExpanded: true,
+              decoration: _editorialInputDecoration(
+                prefixIcon: const Icon(Icons.map_outlined),
+              ),
+              hint: Text(
+                _selectedProvince == null
+                    ? 'Chọn Tỉnh / Thành phố trước'
+                    : 'Chọn Phường / Xã',
+              ),
+              items: availableWards
+                  .map(
+                    (ward) => DropdownMenuItem<String>(
+                      value: ward,
+                      child: Text(
+                        ward,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _selectedProvince == null
+                  ? null
+                  : (value) {
+                      setState(() {
+                        _selectedWard = value;
+                      });
+                      _syncLocationToViewModel(vm);
+                    },
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Vui lòng chọn Phường / Xã';
+                }
+                return null;
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildLabeledField(
+            label: 'Địa chỉ chi tiết *',
+            child: TextFormField(
+              controller: _streetAddressController,
+              decoration: _editorialInputDecoration(
+                hintText: 'VD: 123 Nguyễn Huệ',
+                prefixIcon: const Icon(Icons.location_on_outlined),
+              ),
+              validator: (v) {
+                if (v == null || v.trim().isEmpty) {
+                  return 'Vui lòng nhập địa chỉ chi tiết (số nhà, tên đường)';
+                }
+                return null;
+              },
+              onChanged: (_) => _syncLocationToViewModel(vm),
+            ),
+          ),
+          const SizedBox(height: 16),
           _buildLabeledField(
             label: 'Phương thức giao hàng',
-            child: TextFormField(
-              controller: _shippingController,
-              keyboardType: TextInputType.multiline,
-              minLines: 2,
-              maxLines: 4,
-              decoration: _editorialInputDecoration(
-                hintText: 'VD: Giao hàng toàn quốc, cho kiểm tra trước khi nhận',
-                prefixIcon: const Icon(Icons.local_shipping_outlined),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _cardBorder),
               ),
-              onChanged: vm.setShippingNote,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.local_shipping_outlined,
+                    size: 20,
+                    color: _textSecondary,
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      _defaultShippingCarrier,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: _textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: _inputBorder),
+                    ),
+                    child: const Text(
+                      'Mặc định của sàn',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -2219,7 +2741,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     final orderedPhotos = List<_OrderedPhotoEntry>.from(_syncOrderedPhotos(vm));
     final titleText = _titleController.text.trim();
     final descriptionText = _descriptionController.text.trim();
-    final locationText = _locationController.text.trim();
+    final locationText = _composeLocationString();
     final isAuction = vm.listingType == 'AUCTION';
     final previewPrice = isAuction
         ? (double.tryParse(_startPriceController.text.trim()) ?? 0)
@@ -2865,8 +3387,8 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     vm.description = _descriptionController.text.trim();
     vm.brandName = _brandController.text.trim();
     vm.defectInfo = _defectController.text.trim();
-    vm.location = _locationController.text.trim();
-    vm.shippingNote = _shippingController.text.trim();
+    vm.setLocation(_composeLocationString());
+    vm.setShippingNote(_defaultShippingCarrier);
     if (vm.listingType == 'AUCTION') {
       final startPrice =
           double.tryParse(_startPriceController.text.trim()) ?? 0.0;

@@ -27,15 +27,104 @@ class DisputeManagementController extends Controller
     ) {}
 
     /**
+     * Determine whether the authenticated actor holds the supreme Admin role.
+     */
+    protected function isAdminUser(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        $roleValue = $user->role instanceof \BackedEnum
+            ? strtolower((string) $user->role->value)
+            : strtolower((string) $user->role);
+
+        return $user->isAdmin() || $roleValue === 'admin';
+    }
+
+    /**
+     * Resolve the staff assignee column name present on the disputes table.
+     */
+    protected function resolveAssigneeColumn(): string
+    {
+        $columns = Schema::getColumnListing((new Dispute())->getTable());
+        foreach (['assigned_support_id', 'assigned_to', 'assigned_admin_id', 'admin_id'] as $candidate) {
+            if (in_array($candidate, $columns, true)) {
+                return $candidate;
+            }
+        }
+
+        return 'assigned_support_id';
+    }
+
+    /**
+     * Extract the assigned staff user ID from a Dispute model regardless of column alias.
+     */
+    protected function getDisputeAssigneeId(Dispute $dispute): ?int
+    {
+        foreach (['assigned_support_id', 'assigned_to', 'assigned_admin_id', 'admin_id'] as $column) {
+            $value = $dispute->getAttribute($column);
+            if ($value !== null && $value !== '') {
+                return (int) $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Ensure non-Admin staff can only view or handle disputes assigned to themselves.
+     */
+    protected function ensureStaffCanAccessDispute(?User $actor, Dispute $dispute): void
+    {
+        if ($this->isAdminUser($actor)) {
+            return;
+        }
+
+        $assignedId = $this->getDisputeAssigneeId($dispute);
+        if (! $actor || $assignedId === null || $assignedId !== (int) $actor->id) {
+            abort(403, 'Bạn chỉ được xem và xử lý khiếu nại được phân công.');
+        }
+    }
+
+    /**
+     * Load active internal staff list for Admin filtering and reassignment.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\User>
+     */
+    protected function loadAssignableStaffMembers()
+    {
+        return User::query()
+            ->whereRaw('LOWER(CAST(role AS TEXT)) IN (?, ?, ?)', ['admin', 'moderator', 'support'])
+            ->orderByRaw("CASE WHEN LOWER(CAST(role AS TEXT)) = 'moderator' THEN 1 WHEN LOWER(CAST(role AS TEXT)) = 'support' THEN 2 ELSE 3 END")
+            ->orderBy('display_name')
+            ->get(['id', 'display_name', 'email', 'role', 'status']);
+    }
+
+    /**
      * Display Dispute Management Queue (Screen A-DP-01).
      */
     public function index(Request $request): View
     {
-        $query = Dispute::query()
-            ->with(['order', 'buyer.profile', 'seller.sellerProfile', 'assignedSupport']);
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+        $isAdmin = $this->isAdminUser($actor);
+        $assigneeColumn = $this->resolveAssigneeColumn();
+
+        $baseQuery = static function () use ($isAdmin, $assigneeColumn, $actor) {
+            $q = Dispute::query();
+            if (! $isAdmin) {
+                $q->where($assigneeColumn, $actor?->id ?? -1);
+            }
+
+            return $q;
+        };
+
+        $query = $baseQuery()
+            ->with(['order', 'buyer.profile', 'seller.sellerProfile', 'assignedSupport', 'resolvedByAdmin']);
 
         // Search: dispute_code, order_code, buyer, seller
-        if ($search = $request->input('search')) {
+        if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('dispute_code', 'ilike', "%{$search}%")
                     ->orWhereHas('order', fn ($oq) => $oq->where('order_code', 'ilike', "%{$search}%"))
@@ -45,36 +134,68 @@ class DisputeManagementController extends Controller
         }
 
         // Status Filter
-        if ($status = $request->input('status')) {
+        if ($status = trim((string) $request->input('status', ''))) {
             $query->where('status', $status);
         }
 
         // Reason Category Filter
-        if ($reasonCategory = $request->input('reason_category')) {
+        if ($reasonCategory = trim((string) $request->input('reason_category', ''))) {
             $query->where('reason_category', $reasonCategory);
         }
 
-        // Summary Statistics
-        $stats = [
-            'total' => Dispute::count(),
-            'open' => Dispute::where('status', DisputeStatus::OPEN)->count(),
-            'need_more_info' => Dispute::where('status', DisputeStatus::NEED_MORE_INFO)->count(),
-            'resolved' => Dispute::where('status', DisputeStatus::RESOLVED)->count(),
-            'frozen_amount' => (float) Order::where('dispute_status', '!=', DisputeStatus::NONE)
+        // Admin-only Assigned Staff Filter
+        if ($isAdmin && $request->filled('assigned_support_id')) {
+            $assigneeFilter = trim((string) $request->input('assigned_support_id'));
+            if ($assigneeFilter === 'unassigned') {
+                $query->whereNull($assigneeColumn);
+            } elseif (ctype_digit($assigneeFilter)) {
+                $query->where($assigneeColumn, (int) $assigneeFilter);
+            }
+        }
+
+        // Summary Statistics (scoped to actor's assigned cases if not Admin)
+        if ($isAdmin) {
+            $frozenAmount = (float) Order::where('dispute_status', '!=', DisputeStatus::NONE)
                 ->where('escrow_status', EscrowStatus::HELD)
-                ->sum('item_subtotal'),
+                ->sum('item_subtotal');
+        } else {
+            $scopedOrderIds = $baseQuery()
+                ->pluck('order_id')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $frozenAmount = empty($scopedOrderIds)
+                ? 0.0
+                : (float) Order::whereIn('id', $scopedOrderIds)
+                    ->where('dispute_status', '!=', DisputeStatus::NONE)
+                    ->where('escrow_status', EscrowStatus::HELD)
+                    ->sum('item_subtotal');
+        }
+
+        $stats = [
+            'total' => $baseQuery()->count(),
+            'open' => $baseQuery()->where('status', DisputeStatus::OPEN)->count(),
+            'need_more_info' => $baseQuery()->where('status', DisputeStatus::NEED_MORE_INFO)->count(),
+            'resolved' => $baseQuery()->where('status', DisputeStatus::RESOLVED)->count(),
+            'frozen_amount' => $frozenAmount,
         ];
 
         $disputes = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
 
-        return view('admin.disputes.index', compact('disputes', 'stats'));
+        return view('admin.disputes.index', compact('disputes', 'stats', 'isAdmin', 'staffMembers'));
     }
 
     /**
      * Display Split-Pane Evidence Workbench & Verdict Case Room (Screen A-DP-02).
      */
-    public function show(int $id): View
+    public function show(Request $request, int $id): View
     {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+
         $dispute = Dispute::with([
             'order.items.product.primaryImage',
             'order.items.product.images',
@@ -85,6 +206,8 @@ class DisputeManagementController extends Controller
             'assignedSupport',
             'resolvedByAdmin',
         ])->findOrFail($id);
+
+        $this->ensureStaffCanAccessDispute($actor, $dispute);
 
         $order = $dispute->order;
         $firstItem = $order?->items?->first();
@@ -129,44 +252,36 @@ class DisputeManagementController extends Controller
 
         $assignedStaff = $dispute->assignedSupport ?? $dispute->resolvedByAdmin;
         if (! $assignedStaff) {
-            $fallbackStaffId = $dispute->assigned_to ?? $dispute->admin_id ?? null;
+            $fallbackStaffId = $this->getDisputeAssigneeId($dispute);
             if ($fallbackStaffId) {
                 $assignedStaff = User::find($fallbackStaffId);
             }
         }
 
-        $demoStaffEmails = [
-            'domixi@izithrift.vn',
-            'tusena@izithrift.vn',
-            'minhtk@izithrift.vn',
-        ];
-
-        $staffMembers = User::query()
-            ->whereIn('email', $demoStaffEmails)
-            ->get(['id', 'display_name', 'email', 'role'])
-            ->sortBy(fn (User $staff) => array_search($staff->email, $demoStaffEmails, true))
-            ->values();
-
-        if ($staffMembers->isEmpty()) {
-            $staffMembers = User::query()
-                ->whereRaw('LOWER(CAST(role AS TEXT)) IN (?, ?, ?)', ['admin', 'moderator', 'support'])
-                ->orderBy('display_name')
-                ->get(['id', 'display_name', 'email', 'role']);
-        }
+        $isAdmin = $this->isAdminUser($actor);
+        $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
 
         return view('admin.disputes.show', compact(
             'dispute',
             'orderSummary',
             'assignedStaff',
-            'staffMembers'
+            'staffMembers',
+            'isAdmin'
         ));
     }
 
     /**
-     * Assign a staff member to handle the dispute case.
+     * Assign or reassign a staff member to handle the dispute case (Admin only).
      */
     public function assignStaff(Request $request, int $id): RedirectResponse
     {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+
+        if (! $this->isAdminUser($actor)) {
+            abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền phân công hoặc đổi người phụ trách khiếu nại.');
+        }
+
         $dispute = Dispute::findOrFail($id);
 
         $validated = $request->validate([
@@ -177,10 +292,20 @@ class DisputeManagementController extends Controller
         ]);
 
         $staff = User::findOrFail($validated['assigned_support_id']);
+        $staffRole = $staff->role instanceof \BackedEnum
+            ? strtolower((string) $staff->role->value)
+            : strtolower((string) $staff->role);
+
+        if (! in_array($staffRole, ['admin', 'moderator', 'support'], true)) {
+            return redirect()->back()
+                ->with('error', 'Chỉ có thể phân công khiếu nại cho tài khoản nhân viên nội bộ.');
+        }
+
+        $previousAssigneeId = $this->getDisputeAssigneeId($dispute);
         $disputeColumns = Schema::getColumnListing($dispute->getTable());
 
         $updates = [];
-        foreach (['assigned_support_id', 'assigned_to', 'admin_id'] as $column) {
+        foreach (['assigned_support_id', 'assigned_to', 'assigned_admin_id', 'admin_id'] as $column) {
             if (in_array($column, $disputeColumns, true)) {
                 $updates[$column] = $staff->id;
             }
@@ -191,10 +316,25 @@ class DisputeManagementController extends Controller
                 $dispute->fill($updates);
                 $dispute->save();
             });
+
+            $this->auditLogService->record(
+                actor: $actor,
+                action: 'DISPUTE_ASSIGNED',
+                targetType: 'disputes',
+                targetId: $dispute->id,
+                reason: "Phân công nhân viên {$staff->display_name} phụ trách khiếu nại {$dispute->dispute_code}",
+                oldValues: ['assigned_support_id' => $previousAssigneeId],
+                newValues: [
+                    'assigned_support_id' => $staff->id,
+                    'assigned_staff_name' => $staff->display_name,
+                    'dispute_code' => $dispute->dispute_code,
+                ],
+                ipAddress: $request->ip()
+            );
         }
 
-        return redirect()->route('admin.disputes.show', $dispute->id)
-            ->with('success', "Đã phân công nhân viên {$staff->display_name} phụ trách hồ sơ khiếu nại.");
+        return redirect()->back()
+            ->with('success', "Đã phân công nhân viên {$staff->display_name} phụ trách hồ sơ khiếu nại {$dispute->dispute_code}.");
     }
 
     /**
@@ -202,7 +342,11 @@ class DisputeManagementController extends Controller
      */
     public function requestInfo(Request $request, int $id): RedirectResponse
     {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+
         $dispute = Dispute::findOrFail($id);
+        $this->ensureStaffCanAccessDispute($actor, $dispute);
 
         $validated = $request->validate([
             'message_note' => 'required|string|min:5|max:1000',
@@ -211,8 +355,6 @@ class DisputeManagementController extends Controller
             'message_note.min' => 'Nội dung yêu cầu phải có ít nhất 5 ký tự.',
         ]);
 
-        /** @var \App\Models\User|null $actor */
-        $actor = Auth::guard('web')->user() ?? $request->user();
         $previousStatus = $dispute->status instanceof \BackedEnum
             ? (string) $dispute->status->value
             : (string) $dispute->status;
@@ -273,13 +415,14 @@ class DisputeManagementController extends Controller
     {
         /** @var \App\Models\User|null $actor */
         $actor = Auth::guard('web')->user() ?? $request->user();
+        $dispute = Dispute::findOrFail($id);
+
+        $this->ensureStaffCanAccessDispute($actor, $dispute);
 
         // Enforce strict Separation of Duties at controller entrypoint
-        if (! $actor?->isAdmin()) {
-            throw new RolePermissionDeniedException('Chỉ có quản trị viên tối cao (Admin) mới có thẩm quyền ra phán quyết khiếu nại tài chính (PERM-CM-09 / DEC-08-03).');
+        if (! $this->isAdminUser($actor)) {
+            abort(403, 'Chỉ có quản trị viên tối cao (Admin) mới có thẩm quyền ra phán quyết khiếu nại tài chính (PERM-CM-09 / DEC-08-03).');
         }
-
-        $dispute = Dispute::findOrFail($id);
 
         $validated = $request->validate([
             'verdict' => 'required|string|in:APPROVE_BUYER_REFUND,RELEASE_TO_SELLER,PARTIAL_REFUND',

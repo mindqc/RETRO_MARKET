@@ -31,10 +31,16 @@ class UserManagementController extends Controller
      */
     public function index(Request $request): View
     {
-        $query = User::query()->with(['sellerProfile']);
+        // Auto-sync: suspend any active App user whose trust_score < 50
+        SellerProfile::syncLowTrustSuspensions();
+
+        $staffRoles = [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT];
+        $appUsersQuery = static fn () => User::query()->whereNotIn('role', $staffRoles);
+
+        $query = $appUsersQuery()->with(['sellerProfile']);
 
         // Search: display_name, email, phone
-        if ($search = $request->input('search')) {
+        if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('display_name', 'ilike', "%{$search}%")
                     ->orWhere('email', 'ilike', "%{$search}%")
@@ -42,28 +48,95 @@ class UserManagementController extends Controller
             });
         }
 
-        // Role filter
-        if ($role = $request->input('role')) {
-            $query->where('role', $role);
-        }
-
         // Status filter
-        if ($status = $request->input('status')) {
-            $query->where('status', $status);
+        $statusFilter = strtoupper(trim((string) $request->input('status', '')));
+        if ($statusFilter === UserStatus::ACTIVE->value) {
+            $query->where('status', UserStatus::ACTIVE);
+        } elseif ($statusFilter === UserStatus::SUSPENDED->value) {
+            $query->where('status', '!=', UserStatus::ACTIVE);
         }
 
-        // Summary Stats
+        // Summary Stats (App users only, excluding internal staff)
         $stats = [
-            'total' => User::count(),
-            'active' => User::where('status', UserStatus::ACTIVE)->count(),
-            'suspended' => User::where('status', UserStatus::SUSPENDED)->count(),
-            'sellers' => SellerProfile::count(),
-            'staff' => User::whereIn('role', [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT])->count(),
+            'total' => $appUsersQuery()->count(),
+            'active' => $appUsersQuery()->where('status', UserStatus::ACTIVE)->count(),
+            'suspended' => $appUsersQuery()->where('status', '!=', UserStatus::ACTIVE)->count(),
+            'sellers' => SellerProfile::whereHas('user', static function ($q) use ($staffRoles): void {
+                $q->whereNotIn('role', $staffRoles);
+            })->count(),
         ];
 
-        $users = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        // Keep ACTIVE accounts on top, push locked/banned accounts to the bottom
+        $users = $query
+            ->orderByRaw("CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END ASC")
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString();
 
         return view('admin.users.index', compact('users', 'stats'));
+    }
+
+    /**
+     * Display Internal Staff Management List (Admin only).
+     */
+    public function staffIndex(Request $request): View
+    {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+        $actorRole = $actor?->role instanceof \BackedEnum
+            ? strtolower((string) $actor->role->value)
+            : strtolower((string) ($actor?->role ?? ''));
+
+        if (! (($actor?->isAdmin() ?? false) || $actorRole === 'admin')) {
+            abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền truy cập trang Quản lý nhân viên.');
+        }
+
+        $staffRoles = [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT];
+        $query = User::query()->whereIn('role', $staffRoles);
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('display_name', 'ilike', "%{$search}%")
+                    ->orWhere('email', 'ilike', "%{$search}%")
+                    ->orWhere('phone', 'ilike', "%{$search}%");
+            });
+        }
+
+        $roleFilter = strtolower(trim((string) $request->input('role', '')));
+        $roleMap = [
+            'admin' => UserRole::ADMIN,
+            'moderator' => UserRole::MODERATOR,
+            'support' => UserRole::SUPPORT,
+        ];
+        if (isset($roleMap[$roleFilter])) {
+            $query->where('role', $roleMap[$roleFilter]);
+        }
+
+        $statusFilter = strtoupper(trim((string) $request->input('status', '')));
+        $statusMap = [
+            'ACTIVE' => UserStatus::ACTIVE,
+            'SUSPENDED' => UserStatus::SUSPENDED,
+        ];
+        if (isset($statusMap[$statusFilter])) {
+            $query->where('status', $statusMap[$statusFilter]);
+        }
+
+        $stats = [
+            'total' => User::whereIn('role', $staffRoles)->count(),
+            'admins' => User::where('role', UserRole::ADMIN)->count(),
+            'moderators' => User::where('role', UserRole::MODERATOR)->count(),
+            'support' => User::where('role', UserRole::SUPPORT)->count(),
+            'active' => User::whereIn('role', $staffRoles)->where('status', UserStatus::ACTIVE)->count(),
+            'suspended' => User::whereIn('role', $staffRoles)->where('status', UserStatus::SUSPENDED)->count(),
+        ];
+
+        $staffMembers = $query
+            ->orderByRaw("CASE WHEN role = 'admin' THEN 1 WHEN role = 'moderator' THEN 2 WHEN role = 'support' THEN 3 ELSE 4 END")
+            ->orderBy('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('admin.staff.index', compact('staffMembers', 'stats'));
     }
 
     /**

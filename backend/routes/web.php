@@ -212,44 +212,65 @@ Route::prefix('admin')->name('admin.')->group(function () {
                 ->name('update_role');
         });
 
-        // P8-05: Platform Settings (Buyer Protection Fee & Timers) (A-ST-01)
-        Route::prefix('settings')->name('settings.')->group(function () {
-            Route::get('/', [PlatformSettingsController::class, 'index'])
-                ->middleware('admin.can:settings.manage')
-                ->name('index');
+        // System Section — Strictly ADMIN only (403 for MODERATOR / SUPPORT)
+        Route::middleware([function (\Illuminate\Http\Request $request, \Closure $next) {
+            $user = \Illuminate\Support\Facades\Auth::guard('web')->user() ?? $request->user();
+            $roleValue = $user?->role instanceof \BackedEnum
+                ? strtolower((string) $user->role->value)
+                : strtolower((string) ($user?->role ?? ''));
 
-            Route::post('/', [PlatformSettingsController::class, 'update'])
-                ->middleware('admin.can:settings.manage')
-                ->name('update');
+            if (! (($user?->isAdmin() ?? false) || $roleValue === 'admin')) {
+                abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền truy cập khu vực Hệ thống.');
+            }
+
+            return $next($request);
+        }])->group(function () {
+            // Internal Staff Management
+            Route::get('/staff', [UserManagementController::class, 'staffIndex'])
+                ->name('staff.index');
+
+            // P8-05: Platform Settings (Buyer Protection Fee & Timers) (A-ST-01)
+            Route::prefix('settings')->name('settings.')->group(function () {
+                Route::get('/', [PlatformSettingsController::class, 'index'])
+                    ->middleware('admin.can:settings.manage')
+                    ->name('index');
+
+                Route::post('/', [PlatformSettingsController::class, 'update'])
+                    ->middleware('admin.can:settings.manage')
+                    ->name('update');
+            });
+
+            // P8-05: Admin Activity Audit Logs (A-AD-01) - Strictly Read-Only
+            Route::prefix('audit-logs')->name('audit_logs.')->group(function () {
+                Route::get('/', [AuditLogController::class, 'index'])
+                    ->middleware('admin.can:audit_logs.view')
+                    ->name('index');
+            });
+
+            // P8-05: Developer Tools & Manual Job Triggers (A-DT-01) - Dual-Gate Security (Admin + DEMO_MODE=true)
+            Route::prefix('dev-tools')->name('dev_tools.')->group(function () {
+                Route::get('/', [DeveloperToolsController::class, 'index'])
+                    ->name('index');
+
+                Route::post('/trigger', [DeveloperToolsController::class, 'trigger'])
+                    ->name('trigger');
+            });
+
+            Route::prefix('dev-tools')->name('dev-tools.')->group(function () {
+                Route::post('/reset-app-data', [DeveloperToolsController::class, 'resetAppData'])
+                    ->name('reset-app-data');
+
+                Route::post('/seed-pending', [DeveloperToolsController::class, 'seedPendingProducts'])
+                    ->name('seed-pending');
+
+                Route::post('/reopen-auctions', [DeveloperToolsController::class, 'reopenAuctions'])
+                    ->name('reopen-auctions');
+
+                Route::post('/fast-forward-auctions', [DeveloperToolsController::class, 'fastForwardAuctions'])
+                    ->name('fast-forward-auctions');
+            });
+
+            Route::get('/devtools', fn () => redirect()->route('admin.dev_tools.index'))->name('devtools.redirect');
         });
-
-        // P8-05: Admin Activity Audit Logs (A-AD-01) - Strictly Read-Only
-        Route::prefix('audit-logs')->name('audit_logs.')->group(function () {
-            Route::get('/', [AuditLogController::class, 'index'])
-                ->middleware('admin.can:audit_logs.view')
-                ->name('index');
-        });
-
-        // P8-05: Developer Tools & Manual Job Triggers (A-DT-01) - Dual-Gate Security (Admin + DEMO_MODE=true)
-        Route::prefix('dev-tools')->name('dev_tools.')->group(function () {
-            Route::get('/', [DeveloperToolsController::class, 'index'])
-                ->name('index');
-
-            Route::post('/trigger', [DeveloperToolsController::class, 'trigger'])
-                ->name('trigger');
-        });
-
-        Route::prefix('dev-tools')->name('dev-tools.')->group(function () {
-            Route::post('/reset-app-data', [DeveloperToolsController::class, 'resetAppData'])
-                ->name('reset-app-data');
-
-            Route::post('/seed-pending', [DeveloperToolsController::class, 'seedPendingProducts'])
-                ->name('seed-pending');
-
-            Route::post('/reopen-auctions', [DeveloperToolsController::class, 'reopenAuctions'])
-                ->name('reopen-auctions');
-        });
-
-        Route::get('/devtools', fn () => redirect()->route('admin.dev_tools.index'))->name('devtools.redirect');
     });
 });

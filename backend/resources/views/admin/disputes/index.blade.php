@@ -4,6 +4,15 @@
 @section('header_title', 'Tranh chấp & Khiếu nại')
 
 @section('content')
+@php
+    $currentUser = auth('web')->user();
+    $roleVal = $currentUser?->role instanceof \BackedEnum
+        ? strtolower((string) $currentUser->role->value)
+        : strtolower((string) ($currentUser?->role ?? ''));
+    $isAdminView = isset($isAdmin) ? (bool) $isAdmin : (($currentUser?->isAdmin() ?? false) || $roleVal === 'admin');
+    $assignableStaff = collect($staffMembers ?? []);
+@endphp
+
 <div class="space-y-6">
     <!-- Breadcrumb & Header -->
     <div>
@@ -13,6 +22,11 @@
             <span class="text-[#0F172A] font-medium">Tranh chấp &amp; Khiếu nại</span>
         </nav>
         <h1 class="text-2xl font-bold text-[#0F172A]">Tranh chấp &amp; Khiếu nại</h1>
+        @if(!$isAdminView)
+            <p class="text-xs text-[#64748B] mt-1">
+                Hiển thị các hồ sơ khiếu nại đang được phân công cho bạn phụ trách.
+            </p>
+        @endif
     </div>
 
     <!-- Metrics Cards -->
@@ -71,10 +85,22 @@
                     <option value="OTHER" {{ request('reason_category') === 'OTHER' ? 'selected' : '' }}>Lý do khác</option>
                 </select>
 
+                @if($isAdminView)
+                    <select name="assigned_support_id" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả người phụ trách</option>
+                        <option value="unassigned" {{ request('assigned_support_id') === 'unassigned' ? 'selected' : '' }}>Chưa phân công</option>
+                        @foreach($assignableStaff as $staff)
+                            <option value="{{ $staff->id }}" {{ (string) request('assigned_support_id') === (string) $staff->id ? 'selected' : '' }}>
+                                {{ $staff->display_name ?? $staff->email }}
+                            </option>
+                        @endforeach
+                    </select>
+                @endif
+
                 <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
                     Lọc
                 </button>
-                @if(request()->hasAny(['search', 'status', 'reason_category']))
+                @if(request()->hasAny($isAdminView ? ['search', 'status', 'reason_category', 'assigned_support_id'] : ['search', 'status', 'reason_category']))
                     <a href="{{ route('admin.disputes.index') }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
                         Xóa lọc
                     </a>
@@ -94,6 +120,9 @@
                         <th class="py-3.5 px-5">Người khiếu nại</th>
                         <th class="py-3.5 px-5">Người bán</th>
                         <th class="py-3.5 px-5">Lý do</th>
+                        @if($isAdminView)
+                            <th class="py-3.5 px-5">Người phụ trách</th>
+                        @endif
                         <th class="py-3.5 px-5 text-right">Tiền tạm khóa</th>
                         <th class="py-3.5 px-5 text-center">Trạng thái</th>
                         <th class="py-3.5 px-5 text-right">Thao tác</th>
@@ -103,6 +132,7 @@
                     @forelse($disputes as $dispute)
                         @php
                             $st = $dispute->status instanceof \App\Enums\DisputeStatus ? $dispute->status : \App\Enums\DisputeStatus::tryFrom($dispute->status);
+                            $isResolvedRow = ($st === \App\Enums\DisputeStatus::RESOLVED);
                             $statusColor = match($st) {
                                 \App\Enums\DisputeStatus::OPEN => 'text-rose-600',
                                 \App\Enums\DisputeStatus::NEED_MORE_INFO => 'text-amber-700',
@@ -117,6 +147,11 @@
                                 'OTHER' => 'Lý do khác',
                                 default => $dispute->reason_category,
                             };
+                            $assignedStaffRow = $dispute->assignedSupport ?? $dispute->resolvedByAdmin;
+                            $currentAssigneeId = $dispute->assigned_support_id
+                                ?? $dispute->assigned_to
+                                ?? $dispute->assigned_admin_id
+                                ?? $assignedStaffRow?->id;
                         @endphp
                         <tr class="hover:bg-[#F8FAFC] transition-colors">
                             <td class="py-4 px-5">
@@ -137,11 +172,11 @@
                                 @endif
                             </td>
                             <td class="py-4 px-5 text-xs">
-                                <p class="font-medium text-[#0F172A]">{{ $dispute->buyer->full_name ?? 'Chưa rõ' }}</p>
+                                <p class="font-medium text-[#0F172A]">{{ $dispute->buyer->display_name ?? $dispute->buyer->full_name ?? 'Chưa rõ' }}</p>
                                 <p class="text-[#64748B] mt-0.5">{{ $dispute->buyer->email ?? '' }}</p>
                             </td>
                             <td class="py-4 px-5 text-xs">
-                                <p class="font-medium text-[#0F172A]">{{ $dispute->seller->full_name ?? 'Chưa rõ' }}</p>
+                                <p class="font-medium text-[#0F172A]">{{ $dispute->seller->display_name ?? $dispute->seller->full_name ?? 'Chưa rõ' }}</p>
                                 <p class="text-[#64748B] mt-0.5">{{ $dispute->seller->email ?? '' }}</p>
                             </td>
                             <td class="py-4 px-5 text-xs">
@@ -150,6 +185,32 @@
                                     {{ $dispute->buyer_description }}
                                 </p>
                             </td>
+                            @if($isAdminView)
+                                <td class="py-4 px-5 text-xs whitespace-nowrap">
+                                    @if(!$isResolvedRow && $assignableStaff->isNotEmpty())
+                                        <form method="POST" action="{{ route('admin.disputes.assign', $dispute->id) }}" class="flex items-center gap-1.5">
+                                            @csrf
+                                            <select
+                                                name="assigned_support_id"
+                                                onchange="this.form.submit()"
+                                                class="py-1.5 px-2.5 text-xs font-medium border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68] max-w-[165px]"
+                                                title="Chọn đổi người phụ trách"
+                                            >
+                                                <option value="" disabled {{ $currentAssigneeId ? '' : 'selected' }}>Chưa phân công</option>
+                                                @foreach($assignableStaff as $staff)
+                                                    <option value="{{ $staff->id }}" {{ (string) $currentAssigneeId === (string) $staff->id ? 'selected' : '' }}>
+                                                        {{ $staff->display_name ?? $staff->email }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                        </form>
+                                    @else
+                                        <span class="font-semibold text-[#0F172A]">
+                                            {{ $assignedStaffRow?->display_name ?? $assignedStaffRow?->full_name ?? 'Chưa phân công' }}
+                                        </span>
+                                    @endif
+                                </td>
+                            @endif
                             <td class="py-4 px-5 text-right font-mono font-bold text-rose-600 tabular-nums text-xs whitespace-nowrap">
                                 {{ number_format((float) ($dispute->order?->item_subtotal ?? 0)) }} đ
                             </td>
@@ -165,8 +226,8 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="py-10 text-center text-sm text-[#64748B]">
-                                Không tìm thấy hồ sơ khiếu nại nào.
+                            <td colspan="{{ $isAdminView ? 9 : 8 }}" class="py-10 text-center text-sm text-[#64748B]">
+                                {{ $isAdminView ? 'Không tìm thấy hồ sơ khiếu nại nào.' : 'Hiện chưa có hồ sơ khiếu nại nào được phân công cho bạn.' }}
                             </td>
                         </tr>
                     @endforelse
