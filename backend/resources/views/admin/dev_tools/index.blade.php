@@ -5,115 +5,390 @@
 
 @section('content')
 @php
-    $cleanText = static fn (?string $text): string => trim(preg_replace('/\s*\([^)]*\)/u', '', (string) $text));
+    $stripParentheses = static function (?string $text): string {
+        $cleaned = preg_replace('/\s*\([^)]*\)/u', '', (string) $text);
+        return trim(preg_replace('/\s+/u', ' ', (string) $cleaned));
+    };
+
+    $taskLabelMap = [
+        'RUN_ALL_LIFECYCLE_JOBS' => 'Tua nhanh đồng bộ hệ thống',
+        'OPEN_SCHEDULED_AUCTIONS' => 'Mở phiên đấu giá đến giờ',
+        'CLOSE_EXPIRED_AUCTIONS' => 'Đóng phiên đấu giá hết hạn',
+        'EXPIRE_UNPAID_AUCTION_ORDERS' => 'Hủy đơn đấu giá quá hạn thanh toán',
+        'AUTO_COMPLETE_DELIVERED_ORDERS' => 'Tự động hoàn tất đơn đã giao',
+        'RESET_APP_DATA' => 'Khôi phục dữ liệu mẫu của App',
+        'SEED_PENDING_PRODUCTS' => 'Nạp nhanh bài chờ kiểm duyệt',
+        'SEED_PENDING' => 'Nạp nhanh bài chờ kiểm duyệt',
+    ];
+
+    $resolveTaskName = static function ($trig) use ($taskLabelMap, $stripParentheses): string {
+        $values = is_array($trig->new_values ?? null) ? $trig->new_values : [];
+        $actionKey = strtoupper((string) ($values['action_key'] ?? $values['action'] ?? $trig->action ?? ''));
+        $rawReason = (string) ($trig->reason ?? '');
+        $upperReason = strtoupper($rawReason);
+
+        if ($actionKey !== '' && isset($taskLabelMap[$actionKey])) {
+            return $taskLabelMap[$actionKey];
+        }
+
+        foreach ($taskLabelMap as $key => $label) {
+            if (str_contains($upperReason, $key)) {
+                return $label;
+            }
+        }
+
+        if (str_contains($upperReason, 'RESET') || str_contains(mb_strtolower($rawReason), 'khôi phục')) {
+            return 'Khôi phục dữ liệu mẫu của App';
+        }
+        if (str_contains($upperReason, 'SEED') || str_contains(mb_strtolower($rawReason), 'chờ duyệt') || str_contains(mb_strtolower($rawReason), 'kiểm duyệt')) {
+            return 'Nạp nhanh bài chờ kiểm duyệt';
+        }
+        if (str_contains($upperReason, 'BATCH') || str_contains($upperReason, 'ALL') || str_contains(mb_strtolower($rawReason), 'đồng bộ') || str_contains(mb_strtolower($rawReason), 'toàn bộ')) {
+            return 'Tua nhanh đồng bộ hệ thống';
+        }
+        if (str_contains($upperReason, 'OPEN') || str_contains(mb_strtolower($rawReason), 'mở phiên')) {
+            return 'Mở phiên đấu giá đến giờ';
+        }
+        if (str_contains($upperReason, 'CLOSE') || str_contains(mb_strtolower($rawReason), 'đóng phiên')) {
+            return 'Đóng phiên đấu giá hết hạn';
+        }
+        if (str_contains($upperReason, 'EXPIRE') || str_contains($upperReason, 'DEFAULT') || str_contains(mb_strtolower($rawReason), 'quá hạn thanh toán')) {
+            return 'Hủy đơn đấu giá quá hạn thanh toán';
+        }
+        if (str_contains($upperReason, 'AUTO_COMPLETE') || str_contains(mb_strtolower($rawReason), 'hoàn tất đơn')) {
+            return 'Tự động hoàn tất đơn đã giao';
+        }
+
+        $sanitized = $stripParentheses(preg_replace('/^(Manual trigger:|Chạy thủ công:)\s*/iu', '', $rawReason));
+        $sanitized = trim(str_ireplace(
+            ['Batch Orchestration', 'WINNER_DEFAULTED', 'SCHEDULED', 'LIVE', 'Job'],
+            ['Đồng bộ hệ thống', 'quá hạn thanh toán', 'chờ mở', 'đang diễn ra', 'tác vụ'],
+            $sanitized
+        ));
+
+        return $sanitized !== '' ? $sanitized : 'Tua nhanh đồng bộ hệ thống';
+    };
+
+    $resultKeyMap = [
+        'opened' => 'Phiên đã mở',
+        'opened_count' => 'Phiên đã mở',
+        'opened_auctions' => 'Phiên đã mở',
+        'closed' => 'Phiên đã đóng',
+        'closed_count' => 'Phiên đã đóng',
+        'closed_auctions' => 'Phiên đã đóng',
+        'expired' => 'Đơn quá hạn',
+        'expired_count' => 'Đơn quá hạn',
+        'expired_orders' => 'Đơn quá hạn',
+        'completed' => 'Đơn hoàn tất',
+        'completed_count' => 'Đơn hoàn tất',
+        'auto_completed' => 'Đơn tự hoàn tất',
+        'auto_completed_orders' => 'Đơn tự hoàn tất',
+        'processed' => 'Đã xử lý',
+        'processed_count' => 'Đã xử lý',
+        'total_processed' => 'Tổng mục đã xử lý',
+        'count' => 'Số lượng xử lý',
+        'created' => 'Đã tạo mới',
+        'seeded_count' => 'Sản phẩm đã nạp',
+        'products_created' => 'Sản phẩm đã nạp',
+        'fixed_price_count' => 'Sản phẩm Mua ngay',
+        'auction_count' => 'Sản phẩm Đấu giá',
+        'status' => 'Trạng thái',
+        'message' => 'Ghi chú',
+    ];
+
+    $ignoredResultKeys = ['action_key', 'action', 'job', 'job_class', 'triggered_by', 'executed_at', 'timestamp'];
+
+    $formatResultSummary = static function ($data) use (&$formatResultSummary, $resultKeyMap, $ignoredResultKeys, $stripParentheses): array {
+        if (!is_array($data)) {
+            $text = $stripParentheses((string) $data);
+            return $text !== '' ? [$text] : [];
+        }
+
+        $items = [];
+        foreach ($data as $key => $value) {
+            $normalizedKey = strtolower((string) $key);
+            if (in_array($normalizedKey, $ignoredResultKeys, true) || $value === null || $value === '') {
+                continue;
+            }
+
+            if (is_array($value)) {
+                $nested = $formatResultSummary($value);
+                if (!empty($nested)) {
+                    $label = $resultKeyMap[$normalizedKey] ?? null;
+                    $items[] = $label ? ($label . ': ' . implode(', ', $nested)) : implode(', ', $nested);
+                }
+                continue;
+            }
+
+            if (is_bool($value)) {
+                $formattedValue = $value ? 'Thành công' : 'Không thay đổi';
+            } else {
+                $formattedValue = $stripParentheses((string) $value);
+                if (strtoupper($formattedValue) === 'OK' || strtoupper($formattedValue) === 'SUCCESS') {
+                    $formattedValue = 'Thành công';
+                }
+            }
+
+            if ($normalizedKey === 'message') {
+                if ($formattedValue !== '') {
+                    $items[] = $formattedValue;
+                }
+                continue;
+            }
+
+            $label = $resultKeyMap[$normalizedKey] ?? null;
+            if ($label !== null) {
+                $items[] = $label . ': ' . $formattedValue;
+            } elseif (is_numeric($value)) {
+                $items[] = $formattedValue;
+            }
+        }
+
+        return $items;
+    };
+
+    $latestResultItems = session('job_result') ? $formatResultSummary(session('job_result')) : [];
 @endphp
 
 <div class="space-y-6">
-    <!-- Breadcrumb & Header -->
+    <!-- Đường dẫn và tiêu đề trang -->
     <div>
         <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
-            <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A]">Tổng quan</a>
+            <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A] transition-colors">Tổng quan</a>
             <span>&rsaquo;</span>
             <span class="text-[#0F172A] font-medium">Công cụ chạy thử</span>
         </nav>
-        <h1 class="text-2xl font-bold text-[#0F172A]">Công cụ chạy thử</h1>
+        <h1 class="text-2xl font-bold tracking-tight text-[#0F172A]">Công cụ chạy thử</h1>
+        <p class="text-sm text-[#64748B] mt-1">
+            Hỗ trợ làm mới dữ liệu mẫu, nạp nhanh bài chờ duyệt và tua nhanh các chu trình tự động khi trình diễn ứng dụng.
+        </p>
     </div>
 
-    <!-- Demo Mode Timers Summary -->
-    <div class="p-5 bg-white border border-[#E2E8F0] rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-            <h3 class="text-sm font-bold text-[#0F172A]">Đang bật chế độ chạy thử</h3>
-            <p class="text-xs text-[#64748B] mt-1">
-                Các mốc thời gian tự động được rút ngắn để thuận tiện kiểm tra quy trình đơn hàng và đấu giá.
-            </p>
+    <!-- Thanh trạng thái chế độ chạy thử & 3 mốc thời gian rút gọn -->
+    <div class="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex items-start gap-3">
+            <span class="mt-1.5 inline-flex h-2.5 w-2.5 shrink-0 rounded-full bg-[#148F68] ring-4 ring-[#ECFDF5]"></span>
+            <div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-sm font-bold text-[#0F172A]">Đang bật chế độ chạy thử</h2>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#ECFDF5] text-[#148F68] border border-[#A7F3D0]">
+                        Hoạt động
+                    </span>
+                </div>
+                <p class="text-xs text-[#64748B] mt-1">
+                    Các mốc thời gian xử lý tự động đang được rút gọn để thuận tiện kiểm thử luồng mua bán và đấu giá.
+                </p>
+            </div>
         </div>
 
-        <div class="flex flex-wrap gap-3 text-xs">
-            <div class="bg-[#F8FAFC] px-3.5 py-2 rounded-lg border border-[#E2E8F0]">
-                <span class="text-[#64748B] block">Hạn thanh toán đấu giá</span>
-                <strong class="font-mono text-[#0F172A] tabular-nums">{{ $demoTimers['auction_payment_demo'] }} giây</strong>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 shrink-0">
+            <div class="bg-[#F8FAFC] px-3.5 py-2.5 rounded-xl border border-[#E2E8F0]">
+                <span class="text-[11px] text-[#64748B] block">Hạn thanh toán đấu giá</span>
+                <strong class="text-sm font-bold font-mono text-[#0F172A] tabular-nums">{{ $demoTimers['auction_payment_demo'] ?? 0 }} giây</strong>
             </div>
-            <div class="bg-[#F8FAFC] px-3.5 py-2 rounded-lg border border-[#E2E8F0]">
-                <span class="text-[#64748B] block">Tự hoàn tất đơn</span>
-                <strong class="font-mono text-[#0F172A] tabular-nums">{{ $demoTimers['auto_complete_demo'] }} giây</strong>
+            <div class="bg-[#F8FAFC] px-3.5 py-2.5 rounded-xl border border-[#E2E8F0]">
+                <span class="text-[11px] text-[#64748B] block">Tự hoàn tất đơn</span>
+                <strong class="text-sm font-bold font-mono text-[#0F172A] tabular-nums">{{ $demoTimers['auto_complete_demo'] ?? 0 }} giây</strong>
             </div>
-            <div class="bg-[#F8FAFC] px-3.5 py-2 rounded-lg border border-[#E2E8F0]">
-                <span class="text-[#64748B] block">Gia hạn cuối phiên</span>
-                <strong class="font-mono text-[#0F172A] tabular-nums">{{ $demoTimers['anti_sniping_demo'] }} giây</strong>
+            <div class="bg-[#F8FAFC] px-3.5 py-2.5 rounded-xl border border-[#E2E8F0]">
+                <span class="text-[11px] text-[#64748B] block">Gia hạn cuối phiên</span>
+                <strong class="text-sm font-bold font-mono text-[#0F172A] tabular-nums">{{ $demoTimers['anti_sniping_demo'] ?? 0 }} giây</strong>
             </div>
         </div>
     </div>
 
-    <!-- Job Result Output Box -->
+    <!-- Kết quả thao tác gần nhất -->
     @if(session('job_result'))
-        <div class="bg-white p-5 rounded-xl border border-emerald-200 space-y-2">
-            <h4 class="text-xs font-bold text-[#148F68]">Kết quả chạy gần nhất</h4>
-            <pre class="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg text-xs font-mono text-[#0F172A] overflow-x-auto">{{ json_encode(session('job_result'), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
+        <div class="bg-white border border-[#A7F3D0] rounded-2xl p-5 shadow-xs">
+            <div class="flex items-center gap-2 mb-3">
+                <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#ECFDF5] text-[#148F68]">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                </span>
+                <h3 class="text-sm font-bold text-[#0F172A]">Kết quả chạy gần nhất</h3>
+            </div>
+
+            @if(!empty($latestResultItems))
+                <div class="flex flex-wrap gap-2">
+                    @foreach($latestResultItems as $item)
+                        <span class="inline-flex items-center px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-medium text-[#0F172A]">
+                            {{ $item }}
+                        </span>
+                    @endforeach
+                </div>
+            @else
+                <p class="text-xs text-[#64748B]">Tác vụ đã thực thi hoàn tất.</p>
+            @endif
         </div>
     @endif
 
-    <!-- Jobs Grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        @foreach($jobs as $key => $job)
-            @php
-                $isBatch = ($key === 'RUN_ALL_LIFECYCLE_JOBS');
-            @endphp
-            <div class="bg-white rounded-xl border {{ $isBatch ? 'border-[#148F68] md:col-span-2' : 'border-[#E2E8F0]' }} p-5 flex flex-col justify-between">
-                <div>
-                    <div class="flex items-center justify-between gap-2 mb-2">
-                        <span class="text-xs font-semibold {{ $isBatch ? 'text-[#148F68]' : 'text-[#64748B]' }}">
-                            {{ $cleanText($job['badge'] ?? '') }}
-                        </span>
-                    </div>
-                    <h3 class="text-base font-bold text-[#0F172A] mb-1.5">{{ $cleanText($job['name'] ?? '') }}</h3>
-                    <p class="text-xs text-[#64748B] leading-relaxed">{{ $cleanText($job['description'] ?? '') }}</p>
+    <!-- 3 thẻ chức năng chính -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Thẻ 1 (Nổi bật, viền đỏ nhạt): Khôi phục dữ liệu mẫu của App -->
+        <div class="bg-white rounded-2xl border border-red-200 ring-1 ring-red-100/80 p-6 shadow-xs flex flex-col justify-between">
+            <div>
+                <div class="flex items-center justify-between gap-3 mb-4">
+                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-red-600 border border-red-100">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                    </span>
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-50 text-red-700 border border-red-100">
+                        Đặt lại dữ liệu
+                    </span>
                 </div>
 
-                <div class="pt-4 mt-4 border-t border-[#E2E8F0] flex justify-end">
-                    <form method="POST" action="{{ route('admin.dev_tools.trigger') }}">
-                        @csrf
-                        <input type="hidden" name="action_key" value="{{ $key }}">
-                        <button type="submit"
-                                onclick="return confirm('Xác nhận chạy tác vụ này ngay bây giờ?')"
-                                class="px-4 py-2 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer">
-                            {{ $isBatch ? 'Chạy toàn bộ tác vụ' : 'Chạy ngay' }}
-                        </button>
-                    </form>
-                </div>
+                <h3 class="text-base font-bold text-[#0F172A] mb-2">
+                    Khôi phục dữ liệu mẫu của App
+                </h3>
+                <p class="text-xs text-[#64748B] leading-relaxed">
+                    Làm mới toàn bộ sản phẩm, đấu giá, đơn hàng và khiếu nại trên App về trạng thái mẫu. Giữ nguyên lịch sử thao tác, tài khoản nhân viên và cài đặt hệ thống.
+                </p>
             </div>
-        @endforeach
+
+            <div class="pt-5 mt-6 border-t border-red-100">
+                <form method="POST" action="{{ route('admin.dev-tools.reset-app-data') }}">
+                    @csrf
+                    <button
+                        type="submit"
+                        onclick="return confirm('Xác nhận khôi phục toàn bộ dữ liệu mẫu của App? Sản phẩm, đấu giá, đơn hàng và khiếu nại hiện tại sẽ được làm mới về trạng thái mẫu.')"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                        <span>Khôi phục dữ liệu App</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Thẻ 2: Nạp nhanh bài chờ kiểm duyệt -->
+        <div class="bg-white rounded-2xl border border-[#E2E8F0] hover:border-[#CBD5E1] p-6 shadow-xs flex flex-col justify-between transition-colors">
+            <div>
+                <div class="flex items-center justify-between gap-3 mb-4">
+                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#148F68] border border-[#D1FAE5]">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                        </svg>
+                    </span>
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0]">
+                        Dữ liệu kiểm duyệt
+                    </span>
+                </div>
+
+                <h3 class="text-base font-bold text-[#0F172A] mb-2">
+                    Nạp nhanh bài chờ kiểm duyệt
+                </h3>
+                <p class="text-xs text-[#64748B] leading-relaxed">
+                    Bổ sung nhanh các sản phẩm Mua ngay và Đấu giá đang chờ duyệt để phục vụ demo mà không xóa dữ liệu hiện có.
+                </p>
+            </div>
+
+            <div class="pt-5 mt-6 border-t border-[#F1F5F9]">
+                <form method="POST" action="{{ route('admin.dev-tools.seed-pending') }}">
+                    @csrf
+                    <button
+                        type="submit"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                        <span>Nạp sản phẩm chờ duyệt</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Thẻ 3: Tua nhanh đồng bộ hệ thống -->
+        <div class="bg-white rounded-2xl border border-[#E2E8F0] hover:border-[#CBD5E1] p-6 shadow-xs flex flex-col justify-between transition-colors">
+            <div>
+                <div class="flex items-center justify-between gap-3 mb-4">
+                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#148F68] border border-[#D1FAE5]">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                        </svg>
+                    </span>
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F8FAFC] text-[#475569] border border-[#E2E8F0]">
+                        Đồng bộ tự động
+                    </span>
+                </div>
+
+                <h3 class="text-base font-bold text-[#0F172A] mb-2">
+                    Tua nhanh đồng bộ hệ thống
+                </h3>
+                <p class="text-xs text-[#64748B] leading-relaxed">
+                    Quét và xử lý ngay các phiên đấu giá đến hạn mở/đóng, đơn quá hạn thanh toán và tự động hoàn tất đơn đã giao.
+                </p>
+            </div>
+
+            <div class="pt-5 mt-6 border-t border-[#F1F5F9]">
+                <form method="POST" action="{{ route('admin.dev_tools.trigger') }}">
+                    @csrf
+                    <input type="hidden" name="action_key" value="RUN_ALL_LIFECYCLE_JOBS">
+                    <button
+                        type="submit"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                        <span>Chạy đồng bộ ngay</span>
+                    </button>
+                </form>
+            </div>
+        </div>
     </div>
 
-    <!-- Recent Triggers Table -->
-    <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-        <div class="px-5 py-4 bg-[#F8FAFC] border-b border-[#E2E8F0]">
-            <h3 class="text-sm font-bold text-[#0F172A]">Lịch sử chạy gần đây</h3>
+    <!-- Bảng lịch sử chạy gần đây -->
+    <div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+        <div class="px-6 py-4 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+            <div>
+                <h3 class="text-sm font-bold text-[#0F172A]">Lịch sử chạy gần đây</h3>
+                <p class="text-xs text-[#64748B] mt-0.5">Theo dõi các lượt thực thi công cụ chạy thử gần nhất.</p>
+            </div>
+            <span class="text-xs font-medium text-[#64748B]">
+                {{ count($recentTriggers) }} lượt gần nhất
+            </span>
         </div>
+
         <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse text-sm">
                 <thead>
-                    <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#64748B] text-xs font-semibold">
-                        <th class="py-3.5 px-5">Thời gian</th>
-                        <th class="py-3.5 px-5">Nhân viên</th>
-                        <th class="py-3.5 px-5">Tác vụ</th>
-                        <th class="py-3.5 px-5">Kết quả</th>
+                    <tr class="bg-white border-b border-[#E2E8F0] text-[#64748B] text-xs font-semibold">
+                        <th class="py-3.5 px-6">Thời gian</th>
+                        <th class="py-3.5 px-6">Nhân viên</th>
+                        <th class="py-3.5 px-6">Tác vụ</th>
+                        <th class="py-3.5 px-6">Kết quả</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-[#E2E8F0]">
+                <tbody class="divide-y divide-[#F1F5F9]">
                     @forelse($recentTriggers as $trig)
-                        <tr class="hover:bg-[#F8FAFC]">
-                            <td class="py-4 px-5 font-mono text-xs text-[#64748B] tabular-nums whitespace-nowrap">{{ $trig->created_at->format('d/m/Y H:i:s') }}</td>
-                            <td class="py-4 px-5 text-xs font-medium text-[#0F172A]">{{ $trig->actor?->display_name ?? 'Quản trị viên' }}</td>
-                            <td class="py-4 px-5 text-xs font-semibold text-[#148F68]">
-                                {{ $trig->reason }}
+                        @php
+                            $taskLabel = $resolveTaskName($trig);
+                            $isResetTask = ($taskLabel === 'Khôi phục dữ liệu mẫu của App');
+                            $summaryItems = $formatResultSummary($trig->new_values ?? null);
+                        @endphp
+                        <tr class="hover:bg-[#F8FAFC] transition-colors">
+                            <td class="py-4 px-6 font-mono text-xs text-[#64748B] tabular-nums whitespace-nowrap">
+                                {{ $trig->created_at?->format('d/m/Y H:i:s') ?? '—' }}
                             </td>
-                            <td class="py-4 px-5 font-mono text-xs text-[#64748B] max-w-md truncate">
-                                {{ json_encode($trig->new_values, JSON_UNESCAPED_UNICODE) }}
+                            <td class="py-4 px-6 text-xs font-medium text-[#0F172A] whitespace-nowrap">
+                                {{ $trig->actor?->display_name ?? 'Quản trị viên' }}
+                            </td>
+                            <td class="py-4 px-6 whitespace-nowrap">
+                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]' }}">
+                                    {{ $taskLabel }}
+                                </span>
+                            </td>
+                            <td class="py-4 px-6 text-xs text-[#475569]">
+                                @if(!empty($summaryItems))
+                                    <span class="block max-w-md truncate" title="{{ implode(' · ', $summaryItems) }}">
+                                        {{ implode(' · ', $summaryItems) }}
+                                    </span>
+                                @else
+                                    <span class="text-[#64748B]">Hoàn tất</span>
+                                @endif
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="4" class="py-8 text-center text-sm text-[#64748B]">Chưa có lượt chạy nào.</td>
+                            <td colspan="4" class="py-10 text-center text-sm text-[#64748B]">
+                                Chưa có lượt chạy nào.
+                            </td>
                         </tr>
                     @endforelse
                 </tbody>
