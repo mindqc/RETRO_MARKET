@@ -119,7 +119,12 @@ class DeveloperToolsController extends Controller
         ];
 
         // Recent manual triggers
-        $recentTriggers = AuditLog::where('action', 'DEVTOOLS_MANUAL_JOB_TRIGGER')
+        $recentTriggers = AuditLog::whereIn('action', [
+                'DEVTOOLS_MANUAL_JOB_TRIGGER',
+                'DEVTOOLS_RESET_APP_DATA',
+                'DEVTOOLS_SEED_PENDING_PRODUCTS',
+                'DEVTOOLS_REOPEN_AUCTIONS',
+            ])
             ->with('actor')
             ->orderByDesc('id')
             ->limit(8)
@@ -161,6 +166,11 @@ class DeveloperToolsController extends Controller
     public function resetAppData(Request $request): RedirectResponse
     {
         $this->ensureDualGate($request);
+
+        if ($request->input('pin') !== '123456') {
+            return redirect()->route('admin.dev_tools.index')
+                ->with('error', 'Mã PIN xác nhận không chính xác. Đã hủy thao tác khôi phục.');
+        }
 
         try {
             $driver = DB::getDriverName();
@@ -239,16 +249,131 @@ class DeveloperToolsController extends Controller
                 $seedMessage = "đã khởi tạo lại {$createdCount} sản phẩm mẫu App";
             }
 
-            $this->recordDevToolsAudit($request, 'DEVTOOLS_RESET_APP_DATA', [
-                'truncated_tables_count' => count($tablesToTruncate),
-                'preserved_tables' => ['audit_logs', 'users', 'categories', 'brands', 'system_settings'],
-            ]);
+            $this->recordDevToolsAudit(
+                $request,
+                'DEVTOOLS_RESET_APP_DATA',
+                [
+                    'action_key' => 'RESET_APP_DATA',
+                    'truncated_tables_count' => count($tablesToTruncate),
+                    'preserved_tables' => ['audit_logs', 'users', 'categories', 'brands', 'system_settings'],
+                ],
+                'Khôi phục dữ liệu mẫu của App'
+            );
 
             return redirect()->route('admin.dev_tools.index')
                 ->with('success', "Đã làm mới dữ liệu App (giữ nguyên audit_logs, users, categories, brands, system_settings) và {$seedMessage}.");
         } catch (\Throwable $e) {
             return redirect()->route('admin.dev_tools.index')
                 ->with('error', 'Không thể đặt lại dữ liệu App: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Reopen and extend sample auctions by 2 hours without deleting other data.
+     */
+    public function reopenAuctions(Request $request): RedirectResponse
+    {
+        $this->ensureDualGate($request);
+
+        try {
+            if (!Schema::hasTable('auctions')) {
+                return redirect()->route('admin.dev_tools.index')
+                    ->with('error', 'Không tìm thấy bảng auctions trong cơ sở dữ liệu.');
+            }
+
+            $now = now();
+            $endsAt = $now->copy()->addHours(2);
+            $auctionColumns = Schema::getColumnListing('auctions');
+
+            $reopenedCount = 0;
+            $updatedProductsCount = 0;
+
+            DB::transaction(function () use ($now, $endsAt, $auctionColumns, &$reopenedCount, &$updatedProductsCount): void {
+                $targetQuery = DB::table('auctions');
+
+                $expiredIds = (clone $targetQuery)
+                    ->where(function ($query) use ($now, $auctionColumns): void {
+                        if (in_array('status', $auctionColumns, true)) {
+                            $query->where('status', '!=', 'LIVE');
+                        }
+                        if (in_array('ends_at', $auctionColumns, true)) {
+                            $query->orWhere('ends_at', '<=', $now);
+                        }
+                    })
+                    ->pluck('id')
+                    ->all();
+
+                $auctionIds = !empty($expiredIds)
+                    ? $expiredIds
+                    : DB::table('auctions')->pluck('id')->all();
+
+                if (empty($auctionIds)) {
+                    return;
+                }
+
+                $auctionCandidate = [
+                    'status' => 'LIVE',
+                    'starts_at' => $now,
+                    'ends_at' => $endsAt,
+                    'updated_at' => $now,
+                ];
+                $auctionUpdate = array_intersect_key($auctionCandidate, array_flip($auctionColumns));
+
+                if (!empty($auctionUpdate)) {
+                    $reopenedCount = DB::table('auctions')
+                        ->whereIn('id', $auctionIds)
+                        ->update($auctionUpdate);
+                }
+
+                if (Schema::hasTable('products') && in_array('product_id', $auctionColumns, true)) {
+                    $productIds = DB::table('auctions')
+                        ->whereIn('id', $auctionIds)
+                        ->whereNotNull('product_id')
+                        ->pluck('product_id')
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    if (!empty($productIds)) {
+                        $productColumns = Schema::getColumnListing('products');
+                        $productCandidate = [
+                            'status' => 'APPROVED',
+                            'is_hidden' => false,
+                            'is_visible' => true,
+                            'updated_at' => $now,
+                        ];
+                        $productUpdate = array_intersect_key($productCandidate, array_flip($productColumns));
+
+                        if (!empty($productUpdate)) {
+                            $updatedProductsCount = DB::table('products')
+                                ->whereIn('id', $productIds)
+                                ->update($productUpdate);
+                        }
+                    }
+                }
+            });
+
+            $this->recordDevToolsAudit(
+                $request,
+                'DEVTOOLS_REOPEN_AUCTIONS',
+                [
+                    'action_key' => 'REOPEN_AUCTIONS',
+                    'reopened_auctions' => $reopenedCount,
+                    'products_updated' => $updatedProductsCount,
+                    'ends_at' => $endsAt->toDateTimeString(),
+                ],
+                'Gia hạn và mở lại các phiên đấu giá mẫu thêm 2 giờ'
+            );
+
+            return redirect()->route('admin.dev_tools.index')
+                ->with('success', 'Đã mở lại và gia hạn các phiên đấu giá mẫu thêm 2 giờ.')
+                ->with('job_result', [
+                    'reopened_auctions' => $reopenedCount,
+                    'products_updated' => $updatedProductsCount,
+                ]);
+        } catch (\Throwable $e) {
+            return redirect()->route('admin.dev_tools.index')
+                ->with('error', 'Không thể mở lại phiên đấu giá mẫu: ' . $e->getMessage());
         }
     }
 
@@ -297,9 +422,15 @@ class DeveloperToolsController extends Controller
 
             $createdCount = $this->insertSampleProducts($request, $items);
 
-            $this->recordDevToolsAudit($request, 'DEVTOOLS_SEED_PENDING_PRODUCTS', [
-                'created_count' => $createdCount,
-            ]);
+            $this->recordDevToolsAudit(
+                $request,
+                'DEVTOOLS_SEED_PENDING_PRODUCTS',
+                [
+                    'action_key' => 'SEED_PENDING_PRODUCTS',
+                    'created_count' => $createdCount,
+                ],
+                'Nạp nhanh bài chờ kiểm duyệt'
+            );
 
             return redirect()->route('admin.dev_tools.index')
                 ->with('success', "Đã tạo thêm {$createdCount} sản phẩm mẫu ở trạng thái PENDING_REVIEW để kiểm duyệt.");
@@ -444,8 +575,12 @@ class DeveloperToolsController extends Controller
      *
      * @param  array<string, mixed>  $metadata
      */
-    protected function recordDevToolsAudit(Request $request, string $action, array $metadata = []): void
-    {
+    protected function recordDevToolsAudit(
+        Request $request,
+        string $action,
+        array $metadata = [],
+        ?string $reason = null
+    ): void {
         if (!Schema::hasTable('audit_logs')) {
             return;
         }
@@ -453,6 +588,7 @@ class DeveloperToolsController extends Controller
         try {
             $columns = Schema::getColumnListing('audit_logs');
             $now = now();
+            $encodedMetadata = json_encode($metadata, JSON_UNESCAPED_UNICODE);
             $candidate = [
                 'actor_id' => $request->user()?->id,
                 'user_id' => $request->user()?->id,
@@ -461,9 +597,11 @@ class DeveloperToolsController extends Controller
                 'target_id' => null,
                 'entity_type' => 'SYSTEM',
                 'entity_id' => null,
-                'metadata' => json_encode($metadata, JSON_UNESCAPED_UNICODE),
-                'details' => json_encode($metadata, JSON_UNESCAPED_UNICODE),
-                'payload' => json_encode($metadata, JSON_UNESCAPED_UNICODE),
+                'reason' => $reason,
+                'new_values' => $encodedMetadata,
+                'metadata' => $encodedMetadata,
+                'details' => $encodedMetadata,
+                'payload' => $encodedMetadata,
                 'ip_address' => $request->ip(),
                 'user_agent' => (string) $request->userAgent(),
                 'created_at' => $now,

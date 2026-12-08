@@ -17,8 +17,12 @@
         'EXPIRE_UNPAID_AUCTION_ORDERS' => 'Hủy đơn đấu giá quá hạn thanh toán',
         'AUTO_COMPLETE_DELIVERED_ORDERS' => 'Tự động hoàn tất đơn đã giao',
         'RESET_APP_DATA' => 'Khôi phục dữ liệu mẫu của App',
+        'DEVTOOLS_RESET_APP_DATA' => 'Khôi phục dữ liệu mẫu của App',
         'SEED_PENDING_PRODUCTS' => 'Nạp nhanh bài chờ kiểm duyệt',
+        'DEVTOOLS_SEED_PENDING_PRODUCTS' => 'Nạp nhanh bài chờ kiểm duyệt',
         'SEED_PENDING' => 'Nạp nhanh bài chờ kiểm duyệt',
+        'REOPEN_AUCTIONS' => 'Gia hạn & Mở lại phiên đấu giá mẫu',
+        'DEVTOOLS_REOPEN_AUCTIONS' => 'Gia hạn & Mở lại phiên đấu giá mẫu',
     ];
 
     $resolveTaskName = static function ($trig) use ($taskLabelMap, $stripParentheses): string {
@@ -90,6 +94,8 @@
         'created' => 'Đã tạo mới',
         'seeded_count' => 'Sản phẩm đã nạp',
         'products_created' => 'Sản phẩm đã nạp',
+        'products_updated' => 'Sản phẩm đã hiển thị',
+        'reopened_auctions' => 'Phiên đã mở lại',
         'fixed_price_count' => 'Sản phẩm Mua ngay',
         'auction_count' => 'Sản phẩm Đấu giá',
         'status' => 'Trạng thái',
@@ -223,8 +229,8 @@
         </div>
     @endif
 
-    <!-- 3 thẻ chức năng chính -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+    <!-- 4 thẻ chức năng chính -->
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
         <!-- Thẻ 1 (Nổi bật, viền đỏ nhạt): Khôi phục dữ liệu mẫu của App -->
         <div class="bg-white rounded-2xl border border-red-200 ring-1 ring-red-100/80 p-6 shadow-xs flex flex-col justify-between">
             <div>
@@ -248,11 +254,15 @@
             </div>
 
             <div class="pt-5 mt-6 border-t border-red-100">
-                <form method="POST" action="{{ route('admin.dev-tools.reset-app-data') }}">
+                <form
+                    method="POST"
+                    action="{{ route('admin.dev-tools.reset-app-data') }}"
+                    onsubmit="return handleResetAppDataSubmit(this)"
+                >
                     @csrf
+                    <input type="hidden" name="pin" value="">
                     <button
                         type="submit"
-                        onclick="return confirm('Xác nhận khôi phục toàn bộ dữ liệu mẫu của App? Sản phẩm, đấu giá, đơn hàng và khiếu nại hiện tại sẽ được làm mới về trạng thái mẫu.')"
                         class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                     >
                         <span>Khôi phục dữ liệu App</span>
@@ -331,6 +341,41 @@
                 </form>
             </div>
         </div>
+
+        <!-- Thẻ 4: Gia hạn & Mở lại phiên đấu giá mẫu -->
+        <div class="bg-white rounded-2xl border border-orange-200/80 hover:border-orange-300 p-6 shadow-xs flex flex-col justify-between transition-colors">
+            <div>
+                <div class="flex items-center justify-between gap-3 mb-4">
+                    <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-[#EA580C] border border-orange-100">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+                        </svg>
+                    </span>
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-orange-50 text-[#9A3412] border border-orange-100">
+                        Đấu giá mẫu
+                    </span>
+                </div>
+
+                <h3 class="text-base font-bold text-[#0F172A] mb-2">
+                    Gia hạn &amp; Mở lại phiên đấu giá mẫu
+                </h3>
+                <p class="text-xs text-[#64748B] leading-relaxed">
+                    Mở lại các phiên đấu giá đã kết thúc về trạng thái đang diễn ra và gia hạn thêm 2 giờ mà không xóa dữ liệu khác.
+                </p>
+            </div>
+
+            <div class="pt-5 mt-6 border-t border-orange-100">
+                <form method="POST" action="{{ route('admin.dev-tools.reopen-auctions') }}">
+                    @csrf
+                    <button
+                        type="submit"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#EA580C] hover:bg-[#C2410C] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                        <span>Mở lại phiên đấu giá</span>
+                    </button>
+                </form>
+            </div>
+        </div>
     </div>
 
     <!-- Bảng lịch sử chạy gần đây -->
@@ -360,6 +405,7 @@
                         @php
                             $taskLabel = $resolveTaskName($trig);
                             $isResetTask = ($taskLabel === 'Khôi phục dữ liệu mẫu của App');
+                            $isReopenTask = ($taskLabel === 'Gia hạn & Mở lại phiên đấu giá mẫu');
                             $summaryItems = $formatResultSummary($trig->new_values ?? null);
                         @endphp
                         <tr class="hover:bg-[#F8FAFC] transition-colors">
@@ -370,7 +416,7 @@
                                 {{ $trig->actor?->display_name ?? 'Quản trị viên' }}
                             </td>
                             <td class="py-4 px-6 whitespace-nowrap">
-                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]' }}">
+                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border {{ $isResetTask ? 'bg-red-50 text-red-700 border-red-200' : ($isReopenTask ? 'bg-orange-50 text-[#9A3412] border-orange-200' : 'bg-[#ECFDF5] text-[#148F68] border-[#A7F3D0]') }}">
                                     {{ $taskLabel }}
                                 </span>
                             </td>
@@ -396,4 +442,18 @@
         </div>
     </div>
 </div>
+
+<script>
+    function handleResetAppDataSubmit(form) {
+        const pin = window.prompt('Nhập mã PIN (123456) để xác nhận khôi phục dữ liệu App:');
+        if (pin === null || pin.trim() === '') {
+            return false;
+        }
+        const pinInput = form.querySelector('input[name="pin"]');
+        if (pinInput) {
+            pinInput.value = pin.trim();
+        }
+        return true;
+    }
+</script>
 @endsection

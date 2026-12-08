@@ -245,6 +245,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
             Route::post('/seed-pending', [DeveloperToolsController::class, 'seedPendingProducts'])
                 ->name('seed-pending');
+
+            Route::post('/reopen-auctions', [DeveloperToolsController::class, 'reopenAuctions'])
+                ->name('reopen-auctions');
         });
 
         Route::get('/devtools', fn () => redirect()->route('admin.dev_tools.index'))->name('devtools.redirect');
