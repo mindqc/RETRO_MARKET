@@ -116,6 +116,10 @@ class EnsureCategoryProductsDemoSeeder extends Seeder
 
                     $productPayload = [];
 
+                    if (isset($productColumns['product_code'])) {
+                        $productPayload['product_code'] = 'PRD-' . $now->format('Y') . '-' . strtoupper(Str::random(8));
+                    }
+
                     if (isset($productColumns['seller_id'])) {
                         $productPayload['seller_id'] = $sellerId;
                     } elseif (isset($productColumns['user_id'])) {
