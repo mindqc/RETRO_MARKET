@@ -11,15 +11,51 @@ class StoreProductRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $normalized = [];
+
+        foreach (['submit_for_review', 'save_as_draft', 'authenticity_committed'] as $boolField) {
+            if ($this->has($boolField)) {
+                $parsed = filter_var($this->input($boolField), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if ($parsed !== null) {
+                    $normalized[$boolField] = $parsed;
+                }
+            }
+        }
+
+        if ($this->has('listing_type') && is_string($this->input('listing_type'))) {
+            $normalized['listing_type'] = strtoupper(trim($this->input('listing_type')));
+        }
+
+        if ($this->has('status') && is_string($this->input('status'))) {
+            $normalized['status'] = strtoupper(trim($this->input('status')));
+        }
+
+        if ($normalized !== []) {
+            $this->merge($normalized);
+        }
+    }
+
     public function rules(): array
     {
+        $isDraft = filter_var($this->input('save_as_draft', false), FILTER_VALIDATE_BOOLEAN)
+            || strtoupper(trim((string) $this->input('status', ''))) === 'DRAFT'
+            || ($this->has('submit_for_review') && ! filter_var($this->input('submit_for_review'), FILTER_VALIDATE_BOOLEAN));
+
         $labelUrlRule = $this->hasFile('label_image_url')
             ? ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
-            : ['required_without:label_image', 'nullable', 'string', 'max:500'];
+            : ($isDraft
+                ? ['nullable', 'string', 'max:500']
+                : ['required_without:label_image', 'nullable', 'string', 'max:500']);
 
         $verificationUrlRule = $this->hasFile('verification_image_url')
             ? ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
-            : ['required_without:verification_image', 'nullable', 'string', 'max:500'];
+            : ($isDraft
+                ? ['nullable', 'string', 'max:500']
+                : ['required_without:verification_image', 'nullable', 'string', 'max:500']);
+
+        $isSingleUploadedImage = $this->hasFile('images') && ! is_array($this->file('images'));
 
         return [
             'category_id' => ['required', 'integer', 'exists:categories,id'],
@@ -29,23 +65,34 @@ class StoreProductRequest extends FormRequest
             'condition' => ['required', 'string', 'in:NEW_WITH_TAGS,LIKE_NEW,GOOD,FAIR,VINTAGE_WORN'],
             'defect_info' => ['required', 'string', 'regex:/\S/'],
             'listing_type' => ['required', 'string', 'in:FIXED_PRICE,AUCTION'],
+            'status' => ['nullable', 'string', 'in:DRAFT,PENDING,PENDING_REVIEW'],
+            'save_as_draft' => ['nullable', 'boolean'],
             'price' => ['required', 'numeric', 'gt:0'],
             'total_quantity' => ['nullable', 'integer', 'min:1'],
             'submit_for_review' => ['nullable', 'boolean'],
-            'images' => ['nullable', 'array', 'max:8'],
+            'images' => $isSingleUploadedImage
+                ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
+                : ['nullable', 'array', 'max:8'],
             'images.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'image_urls' => ['nullable', 'array'],
             'image_urls.*' => ['string'],
             'label_image_url' => $labelUrlRule,
-            'label_image' => ['required_without:label_image_url', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'label_image' => $isDraft
+                ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
+                : ['required_without:label_image_url', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'verification_image_url' => $verificationUrlRule,
-            'verification_image' => ['required_without:verification_image_url', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
-            'authenticity_committed' => ['required', 'accepted'],
+            'verification_image' => $isDraft
+                ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
+                : ['required_without:verification_image_url', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'authenticity_committed' => $isDraft ? ['nullable', 'boolean'] : ['required', 'accepted'],
             'session_id' => ['nullable', 'integer', 'exists:auction_sessions,id'],
             'starting_price' => ['nullable', 'numeric', 'gt:0'],
             'reserve_price' => ['nullable', 'numeric', 'gt:0'],
             'min_bid_increment' => ['nullable', 'numeric', 'gt:0'],
             'buy_now_price' => ['nullable', 'numeric', 'gt:0'],
+            'auction_starts_at' => ['nullable', 'date'],
+            'auction_ends_at' => ['nullable', 'date', 'after:auction_starts_at'],
+            'auction_duration_minutes' => ['nullable', 'integer', 'min:1', 'max:43200'],
         ];
     }
 

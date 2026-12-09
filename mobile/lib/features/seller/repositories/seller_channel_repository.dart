@@ -18,31 +18,71 @@ class SellerChannelRepository {
   Future<FormData> _buildProductFormData(
     SellerProductFormPayload payload,
   ) async {
-    final fields = payload.toMap();
-    final files = <MultipartFile>[];
-    for (final file in payload.imageFiles) {
-      files.add(
-        MultipartFile.fromBytes(await file.readAsBytes(), filename: file.name),
+    final rawFields = payload.toMap();
+    final formData = FormData();
+
+    rawFields.forEach((key, value) {
+      if (value == null) return;
+      if (value is bool) {
+        formData.fields.add(MapEntry(key, value ? '1' : '0'));
+      } else if (value is List) {
+        for (final item in value) {
+          if (item != null) {
+            formData.fields.add(MapEntry('$key[]', item.toString()));
+          }
+        }
+      } else {
+        formData.fields.add(MapEntry(key, value.toString()));
+      }
+    });
+
+    for (var i = 0; i < payload.imageFiles.length; i++) {
+      final file = payload.imageFiles[i];
+      final filename = file.name.trim().isNotEmpty
+          ? file.name.trim()
+          : 'product_image_${i + 1}.jpg';
+      formData.files.add(
+        MapEntry(
+          'images[]',
+          MultipartFile.fromBytes(
+            await file.readAsBytes(),
+            filename: filename,
+          ),
+        ),
       );
     }
-    if (files.isNotEmpty) fields['images'] = files;
+
     if (payload.labelImageFile != null) {
       final labelFile = payload.labelImageFile!;
-      fields['label_image'] = MultipartFile.fromBytes(
-        await labelFile.readAsBytes(),
-        filename: labelFile.name.isNotEmpty ? labelFile.name : 'label_image.jpg',
+      formData.files.add(
+        MapEntry(
+          'label_image',
+          MultipartFile.fromBytes(
+            await labelFile.readAsBytes(),
+            filename: labelFile.name.trim().isNotEmpty
+                ? labelFile.name.trim()
+                : 'label_image.jpg',
+          ),
+        ),
       );
     }
+
     if (payload.verificationImageFile != null) {
       final verifyFile = payload.verificationImageFile!;
-      fields['verification_image'] = MultipartFile.fromBytes(
-        await verifyFile.readAsBytes(),
-        filename: verifyFile.name.isNotEmpty
-            ? verifyFile.name
-            : 'verification_image.jpg',
+      formData.files.add(
+        MapEntry(
+          'verification_image',
+          MultipartFile.fromBytes(
+            await verifyFile.readAsBytes(),
+            filename: verifyFile.name.trim().isNotEmpty
+                ? verifyFile.name.trim()
+                : 'verification_image.jpg',
+          ),
+        ),
       );
     }
-    return FormData.fromMap(fields);
+
+    return formData;
   }
 
   /// Fetches seller metrics and action item counters (M-SL-01)

@@ -15,6 +15,7 @@ use App\Models\ProductModerationLog;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -271,7 +272,7 @@ class SellerProductService
             $availableQuantity = $totalQuantity;
 
             // Determine initial status: PENDING_REVIEW or DRAFT
-            $isSubmit = ! empty($data['submit_for_review']);
+            $isSubmit = filter_var($data['submit_for_review'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $status = $isSubmit ? ProductStatus::PENDING_REVIEW : ProductStatus::DRAFT;
 
             $productCode = 'PRD-' . date('Y') . '-' . strtoupper(Str::random(6));
@@ -337,25 +338,68 @@ class SellerProductService
                 ]);
             }
 
-            // If AUCTION and session details provided, create Auction record
-            if ($isAuction && ! empty($data['session_id'])) {
-                $session = AuctionSession::findOrFail($data['session_id']);
+            // For AUCTION listings, create the corresponding Auction record in pending/scheduled moderation state
+            if ($isAuction) {
+                $auctionTz = defined(Auction::class . '::AUCTION_TIMEZONE')
+                    ? Auction::AUCTION_TIMEZONE
+                    : 'Asia/Ho_Chi_Minh';
+                $sessionId = null;
+
+                if (! empty($data['session_id'])) {
+                    $session = AuctionSession::findOrFail($data['session_id']);
+                    $sessionId = $session->id;
+                    $startsAt = Carbon::parse($session->starts_at)->timezone($auctionTz);
+                    $endsAt = Carbon::parse($session->ends_at)->timezone($auctionTz);
+                } else {
+                    $startsAt = ! empty($data['auction_starts_at'])
+                        ? Carbon::parse($data['auction_starts_at'])->timezone($auctionTz)
+                        : now($auctionTz);
+
+                    if (! empty($data['auction_ends_at'])) {
+                        $endsAt = Carbon::parse($data['auction_ends_at'])->timezone($auctionTz);
+                    } else {
+                        $durationMinutes = max(1, (int) ($data['auction_duration_minutes'] ?? 15));
+                        $endsAt = $startsAt->copy()->addMinutes($durationMinutes);
+                    }
+
+                    if (! $endsAt->gt($startsAt)) {
+                        $endsAt = $startsAt->copy()->addMinutes(15);
+                    }
+                }
+
+                $startingPrice = (float) ($data['starting_price'] ?? $data['price']);
+                $auctionStatus = 'SCHEDULED';
+                if (enum_exists(\App\Enums\AuctionStatus::class) && is_subclass_of(\App\Enums\AuctionStatus::class, \BackedEnum::class)) {
+                    $statusCases = [];
+                    foreach (\App\Enums\AuctionStatus::cases() as $case) {
+                        $statusCases[strtoupper((string) $case->value)] = $case->value;
+                    }
+                    foreach (['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'SCHEDULED'] as $candidateStatus) {
+                        if (isset($statusCases[$candidateStatus])) {
+                            $auctionStatus = $statusCases[$candidateStatus];
+                            break;
+                        }
+                    }
+                }
+
                 Auction::create([
-                    'session_id' => $session->id,
+                    'auction_code' => 'AUC-' . date('Y') . '-' . strtoupper(Str::random(8)),
+                    'session_id' => $sessionId,
                     'seller_id' => $seller->id,
                     'product_id' => $product->id,
-                    'starting_price' => (float) ($data['starting_price'] ?? $data['price']),
+                    'starting_price' => $startingPrice,
+                    'current_highest_bid' => $startingPrice,
                     'reserve_price' => isset($data['reserve_price']) ? (float) $data['reserve_price'] : null,
                     'min_bid_increment' => (float) ($data['min_bid_increment'] ?? 10000.0),
                     'buy_now_price' => isset($data['buy_now_price']) ? (float) $data['buy_now_price'] : null,
-                    'auction_starts_at' => $session->starts_at,
-                    'auction_ends_at' => $session->ends_at,
-                    'original_ends_at' => $session->ends_at,
-                    'status' => 'SCHEDULED',
+                    'auction_starts_at' => $startsAt,
+                    'auction_ends_at' => $endsAt,
+                    'original_ends_at' => $endsAt,
+                    'status' => $auctionStatus,
                 ]);
             }
 
-            return $product->load(['images', 'primaryImage', 'category', 'brand']);
+            return $product->load(['images', 'primaryImage', 'category', 'brand', 'latestAuction']);
         });
     }
 

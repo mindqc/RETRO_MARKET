@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
+import '../../../core/services/vn_location_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
@@ -14,6 +15,7 @@ import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/status_pill_badge.dart';
+import '../../../core/widgets/vn_location_picker_sheet.dart';
 import '../../catalog/models/category_model.dart';
 import '../../catalog/viewmodels/catalog_search_view_model.dart';
 import '../models/seller_product_item_model.dart';
@@ -43,11 +45,15 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   late TextEditingController _defectController;
   late TextEditingController _brandController;
   late TextEditingController _streetAddressController;
+  late TextEditingController _provinceController;
+  late TextEditingController _wardController;
   late TextEditingController _startPriceController;
   late TextEditingController _bidIncrementController;
 
+  String? _selectedProvinceId;
   String? _selectedProvince;
   String? _selectedWard;
+  bool _isLoadingLocations = false;
 
   final List<_OrderedPhotoEntry> _orderedPhotos = [];
   final List<_OrderedPhotoEntry> _defectPhotos = [];
@@ -103,160 +109,115 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
 
   static const String _defaultShippingCarrier = 'SPX Express';
 
-  static const Map<String, List<String>> _vietnamProvinceWards = {
-    'TP. Hồ Chí Minh': [
-      'Phường Bến Nghé',
-      'Phường Bến Thành',
-      'Phường Đa Kao',
-      'Phường Tân Định',
-      'Phường Võ Thị Sáu',
-      'Phường Thảo Điền',
-      'Phường An Phú',
-      'Phường Tân Phong',
-      'Phường Linh Trung',
-      'Phường Hiệp Bình Chánh',
-      'Phường Bình Thọ',
-      'Phường 1 (Quận 10)',
-      'Phường 2 (Quận Tân Bình)',
-      'Xã Bình Hưng',
-      'Xã Nhà Bè',
-    ],
-    'Hà Nội': [
-      'Phường Hàng Bạc',
-      'Phường Hàng Trống',
-      'Phường Tràng Tiền',
-      'Phường Điện Biên',
-      'Phường Kim Mã',
-      'Phường Láng Hạ',
-      'Phường Trung Hòa',
-      'Phường Dịch Vọng',
-      'Phường Mỹ Đình 1',
-      'Phường Quảng An',
-      'Phường Bạch Mai',
-      'Phường Bồ Đề',
-      'Phường Văn Quán',
-      'Xã Đông Anh',
-      'Xã Gia Lâm',
-    ],
-    'Đà Nẵng': [
-      'Phường Hải Châu 1',
-      'Phường Thạch Thang',
-      'Phường Thuận Phước',
-      'Phường An Hải Bắc',
-      'Phường Phước Mỹ',
-      'Phường Mỹ An',
-      'Phường Khuê Mỹ',
-      'Phường Thanh Khê Đông',
-      'Phường Hòa Khánh Bắc',
-      'Phường Hòa Xuân',
-      'Xã Hòa Tiến',
-    ],
-    'Bình Dương': [
-      'Phường Phú Cường',
-      'Phường Chánh Nghĩa',
-      'Phường Hiệp Thành',
-      'Phường Phú Hòa',
-      'Phường Dĩ An',
-      'Phường Đông Hòa',
-      'Phường Lái Thiêu',
-      'Phường Thuận Giao',
-      'Phường Mỹ Phước',
-      'Phường Tân Phước Khánh',
-    ],
-    'Đồng Nai': [
-      'Phường Quyết Thắng',
-      'Phường Thống Nhất',
-      'Phường Tân Mai',
-      'Phường Trảng Dài',
-      'Phường Tam Hiệp',
-      'Phường Long Bình',
-      'Phường Xuân An',
-      'Thị trấn Long Thành',
-      'Thị trấn Trảng Bom',
-      'Xã Phước Tân',
-    ],
-    'Cần Thơ': [
-      'Phường Tân An',
-      'Phường An Cư',
-      'Phường Xuân Khánh',
-      'Phường Hưng Lợi',
-      'Phường An Khánh',
-      'Phường Bình Thủy',
-      'Phường An Thới',
-      'Phường Lê Bình',
-      'Phường Hưng Phú',
-      'Xã Mỹ Khánh',
-    ],
-    'Hải Phòng': [
-      'Phường Minh Khai',
-      'Phường Hoàng Văn Thụ',
-      'Phường Máy Tơ',
-      'Phường Lạc Viên',
-      'Phường Cầu Đất',
-      'Phường Gia Viên',
-      'Phường Cát Bi',
-      'Phường Đằng Hải',
-      'Phường Lãm Hà',
-      'Thị trấn Núi Đèo',
-    ],
-    'Khánh Hòa': [
-      'Phường Lộc Thọ',
-      'Phường Tân Lập',
-      'Phường Phước Tiến',
-      'Phường Vĩnh Nguyên',
-      'Phường Vĩnh Hải',
-      'Phường Vĩnh Hòa',
-      'Phường Cam Nghĩa',
-      'Phường Ninh Hiệp',
-      'Xã Vĩnh Ngọc',
-      'Xã Diên An',
-    ],
-    'Thừa Thiên Huế': [
-      'Phường Phú Hội',
-      'Phường Phú Nhuận',
-      'Phường Vĩnh Ninh',
-      'Phường Thuận Hòa',
-      'Phường Kim Long',
-      'Phường Vỹ Dạ',
-      'Phường An Đông',
-      'Phường Hương Sơ',
-      'Thị trấn Phú Bài',
-    ],
-    'Lâm Đồng': [
-      'Phường 1 (Đà Lạt)',
-      'Phường 2 (Đà Lạt)',
-      'Phường 3 (Đà Lạt)',
-      'Phường 4 (Đà Lạt)',
-      'Phường 8 (Đà Lạt)',
-      'Phường 9 (Đà Lạt)',
-      'Phường 10 (Đà Lạt)',
-      'Phường 1 (Bảo Lộc)',
-      'Phường B\'Lao',
-      'Thị trấn Liên Nghĩa',
-    ],
-    'Bà Rịa - Vũng Tàu': [
-      'Phường 1 (Vũng Tàu)',
-      'Phường 2 (Vũng Tàu)',
-      'Phường Thắng Tam',
-      'Phường Nguyễn An Ninh',
-      'Phường Rạch Dừa',
-      'Phường Phước Trung',
-      'Phường Long Toàn',
-      'Phường Phú Mỹ',
-      'Thị trấn Long Điền',
-    ],
-    'Nghệ An': [
-      'Phường Lê Mao',
-      'Phường Trường Thi',
-      'Phường Hưng Bình',
-      'Phường Quang Trung',
-      'Phường Hà Huy Tập',
-      'Phường Bến Thủy',
-      'Phường Vinh Tân',
-      'Phường Nghi Hương',
-      'Thị trấn Hưng Nguyên',
-    ],
-  };
+  Future<void> _preloadLocations() async {
+    try {
+      await VnLocationService.instance.ensureLoaded();
+    } catch (_) {
+      // Sẽ tải lại khi người dùng bấm chọn Tỉnh/Thành phố.
+    }
+  }
+
+  Future<bool> _ensureLocationsReady() async {
+    if (VnLocationService.instance.isLoaded) return true;
+    setState(() => _isLoadingLocations = true);
+    try {
+      await VnLocationService.instance.ensureLoaded();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Không thể tải danh sách địa chỉ Việt Nam: $e'),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _isLoadingLocations = false);
+    }
+  }
+
+  Future<void> _openProvincePicker(SellerProductFormViewModel vm) async {
+    FocusScope.of(context).unfocus();
+    final ready = await _ensureLocationsReady();
+    if (!ready || !mounted) return;
+
+    final provinces = VnLocationService.instance.provinces;
+    VnProvince? currentProvince;
+    if (_selectedProvinceId != null) {
+      for (final p in provinces) {
+        if (p.id == _selectedProvinceId) {
+          currentProvince = p;
+          break;
+        }
+      }
+    }
+
+    final picked = await showVnLocationPickerSheet<VnProvince>(
+      context: context,
+      title: 'Chọn Tỉnh / Thành phố',
+      searchHint: 'Tìm Tỉnh/Thành phố (vd: Ho Chi Minh, Ha Noi...)',
+      items: provinces,
+      labelBuilder: (p) => p.name,
+      searchKeyBuilder: (p) => p.searchKey,
+      selectedItem: currentProvince,
+      equals: (a, b) => a.id == b.id,
+    );
+
+    if (picked == null || !mounted) return;
+    final provinceChanged = _selectedProvinceId != picked.id;
+    setState(() {
+      _selectedProvinceId = picked.id;
+      _selectedProvince = picked.name;
+      _provinceController.text = picked.name;
+      if (provinceChanged) {
+        _selectedWard = null;
+        _wardController.clear();
+      }
+    });
+    _syncLocationToViewModel(vm);
+  }
+
+  Future<void> _openWardPicker(SellerProductFormViewModel vm) async {
+    FocusScope.of(context).unfocus();
+    if (_selectedProvinceId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Vui lòng chọn Tỉnh / Thành phố trước'),
+        ),
+      );
+      return;
+    }
+
+    final ready = await _ensureLocationsReady();
+    if (!ready || !mounted) return;
+
+    final service = VnLocationService.instance;
+    final wards = service.wardsForProvince(_selectedProvinceId);
+    final currentWard = service.findWardByName(
+      _selectedProvinceId!,
+      _selectedWard,
+    );
+
+    final picked = await showVnLocationPickerSheet<VnWard>(
+      context: context,
+      title: 'Chọn Phường / Xã',
+      subtitle: _selectedProvince,
+      searchHint: 'Tìm Phường/Xã (vd: Ben Nghe, Hoan Kiem...)',
+      items: wards,
+      labelBuilder: (w) => w.name,
+      searchKeyBuilder: (w) => w.searchKey,
+      selectedItem: currentWard,
+      equals: (a, b) => a.id == b.id,
+    );
+
+    if (picked == null || !mounted) return;
+    setState(() {
+      _selectedWard = picked.name;
+      _wardController.text = picked.name;
+    });
+    _syncLocationToViewModel(vm);
+  }
 
   String _composeLocationString() {
     final parts = <String>[
@@ -795,8 +756,11 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     _defectController = TextEditingController();
     _brandController = TextEditingController();
     _streetAddressController = TextEditingController();
+    _provinceController = TextEditingController();
+    _wardController = TextEditingController();
     _startPriceController = TextEditingController();
     _bidIncrementController = TextEditingController(text: _defaultBidIncrement);
+    _preloadLocations();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final vm = ref.read(sellerProductFormViewModelProvider);
@@ -825,6 +789,8 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     _defectController.dispose();
     _brandController.dispose();
     _streetAddressController.dispose();
+    _provinceController.dispose();
+    _wardController.dispose();
     _startPriceController.dispose();
     _bidIncrementController.dispose();
     super.dispose();
@@ -2223,13 +2189,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   }
 
   Widget _buildLocationAndShippingSection(SellerProductFormViewModel vm) {
-    final provinces = _vietnamProvinceWards.keys.toList();
-    final availableWards = _selectedProvince == null
-        ? const <String>[]
-        : (_vietnamProvinceWards[_selectedProvince!] ?? const <String>[]);
-    final selectedWardValue =
-        availableWards.contains(_selectedWard) ? _selectedWard : null;
-
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _sectionCardDecoration(),
@@ -2269,33 +2228,24 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           const SizedBox(height: 10),
           _buildLabeledField(
             label: 'Tỉnh / Thành phố *',
-            child: DropdownButtonFormField<String>(
-              value: provinces.contains(_selectedProvince)
-                  ? _selectedProvince
-                  : null,
-              isExpanded: true,
+            child: TextFormField(
+              controller: _provinceController,
+              readOnly: true,
+              onTap: _isLoadingLocations ? null : () => _openProvincePicker(vm),
               decoration: _editorialInputDecoration(
+                hintText: 'Chọn Tỉnh / Thành phố',
                 prefixIcon: const Icon(Icons.location_city_outlined),
+                suffixIcon: _isLoadingLocations
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    : const Icon(Icons.keyboard_arrow_down_rounded),
               ),
-              hint: const Text('Chọn Tỉnh / Thành phố'),
-              items: provinces
-                  .map(
-                    (province) => DropdownMenuItem<String>(
-                      value: province,
-                      child: Text(
-                        province,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                setState(() {
-                  _selectedProvince = value;
-                  _selectedWard = null;
-                });
-                _syncLocationToViewModel(vm);
-              },
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
                   return 'Vui lòng chọn Tỉnh / Thành phố';
@@ -2307,37 +2257,17 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           const SizedBox(height: 12),
           _buildLabeledField(
             label: 'Phường / Xã *',
-            child: DropdownButtonFormField<String>(
-              key: ValueKey('ward_dropdown_${_selectedProvince ?? 'none'}'),
-              value: selectedWardValue,
-              isExpanded: true,
+            child: TextFormField(
+              controller: _wardController,
+              readOnly: true,
+              onTap: _isLoadingLocations ? null : () => _openWardPicker(vm),
               decoration: _editorialInputDecoration(
-                prefixIcon: const Icon(Icons.map_outlined),
-              ),
-              hint: Text(
-                _selectedProvince == null
+                hintText: _selectedProvinceId == null
                     ? 'Chọn Tỉnh / Thành phố trước'
                     : 'Chọn Phường / Xã',
+                prefixIcon: const Icon(Icons.map_outlined),
+                suffixIcon: const Icon(Icons.keyboard_arrow_down_rounded),
               ),
-              items: availableWards
-                  .map(
-                    (ward) => DropdownMenuItem<String>(
-                      value: ward,
-                      child: Text(
-                        ward,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: _selectedProvince == null
-                  ? null
-                  : (value) {
-                      setState(() {
-                        _selectedWard = value;
-                      });
-                      _syncLocationToViewModel(vm);
-                    },
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
                   return 'Vui lòng chọn Phường / Xã';
@@ -3146,9 +3076,10 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       vm.quantity = 1;
       vm.minBidIncrement =
           double.tryParse(_bidIncrementController.text.trim()) ?? 10000.0;
-      if (vm.auctionStartsAt == null || vm.auctionEndsAt == null) {
-        _setAuctionDuration(vm, const Duration(minutes: 15));
-      }
+      final now = DateTime.now();
+      final duration = _selectedAuctionDuration(vm);
+      vm.auctionStartsAt = now;
+      vm.auctionEndsAt = now.add(duration);
     } else {
       vm.price = double.tryParse(_priceController.text.trim()) ?? 0.0;
       vm.quantity = int.tryParse(_quantityController.text.trim()) ?? 1;
@@ -3158,10 +3089,23 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       if (!_formKey.currentState!.validate()) {
         return;
       }
+      if (vm.imageFiles.isEmpty && vm.imageUrls.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              'Vui lòng tải lên ít nhất 1 ảnh sản phẩm trước khi gửi phê duyệt.',
+            ),
+          ),
+        );
+        return;
+      }
       if (!vm.hasLabelImage) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: AppColors.priceCrimson,
+            behavior: SnackBarBehavior.floating,
             content: Text(
               'Vui lòng tải lên ảnh tem, mác hoặc chi tiết nhận diện sản phẩm.',
             ),
@@ -3173,6 +3117,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: AppColors.priceCrimson,
+            behavior: SnackBarBehavior.floating,
             content: Text(
               'Vui lòng tải lên ảnh định danh đặt cạnh giấy viết tay tên shop + ngày đăng.',
             ),
@@ -3184,6 +3129,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: AppColors.priceCrimson,
+            behavior: SnackBarBehavior.floating,
             content: Text(
               'Vui lòng tích cam kết hàng thật trước khi gửi đăng bán.',
             ),
@@ -3215,17 +3161,20 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         context.pushReplacement(AppRoutes.sellerListingsPath('DRAFT'));
       }
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.priceCrimson,
-          content: Text(
-            vm.state.maybeWhen(
-              error: (err, _) => err,
-              orElse: () => 'Lỗi khi lưu sản phẩm.',
-            ),
-          ),
-        ),
+      final errorMessage = vm.state.maybeWhen(
+        error: (err, _) => err,
+        orElse: () => 'Lỗi khi lưu sản phẩm. Vui lòng thử lại.',
       );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+            content: Text(errorMessage),
+          ),
+        );
     }
   }
 

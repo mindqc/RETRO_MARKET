@@ -63,7 +63,10 @@ class SellerProductController extends Controller
         $verificationImageFile = $request->file('verification_image')
             ?? ($request->hasFile('verification_image_url') ? $request->file('verification_image_url') : null);
 
-        if ($this->isSubmittingForPendingReview($request, $validated)) {
+        $isSubmittingForReview = $this->isSubmittingForPendingReview($request, $validated);
+        $validated['submit_for_review'] = $isSubmittingForReview;
+
+        if ($isSubmittingForReview) {
             $hasProductImages = ! empty($imageFiles)
                 || $this->hasNonEmptyStringList($validated['image_urls'] ?? $request->input('image_urls'))
                 || $this->hasNonEmptyStringList($validated['images'] ?? null);
@@ -78,7 +81,7 @@ class SellerProductController extends Controller
 
             if (! $hasProductImages || ! $hasLabelImage || ! $hasVerificationImage || ! $isAuthenticityCommitted) {
                 return ApiResponse::error(
-                    'Vui lòng tải lên đầy đủ ảnh xác thực, ảnh định danh và xác nhận cam kết hàng thật trước khi gửi kiểm duyệt.',
+                    'Vui lòng tải lên đầy đủ ảnh sản phẩm, ảnh xác thực, ảnh định danh và xác nhận cam kết hàng thật trước khi gửi kiểm duyệt.',
                     422
                 );
             }

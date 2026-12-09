@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/demo/retro_demo_marketplace_store.dart';
+import '../../../core/error/api_exception.dart';
 import '../../../core/state/base_view_model.dart';
 import '../models/seller_product_form_payload.dart';
 import '../models/seller_product_item_model.dart';
@@ -368,33 +369,23 @@ class SellerProductFormViewModel
       setSuccess(result);
       return result;
     } catch (e) {
-      // Demo-compatible offline fallback: strictly stores submission as PENDING_REVIEW / DRAFT
-      if (demoStore != null && editingProductId == null) {
-        final demoItem = demoStore!.addPendingSubmission(
-          title: title,
-          description: composedDescription,
-          categoryId: categoryId,
-          categoryName: categoryName.isNotEmpty ? categoryName : 'Vintage',
-          listingType: listingType,
-          price: listingType == 'AUCTION' ? (startingPrice ?? price) : price,
-          quantity: listingType == 'AUCTION' ? 1 : quantity,
-          condition: condition,
-          defectInfo: defectInfo,
-          imageUrls: imageUrls,
-          submitForReview: submitForReview,
-          startingPrice: startingPrice,
-          minBidIncrement: minBidIncrement,
-          reservePrice: reservePrice,
-          auctionStartsAt: auctionStartsAt,
-          auctionEndsAt: auctionEndsAt,
-        );
-        isSubmitting = false;
-        setSuccess(demoItem);
-        return demoItem;
+      String errorMessage;
+      if (e is ApiException) {
+        if (e.fieldErrors.isNotEmpty) {
+          final firstFieldMsg = e.fieldErrors.values
+              .expand((messages) => messages)
+              .map((msg) => msg.trim())
+              .firstWhere((msg) => msg.isNotEmpty, orElse: () => '');
+          errorMessage = firstFieldMsg.isNotEmpty ? firstFieldMsg : e.message;
+        } else {
+          errorMessage = e.message;
+        }
+      } else {
+        errorMessage = 'Lỗi khi gửi bài đăng lên máy chủ: $e';
       }
 
       isSubmitting = false;
-      setError('Lỗi khi lưu bài đăng: $e');
+      setError(errorMessage);
       return null;
     }
   }

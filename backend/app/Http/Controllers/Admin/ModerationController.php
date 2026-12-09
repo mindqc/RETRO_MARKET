@@ -183,7 +183,11 @@ class ModerationController extends Controller
                 $query->where('brand_id', $brandId);
             }
 
-            $products = $query->latest('id')->paginate(12)->withQueryString();
+            $products = $query
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->paginate(12)
+                ->withQueryString();
         }
 
         $categories = Category::whereNull('parent_id')->with('children')->orderBy('name')->get();
@@ -339,15 +343,15 @@ class ModerationController extends Controller
                     ? (string) $auction->status->value
                     : (string) $auction->status;
 
-                if (in_array(strtoupper($currentStatus), ['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL'], true)) {
+                if (in_array(strtoupper($currentStatus), ['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'SCHEDULED'], true)) {
                     $startsAt = $auction->starts_at ?? $auction->start_time ?? $auction->auction_starts_at ?? null;
                     $isUpcoming = $startsAt !== null && now()->lt(Carbon::parse($startsAt));
 
                     $preferredStatuses = $isUpcoming
-                        ? ['SCHEDULED', 'UPCOMING', 'ACTIVE', 'LIVE', 'OPEN']
-                        : ['ACTIVE', 'LIVE', 'OPEN', 'ONGOING', 'RUNNING', 'SCHEDULED'];
+                        ? ['SCHEDULED', 'UPCOMING', 'LIVE', 'ACTIVE', 'OPEN']
+                        : ['LIVE', 'ACTIVE', 'OPEN', 'ONGOING', 'RUNNING', 'SCHEDULED'];
 
-                    $targetStatus = $isUpcoming ? 'SCHEDULED' : 'ACTIVE';
+                    $targetStatus = $isUpcoming ? 'SCHEDULED' : 'LIVE';
 
                     if ($statusEnumClass !== null && is_subclass_of($statusEnumClass, \BackedEnum::class)) {
                         $caseMap = [];

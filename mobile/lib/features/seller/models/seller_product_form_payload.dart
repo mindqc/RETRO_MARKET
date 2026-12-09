@@ -146,13 +146,14 @@ class SellerProductFormPayload {
   }
 
   Map<String, dynamic> toMap() {
-    final resolvedQty = listingType.toUpperCase() == 'AUCTION'
-        ? 1
-        : availableQuantity;
+    final normalizedType = listingType.toUpperCase();
+    final resolvedQty = normalizedType == 'AUCTION' ? 1 : availableQuantity;
     final map = <String, dynamic>{
       'title': title.trim(),
       'category_id': categoryId,
-      'listing_type': listingType,
+      'listing_type': normalizedType,
+      'status': submitForReview ? 'PENDING_REVIEW' : 'DRAFT',
+      'save_as_draft': !submitForReview,
       'price': price,
       'total_quantity': resolvedQty,
       'available_quantity': resolvedQty,
@@ -180,7 +181,7 @@ class SellerProductFormPayload {
       map['verification_image_url'] = verificationImageUrl!.trim();
     }
 
-    if (listingType.toUpperCase() == 'AUCTION') {
+    if (normalizedType == 'AUCTION') {
       if (startingPrice != null) {
         map['starting_price'] = startingPrice;
       }
@@ -195,6 +196,13 @@ class SellerProductFormPayload {
       }
       if (auctionEndsAt != null) {
         map['auction_ends_at'] = auctionEndsAt!.toIso8601String();
+      }
+      if (auctionStartsAt != null && auctionEndsAt != null) {
+        final durationMinutes =
+            auctionEndsAt!.difference(auctionStartsAt!).inMinutes;
+        if (durationMinutes > 0) {
+          map['auction_duration_minutes'] = durationMinutes;
+        }
       }
     }
 

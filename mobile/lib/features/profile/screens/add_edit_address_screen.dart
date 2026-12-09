@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/error/api_exception.dart';
+import '../../../core/services/vn_location_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
+import '../../../core/widgets/vn_location_picker_sheet.dart';
 import '../models/user_address_model.dart';
 import '../viewmodels/address_view_model.dart';
 
@@ -28,6 +30,8 @@ class _AddEditAddressScreenState extends ConsumerState<AddEditAddressScreen> {
 
   bool _isDefault = false;
   bool _isSubmitting = false;
+  bool _isLoadingLocations = false;
+  String? _selectedProvinceId;
   ApiException? _lastApiException;
 
   bool get _isEditMode => widget.addressToEdit != null;
@@ -44,6 +48,141 @@ class _AddEditAddressScreenState extends ConsumerState<AddEditAddressScreen> {
       _streetController.text = addr.streetAddress;
       _isDefault = addr.isDefault;
     }
+    _preloadLocations();
+  }
+
+  Future<void> _preloadLocations() async {
+    try {
+      await VnLocationService.instance.ensureLoaded();
+      if (!mounted) return;
+      if (_provinceController.text.trim().isNotEmpty &&
+          _selectedProvinceId == null) {
+        final matched = VnLocationService.instance
+            .findProvinceByName(_provinceController.text);
+        if (matched != null) {
+          setState(() {
+            _selectedProvinceId = matched.id;
+          });
+        }
+      }
+    } catch (_) {
+      // Sẽ thử tải lại khi người dùng bấm chọn.
+    }
+  }
+
+  Future<bool> _ensureLocationsReady() async {
+    if (VnLocationService.instance.isLoaded) return true;
+    setState(() => _isLoadingLocations = true);
+    try {
+      await VnLocationService.instance.ensureLoaded();
+      if (mounted &&
+          _selectedProvinceId == null &&
+          _provinceController.text.trim().isNotEmpty) {
+        final matched = VnLocationService.instance
+            .findProvinceByName(_provinceController.text);
+        _selectedProvinceId = matched?.id;
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            content: Text('Không thể tải dữ liệu địa chỉ Việt Nam: $e'),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _isLoadingLocations = false);
+    }
+  }
+
+  Future<void> _openProvincePicker() async {
+    FocusScope.of(context).unfocus();
+    final ready = await _ensureLocationsReady();
+    if (!ready || !mounted) return;
+
+    final service = VnLocationService.instance;
+    final provinces = service.provinces;
+    VnProvince? currentProvince;
+    if (_selectedProvinceId != null) {
+      for (final p in provinces) {
+        if (p.id == _selectedProvinceId) {
+          currentProvince = p;
+          break;
+        }
+      }
+    } else if (_provinceController.text.trim().isNotEmpty) {
+      currentProvince = service.findProvinceByName(_provinceController.text);
+    }
+
+    final picked = await showVnLocationPickerSheet<VnProvince>(
+      context: context,
+      title: 'Chọn Tỉnh / Thành phố',
+      searchHint: 'Tìm Tỉnh/Thành phố (vd: Ho Chi Minh, Ha Noi...)',
+      items: provinces,
+      labelBuilder: (p) => p.name,
+      searchKeyBuilder: (p) => p.searchKey,
+      selectedItem: currentProvince,
+      equals: (a, b) => a.id == b.id,
+    );
+
+    if (picked == null || !mounted) return;
+    final changed = _selectedProvinceId != picked.id ||
+        _provinceController.text.trim() != picked.name;
+    setState(() {
+      _selectedProvinceId = picked.id;
+      _provinceController.text = picked.name;
+      if (changed) {
+        _districtController.clear();
+      }
+    });
+  }
+
+  Future<void> _openWardPicker() async {
+    FocusScope.of(context).unfocus();
+    final ready = await _ensureLocationsReady();
+    if (!ready || !mounted) return;
+
+    final service = VnLocationService.instance;
+    if (_selectedProvinceId == null &&
+        _provinceController.text.trim().isNotEmpty) {
+      _selectedProvinceId =
+          service.findProvinceByName(_provinceController.text)?.id;
+    }
+
+    if (_selectedProvinceId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Vui lòng chọn Tỉnh / Thành phố trước.'),
+        ),
+      );
+      return;
+    }
+
+    final wards = service.wardsForProvince(_selectedProvinceId);
+    final currentWard = service.findWardByName(
+      _selectedProvinceId!,
+      _districtController.text,
+    );
+
+    final picked = await showVnLocationPickerSheet<VnWard>(
+      context: context,
+      title: 'Chọn Phường / Xã',
+      subtitle: _provinceController.text.trim(),
+      searchHint: 'Tìm Phường/Xã (vd: Ben Nghe, Hoan Kiem...)',
+      items: wards,
+      labelBuilder: (w) => w.name,
+      searchKeyBuilder: (w) => w.searchKey,
+      selectedItem: currentWard,
+      equals: (a, b) => a.id == b.id,
+    );
+
+    if (picked == null || !mounted) return;
+    setState(() {
+      _districtController.text = picked.name;
+    });
   }
 
   @override
@@ -219,32 +358,53 @@ class _AddEditAddressScreenState extends ConsumerState<AddEditAddressScreen> {
                       const SizedBox(height: DesignTokens.spaceXs),
                       TextFormField(
                         controller: _provinceController,
-                        decoration: const InputDecoration(
-                          hintText:
-                              'Ví dụ: TP. Hồ Chí Minh, Hà Nội, Đà Nẵng...',
-                          prefixIcon: Icon(Icons.map_outlined, size: 20),
+                        readOnly: true,
+                        onTap: _isLoadingLocations ? null : _openProvincePicker,
+                        decoration: InputDecoration(
+                          hintText: 'Chọn Tỉnh / Thành phố',
+                          prefixIcon: const Icon(Icons.map_outlined, size: 20),
+                          suffixIcon: _isLoadingLocations
+                              ? const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                )
+                              : const Icon(Icons.keyboard_arrow_down_rounded),
                         ),
                         validator: (val) => val == null || val.trim().isEmpty
-                            ? 'Vui lòng nhập Tỉnh/Thành phố.'
+                            ? 'Vui lòng chọn Tỉnh/Thành phố.'
                             : null,
                       ),
                       const SizedBox(height: DesignTokens.spaceLg),
 
-                      // District / Ward
+                      // Ward / Commune
                       Text(
-                        'Quận / Huyện, Phường / Xã',
+                        'Phường / Xã',
                         style: AppTypography.labelMedium,
                       ),
                       const SizedBox(height: DesignTokens.spaceXs),
                       TextFormField(
                         controller: _districtController,
-                        decoration: const InputDecoration(
-                          hintText: 'Ví dụ: Phường Bến Nghé, Quận 1',
-                          prefixIcon:
-                              Icon(Icons.location_city_outlined, size: 20),
+                        readOnly: true,
+                        onTap: _isLoadingLocations ? null : _openWardPicker,
+                        decoration: InputDecoration(
+                          hintText: _provinceController.text.trim().isEmpty
+                              ? 'Chọn Tỉnh / Thành phố trước'
+                              : 'Chọn Phường / Xã',
+                          prefixIcon: const Icon(
+                            Icons.location_city_outlined,
+                            size: 20,
+                          ),
+                          suffixIcon:
+                              const Icon(Icons.keyboard_arrow_down_rounded),
                         ),
                         validator: (val) => val == null || val.trim().isEmpty
-                            ? 'Vui lòng nhập Quận/Huyện, Phường/Xã.'
+                            ? 'Vui lòng chọn Phường/Xã.'
                             : null,
                       ),
                       const SizedBox(height: DesignTokens.spaceLg),

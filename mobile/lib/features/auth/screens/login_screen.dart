@@ -8,7 +8,6 @@ import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
-import '../../../core/widgets/izithrift_global_app_bar.dart';
 import '../../../core/widgets/izithrift_logo.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/sell_action_bottom_sheet.dart';
@@ -201,15 +200,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
-      appBar: const IzithriftGlobalAppBar.subPage(
-        title: 'Đăng nhập',
-        showNotificationsAction: false,
-        showCartAction: false,
-      ),
       body: RetroAmbientSnowflakes(
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(DesignTokens.spaceLg),
+            padding: const EdgeInsets.fromLTRB(
+              DesignTokens.spaceLg,
+              28,
+              DesignTokens.spaceLg,
+              DesignTokens.spaceLg,
+            ),
             child: Form(
               key: _formKey,
               child: Column(
