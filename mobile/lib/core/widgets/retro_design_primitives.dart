@@ -480,15 +480,17 @@ class _RetroSegmentedCountdownState extends State<RetroSegmentedCountdown> {
     final seconds =
         _remaining.inSeconds.remainder(60).toString().padLeft(2, '0');
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _digitBox(hours),
-        _colon(),
-        _digitBox(minutes),
-        _colon(),
-        _digitBox(seconds),
-      ],
+    return RepaintBoundary(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _digitBox(hours),
+          _colon(),
+          _digitBox(minutes),
+          _colon(),
+          _digitBox(seconds),
+        ],
+      ),
     );
   }
 

@@ -239,11 +239,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   static const int _feedBatchSize = 14;
 
   final ScrollController _categoryScrollController = ScrollController();
-  double _categoryScrollProgress = 0.0;
+  final ValueNotifier<double> _categoryScrollProgress = ValueNotifier<double>(0.0);
 
   final PageController _bannerPageController = PageController();
   Timer? _bannerAutoScrollTimer;
-  int _currentBannerIndex = 0;
+  final ValueNotifier<int> _currentBannerIndex = ValueNotifier<int>(0);
   bool _isBannerUserInteracting = false;
 
   String _selectedSecondhandFilter = 'Tất cả';
@@ -281,7 +281,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
         final bannerCount = ref.read(homeViewModelProvider).banners.length;
         if (bannerCount <= 1) return;
-        final nextIndex = (_currentBannerIndex + 1) % bannerCount;
+        final nextIndex = (_currentBannerIndex.value + 1) % bannerCount;
         _bannerPageController.animateToPage(
           nextIndex,
           duration: const Duration(milliseconds: 420),
@@ -309,8 +309,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (maxExtent <= 0) return;
     final nextProgress =
         (_categoryScrollController.offset / maxExtent).clamp(0.0, 1.0);
-    if ((nextProgress - _categoryScrollProgress).abs() >= 0.015) {
-      setState(() => _categoryScrollProgress = nextProgress);
+    if ((nextProgress - _categoryScrollProgress.value).abs() >= 0.015) {
+      _categoryScrollProgress.value = nextProgress;
     }
   }
 
@@ -319,8 +319,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _bannerAutoScrollTimer?.cancel();
     _bannerAutoScrollTimer = null;
     _bannerPageController.dispose();
+    _currentBannerIndex.dispose();
     _categoryScrollController.removeListener(_onCategoryScroll);
     _categoryScrollController.dispose();
+    _categoryScrollProgress.dispose();
     super.dispose();
   }
 
@@ -470,101 +472,132 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       },
       color: AppColors.ctaTerracotta,
       backgroundColor: AppColors.surfaceCard,
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: DesignTokens.space2xl),
-        children: [
+      child: CustomScrollView(
+        slivers: [
           // ── 1. Search Bar + Adjacent Dedicated Filter Button ─────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              DesignTokens.spaceLg,
-              DesignTokens.spaceMd,
-              DesignTokens.spaceLg,
-              DesignTokens.spaceMd,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: RetroSearchPill(
-                    placeholder: 'Tìm kiếm sản phẩm, thương hiệu...',
-                    showTrailingFilter: false,
-                    onTap: () => context.push(
-                      '${AppRoutes.search}?mode=search&autofocus=true',
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.spaceLg,
+                DesignTokens.spaceMd,
+                DesignTokens.spaceLg,
+                DesignTokens.spaceMd,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: RetroSearchPill(
+                      placeholder: 'Tìm kiếm sản phẩm, thương hiệu...',
+                      showTrailingFilter: false,
+                      onTap: () => context.push(
+                        '${AppRoutes.search}?mode=search&autofocus=true',
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Material(
-                  color: AppColors.surfaceCard,
-                  borderRadius: DesignTokens.borderRadiusFull,
-                  child: InkWell(
-                    onTap: () => _openQuickFilterBottomSheet(context),
+                  const SizedBox(width: 10),
+                  Material(
+                    color: AppColors.surfaceCard,
                     borderRadius: DesignTokens.borderRadiusFull,
-                    child: Ink(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceCard,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.borderWarm,
-                          width: 1,
+                    child: InkWell(
+                      onTap: () => _openQuickFilterBottomSheet(context),
+                      borderRadius: DesignTokens.borderRadiusFull,
+                      child: Ink(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceCard,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.borderWarm,
+                            width: 1,
+                          ),
+                          boxShadow: DesignTokens.cardElevation,
                         ),
-                        boxShadow: DesignTokens.cardElevation,
-                      ),
-                      child: const Icon(
-                        Icons.tune_rounded,
-                        color: AppColors.pineDeep,
-                        size: 21,
+                        child: const Icon(
+                          Icons.tune_rounded,
+                          color: AppColors.pineDeep,
+                          size: 21,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 
           // ── 2. Visually Contained Fashion Categories + Scroll Indicator ──
-          _buildCategoriesContainer(context, ref, feed.categories),
-          const SizedBox(height: DesignTokens.spaceMd + 2),
+          SliverToBoxAdapter(
+            child: _buildCategoriesContainer(context, feed.categories),
+          ),
+          const SliverToBoxAdapter(
+            child: SizedBox(height: DesignTokens.spaceMd + 2),
+          ),
 
           // ── 3. Promotional Hero Banner Carousel (Auto-slide 4s + Dots) ───
-          _buildHeroBannerCarousel(context, homeVM.banners),
-          const SizedBox(height: DesignTokens.spaceLg + 4),
+          SliverToBoxAdapter(
+            child: _buildHeroBannerCarousel(context, homeVM.banners),
+          ),
+          const SliverToBoxAdapter(
+            child: SizedBox(height: DesignTokens.spaceLg + 4),
+          ),
 
           // ── 4. Live Auctions ("Đấu giá đang diễn ra") — Horizontal Carousel
           if (carouselAuctions.isNotEmpty) ...[
-            _buildAuctionCarouselModule(context, ref, carouselAuctions),
-            const SizedBox(height: DesignTokens.spaceLg + 4),
+            SliverToBoxAdapter(
+              child: _buildAuctionCarouselModule(context, ref, carouselAuctions),
+            ),
+            const SliverToBoxAdapter(
+              child: SizedBox(height: DesignTokens.spaceLg + 4),
+            ),
           ],
 
           if (isInitialLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 40),
-              child: Center(
-                child: CircularProgressIndicator(color: AppColors.pineDeep),
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 40),
+                child: Center(
+                  child: CircularProgressIndicator(color: AppColors.pineDeep),
+                ),
               ),
             )
           else ...[
             // ── 5. New Arrivals ("Hàng mới lên kệ") — Horizontal Carousel ──
             if (newArrivals.isNotEmpty) ...[
-              _buildNewArrivalsCarouselSection(context, newArrivals, homeVM),
-              const SizedBox(height: DesignTokens.spaceXl),
+              SliverToBoxAdapter(
+                child: _buildNewArrivalsCarouselSection(
+                  context,
+                  newArrivals,
+                  homeVM,
+                ),
+              ),
+              const SliverToBoxAdapter(
+                child: SizedBox(height: DesignTokens.spaceXl),
+              ),
             ],
 
             // ── 6. Nearby Thrift Shops ("Tiệm đồ si ở gần bạn") — Store Cards
             if (nearbyShops.isNotEmpty) ...[
-              _buildNearbyThriftShopsSection(context, nearbyShops),
-              const SizedBox(height: DesignTokens.spaceXl),
+              SliverToBoxAdapter(
+                child: _buildNearbyThriftShopsSection(context, nearbyShops),
+              ),
+              const SliverToBoxAdapter(
+                child: SizedBox(height: DesignTokens.spaceXl),
+              ),
             ],
 
-            // ── 7. Discovery Feed ("Bạn có thể đang tìm kiếm") — Paginated Grid
+            // ── 7. Discovery Feed ("Bạn có thể đang tìm kiếm") — Lazy SliverGrid
             if (discoveryProducts.isNotEmpty)
-              _buildSecondhandDiscoveryFeedSection(
+              ..._buildSecondhandDiscoveryFeedSlivers(
                 context,
                 discoveryProducts,
                 homeVM,
               ),
           ],
+
+          const SliverToBoxAdapter(
+            child: SizedBox(height: DesignTokens.space2xl),
+          ),
         ],
       ),
     );
@@ -595,7 +628,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   // 2. Visually Contained Compact Categories Card + Horizontal Scroll Indicator
   // ---------------------------------------------------------------------------
   List<_HomeCategoryEntry> _resolveHomeCategories(
-    CatalogSearchViewModel searchVM,
+    List<CategoryModel> taxonomyCategories,
     List<dynamic> backendCategories,
   ) {
     final entries = <_HomeCategoryEntry>[];
@@ -610,7 +643,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     }
 
-    final taxonomyCategories = searchVM.taxonomy?.categories ?? const <CategoryModel>[];
     if (taxonomyCategories.isNotEmpty) {
       for (final category in taxonomyCategories) {
         appendCategoryModel(category);
@@ -638,14 +670,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildCategoriesContainer(
     BuildContext context,
-    WidgetRef ref,
     List<dynamic> backendCategories,
   ) {
-    final searchVM = ref.watch(catalogSearchViewModelProvider);
-    final categories = _resolveHomeCategories(searchVM, backendCategories);
-    if (categories.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    return Consumer(
+      builder: (context, innerRef, _) {
+        final taxonomyCategories = innerRef.watch(
+          catalogSearchViewModelProvider.select(
+            (vm) => vm.taxonomy?.categories ?? const <CategoryModel>[],
+          ),
+        );
+        final categories =
+            _resolveHomeCategories(taxonomyCategories, backendCategories);
+        if (categories.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return _buildCategoriesCardContent(context, categories);
+      },
+    );
+  }
+
+  Widget _buildCategoriesCardContent(
+    BuildContext context,
+    List<_HomeCategoryEntry> categories,
+  ) {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
@@ -803,14 +850,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             borderRadius: DesignTokens.borderRadiusFull,
                           ),
                         ),
-                        Positioned(
-                          left: travel * _categoryScrollProgress,
-                          child: Container(
-                            width: thumbWidth,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: AppColors.pineDeep,
-                              borderRadius: DesignTokens.borderRadiusFull,
+                        RepaintBoundary(
+                          child: ValueListenableBuilder<double>(
+                            valueListenable: _categoryScrollProgress,
+                            builder: (context, progress, child) {
+                              return Transform.translate(
+                                offset: Offset(travel * progress, 0),
+                                child: child,
+                              );
+                            },
+                            child: Container(
+                              width: thumbWidth,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: AppColors.pineDeep,
+                                borderRadius: DesignTokens.borderRadiusFull,
+                              ),
                             ),
                           ),
                         ),
@@ -1155,9 +1210,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? Image.network(
             banner.imageUrl!,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => Image.asset(assetPath, fit: BoxFit.cover),
+            cacheWidth: 500,
+            errorBuilder: (_, _, _) => Image.asset(
+              assetPath,
+              fit: BoxFit.cover,
+              cacheWidth: 500,
+            ),
           )
-        : Image.asset(assetPath, fit: BoxFit.cover);
+        : Image.asset(
+            assetPath,
+            fit: BoxFit.cover,
+            cacheWidth: 500,
+          );
 
     return Container(
       width: 104,
@@ -1397,8 +1461,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<HomeBannerModel> banners,
   ) {
     final slides = banners.isNotEmpty ? banners : HomeViewModel.fallbackBanners;
-    final activeIndex = _currentBannerIndex.clamp(0, slides.length - 1);
-
     return Column(
       children: [
         SizedBox(
@@ -1413,7 +1475,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               itemCount: slides.length,
               onPageChanged: (index) {
                 if (!mounted) return;
-                setState(() => _currentBannerIndex = index);
+                _currentBannerIndex.value = index;
               },
               itemBuilder: (context, index) =>
                   _buildBannerSlideCard(context, slides[index], index),
@@ -1422,34 +1484,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         if (slides.length > 1) ...[
           const SizedBox(height: 10),
-          Row(
-            key: const Key('home_banner_dot_indicators'),
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(slides.length, (index) {
-              final isActive = index == activeIndex;
-              return GestureDetector(
-                onTap: () {
-                  if (!_bannerPageController.hasClients) return;
-                  _bannerPageController.animateToPage(
-                    index,
-                    duration: const Duration(milliseconds: 320),
-                    curve: Curves.easeOutCubic,
+          ValueListenableBuilder<int>(
+            valueListenable: _currentBannerIndex,
+            builder: (context, currentIndex, _) {
+              final activeIndex = currentIndex.clamp(0, slides.length - 1);
+              return Row(
+                key: const Key('home_banner_dot_indicators'),
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(slides.length, (index) {
+                  final isActive = index == activeIndex;
+                  return GestureDetector(
+                    onTap: () {
+                      if (!_bannerPageController.hasClients) return;
+                      _bannerPageController.animateToPage(
+                        index,
+                        duration: const Duration(milliseconds: 320),
+                        curve: Curves.easeOutCubic,
+                      );
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      margin: const EdgeInsets.symmetric(horizontal: 3.5),
+                      width: isActive ? 22 : 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? AppColors.pineDeep
+                            : AppColors.borderWarm,
+                        borderRadius: DesignTokens.borderRadiusFull,
+                      ),
+                    ),
                   );
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  margin: const EdgeInsets.symmetric(horizontal: 3.5),
-                  width: isActive ? 22 : 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: isActive
-                        ? AppColors.pineDeep
-                        : AppColors.borderWarm,
-                    borderRadius: DesignTokens.borderRadiusFull,
-                  ),
-                ),
+                }),
               );
-            }),
+            },
           ),
         ],
       ],
@@ -1796,14 +1864,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? Image.network(
             shop.coverImageUrl!,
             fit: BoxFit.cover,
+            cacheWidth: 500,
             errorBuilder: (_, _, _) => Image.asset(
               shop.fallbackCoverAsset,
               fit: BoxFit.cover,
+              cacheWidth: 500,
             ),
           )
         : Image.asset(
             shop.fallbackCoverAsset,
             fit: BoxFit.cover,
+            cacheWidth: 500,
           );
 
     return SizedBox(
@@ -2136,7 +2207,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }).toList();
   }
 
-  Widget _buildSecondhandDiscoveryFeedSection(
+  List<Widget> _buildSecondhandDiscoveryFeedSlivers(
     BuildContext context,
     List<ProductSummaryModel> allProducts,
     HomeViewModel homeVM,
@@ -2146,9 +2217,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final visibleItems = displayItems.take(_visibleFeedCount).toList();
     final remainingCount = displayItems.length - visibleItems.length;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    return [
+      SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
         // Distinctive Discovery Feed Editorial Header
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
@@ -2272,21 +2345,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ),
         const SizedBox(height: DesignTokens.spaceMd),
+          ],
+        ),
+      ),
 
-        // 2-Column Compact Product Grid
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceMd),
-          child: GridView.builder(
-            physics: const NeverScrollableScrollPhysics(),
-            shrinkWrap: true,
-            itemCount: visibleItems.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              childAspectRatio: 0.70,
-              crossAxisSpacing: 9,
-              mainAxisSpacing: 10,
-            ),
-            itemBuilder: (context, index) {
+      // Lazy 2-Column Compact Product SliverGrid (avoids shrinkWrap layout cost)
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceMd),
+        sliver: SliverGrid(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            childAspectRatio: 0.70,
+            crossAxisSpacing: 9,
+            mainAxisSpacing: 10,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, index) {
               final product = visibleItems[index];
               final distance = ProductImageResolver.nearbyDistanceLabel(
                 productId: product.id,
@@ -2312,13 +2386,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 onLikeToggle: () => homeVM.toggleFavorite(context, product.id),
               );
             },
+            childCount: visibleItems.length,
           ),
         ),
+      ),
 
-        // Progressive Pagination Footer
-        const SizedBox(height: 16),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
+      // Progressive Pagination Footer
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.spaceLg,
+            16,
+            DesignTokens.spaceLg,
+            0,
+          ),
           child: Column(
             children: [
               Text(
@@ -2364,8 +2445,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
         ),
-      ],
-    );
+      ),
+    ];
   }
 
   Widget _buildSectionActionPill({

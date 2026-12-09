@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
@@ -67,10 +65,11 @@ class RetroProductCard extends StatelessWidget {
     final hasDistance = distanceLabel != null && distanceLabel!.trim().isNotEmpty;
     final hasSeller = sellerName != null && sellerName!.trim().isNotEmpty;
 
-    return Material(
-      color: AppColors.surfaceCard,
-      borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-      clipBehavior: Clip.antiAlias,
+    return RepaintBoundary(
+      child: Material(
+        color: AppColors.surfaceCard,
+        borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+        clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
@@ -257,16 +256,8 @@ class RetroProductCard extends StatelessWidget {
                           ),
                         if (isSoldOut) ...[
                           Positioned.fill(
-                            child: ClipRect(
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(
-                                  sigmaX: 1.8,
-                                  sigmaY: 1.8,
-                                ),
-                                child: Container(
-                                  color: Colors.black.withValues(alpha: 0.28),
-                                ),
-                              ),
+                            child: ColoredBox(
+                              color: Colors.black.withValues(alpha: 0.44),
                             ),
                           ),
                           Center(
@@ -448,6 +439,7 @@ class RetroProductCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }

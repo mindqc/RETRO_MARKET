@@ -7,6 +7,7 @@ import '../../features/auth/screens/onboarding_screen.dart';
 import '../../features/auth/screens/login_screen.dart';
 import '../../features/auth/screens/register_screen.dart';
 import '../../features/auth/screens/forgot_reset_password_screen.dart';
+import '../../features/auth/viewmodels/auth_view_model.dart';
 import '../../features/profile/screens/unified_personal_hub_screen.dart';
 import '../../features/profile/screens/edit_profile_screen.dart';
 import '../../features/profile/screens/address_list_screen.dart';
@@ -53,22 +54,98 @@ import '../../features/engagement/screens/submit_verified_review_screen.dart';
 import '../../features/engagement/screens/seller_reviews_list_screen.dart';
 import 'app_routes.dart';
 
-/// Centralized Routing for RETRO MARKET (izithrift) using GoRouter.
+/// Centralized Routing for RETRO MARKET (izithrift) using GoRouter with Auth Gate.
 class AppRouter {
   AppRouter._();
 
   static final GlobalKey<NavigatorState> rootNavigatorKey =
       GlobalKey<NavigatorState>(debugLabel: 'rootNav');
 
-  static final GoRouter router = GoRouter(
-    navigatorKey: rootNavigatorKey,
-    initialLocation: AppRoutes.home,
-    debugLogDiagnostics: false,
-    routes: [
+  static const Set<String> _publicAuthRoutes = {
+    AppRoutes.login,
+    AppRoutes.register,
+    AppRoutes.forgotPassword,
+  };
+
+  static GoRouter? _router;
+  static AuthViewModel? _boundAuthViewModel;
+
+  /// Active GoRouter instance (bound to AuthViewModel via configure() at app startup).
+  static GoRouter get router => _router ??= _createRouter(_boundAuthViewModel);
+
+  /// Binds GoRouter to the live AuthViewModel so login, logout, and 401 expiry
+  /// immediately trigger Auth Gate redirects.
+  static GoRouter configure(AuthViewModel authViewModel) {
+    if (_router != null && identical(_boundAuthViewModel, authViewModel)) {
+      return _router!;
+    }
+    _boundAuthViewModel = authViewModel;
+    _router = _createRouter(authViewModel);
+    return _router!;
+  }
+
+  static String? _handleAuthRedirect(
+    AuthViewModel? authViewModel,
+    GoRouterState state,
+  ) {
+    if (authViewModel == null) return null;
+
+    final location = state.matchedLocation;
+    final isPublicAuthRoute = _publicAuthRoutes.contains(location);
+    final isSplashRoute = location == AppRoutes.splash;
+
+    // 1. Hold navigation on Splash until session restoration from storage finishes
+    if (!authViewModel.hasRestoredSession) {
+      return isSplashRoute ? null : AppRoutes.splash;
+    }
+
+    final isLoggedIn = authViewModel.isAuthenticated;
+
+    // 2. Unauthenticated: block /home and all internal routes; allow only /login, /register, /forgot-password
+    if (!isLoggedIn) {
+      return isPublicAuthRoute ? null : AppRoutes.login;
+    }
+
+    // 3. Authenticated: redirect away from auth/splash/root entry routes directly into /home
+    if (isPublicAuthRoute ||
+        isSplashRoute ||
+        location == AppRoutes.onboarding ||
+        location == '/') {
+      if (state.uri.hasQuery &&
+          state.uri.queryParameters.containsKey('vnpay_status')) {
+        return '${AppRoutes.home}?${state.uri.query}';
+      }
+      return AppRoutes.home;
+    }
+
+    return null;
+  }
+
+  static GoRouter _createRouter(AuthViewModel? authViewModel) {
+    final String initialLocation;
+    if (authViewModel == null) {
+      initialLocation = AppRoutes.login;
+    } else if (!authViewModel.hasRestoredSession) {
+      initialLocation = AppRoutes.splash;
+    } else {
+      initialLocation =
+          authViewModel.isAuthenticated ? AppRoutes.home : AppRoutes.login;
+    }
+
+    return GoRouter(
+      navigatorKey: rootNavigatorKey,
+      initialLocation: initialLocation,
+      refreshListenable: authViewModel,
+      redirect: (context, state) => _handleAuthRedirect(authViewModel, state),
+      debugLogDiagnostics: false,
+      routes: [
       // Root redirect (handles VNPay return callbacks landing on /?vnpay_status=...)
       GoRoute(
         path: '/',
         redirect: (context, state) {
+          if (authViewModel != null && !authViewModel.isAuthenticated) {
+            return AppRoutes.login;
+          }
           if (state.uri.hasQuery) {
             return '${AppRoutes.home}?${state.uri.query}';
           }
@@ -504,6 +581,7 @@ class AppRouter {
           ),
         ],
       ),
-    ],
-  );
+      ],
+    );
+  }
 }

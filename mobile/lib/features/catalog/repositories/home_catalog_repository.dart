@@ -94,6 +94,7 @@ class HomeBannerModel {
 /// Repository for Home Discovery, Catalog Taxonomy, and Product Search & Detail (P7-05, P7-06)
 class HomeCatalogRepository {
   final DioClient dioClient;
+  Future<TaxonomyModel>? _inFlightTaxonomyFuture;
 
   HomeCatalogRepository({required this.dioClient});
 
@@ -149,7 +150,23 @@ class HomeCatalogRepository {
 
   /// Fetches category taxonomy tree and brands directory (M-DS-01)
   /// GET /api/v1/catalog/taxonomy
-  Future<TaxonomyModel> fetchTaxonomy() async {
+  /// Deduplicates concurrent calls by sharing the active in-flight Future.
+  Future<TaxonomyModel> fetchTaxonomy({bool forceRefresh = false}) {
+    if (!forceRefresh && _inFlightTaxonomyFuture != null) {
+      return _inFlightTaxonomyFuture!;
+    }
+
+    final future = _fetchTaxonomyFromApi();
+    _inFlightTaxonomyFuture = future;
+    future.whenComplete(() {
+      if (identical(_inFlightTaxonomyFuture, future)) {
+        _inFlightTaxonomyFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<TaxonomyModel> _fetchTaxonomyFromApi() async {
     final response = await dioClient.get<Map<String, dynamic>>(ApiEndpoints.taxonomy);
     final data = _asStringMap(response.data?['data']);
     return TaxonomyModel.fromJson(data);
@@ -158,9 +175,13 @@ class HomeCatalogRepository {
   /// Searches and filters public approved products with pagination (M-DS-02, M-DS-03)
   /// GET /api/v1/products
   Future<PaginatedResponse<ProductSummaryModel>> searchProducts(ProductFilterQuery query) async {
+    final params = query.toQueryParameters();
+    if (query.brandId != null) {
+      params['brand_id'] = query.brandId.toString();
+    }
     return dioClient.getPaginated<ProductSummaryModel>(
       ApiEndpoints.products,
-      queryParameters: query.toQueryParameters(),
+      queryParameters: params,
       fromJsonItem: (item) => ProductSummaryModel.fromJson(_asStringMap(item)),
     );
   }

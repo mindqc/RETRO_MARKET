@@ -32,9 +32,19 @@ class _IzithriftAppState extends ConsumerState<IzithriftApp> {
       if (!mounted) return;
       final authVm = ref.read(authViewModelProvider);
       if (!authVm.hasRestoredSession) {
-        unawaited(authVm.restoreSession());
+        unawaited(
+          authVm.restoreSession().then((_) {
+            if (!mounted) return;
+            if (authVm.isAuthenticated) {
+              _handleVnPayReturnIfPresent();
+            }
+          }),
+        );
+        return;
       }
-      _handleVnPayReturnIfPresent();
+      if (authVm.isAuthenticated) {
+        _handleVnPayReturnIfPresent();
+      }
     });
   }
 
@@ -129,11 +139,35 @@ class _IzithriftAppState extends ConsumerState<IzithriftApp> {
 
   @override
   Widget build(BuildContext context) {
+    final hasRestoredSession = ref.watch(
+      authViewModelProvider.select((vm) => vm.hasRestoredSession),
+    );
+
+    // Wait for session check from storage before mounting Router/Home or firing APIs
+    if (!hasRestoredSession) {
+      return MaterialApp(
+        title: EnvConfig.appName,
+        debugShowCheckedModeBanner: false,
+        theme: RetroTheme.lightTheme,
+        home: const Scaffold(
+          backgroundColor: AppColors.canvasParchment,
+          body: Center(
+            child: CircularProgressIndicator(
+              color: AppColors.pineDeep,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final authVm = ref.read(authViewModelProvider);
+    final router = AppRouter.configure(authVm);
+
     return MaterialApp.router(
       title: EnvConfig.appName,
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: IzithriftApp.scaffoldMessengerKey,
-      routerConfig: AppRouter.router,
+      routerConfig: router,
       theme: RetroTheme.lightTheme,
       builder: (context, child) {
         return SeasonalDecorOverlay(

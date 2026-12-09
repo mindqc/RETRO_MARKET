@@ -60,12 +60,12 @@ class DesignTokens {
       BorderRadius.all(Radius.circular(radiusFull));
   static const BorderRadius borderRadiusRound = borderRadiusFull;
 
-  // Clean ambient shadows (soft emerald-charcoal tint)
+  // Clean ambient shadows (soft emerald-charcoal tint, lightweight for Web)
   static const List<BoxShadow> cardElevation = [
     BoxShadow(
       color: Color(0x0D1A2421),
-      offset: Offset(0, 3),
-      blurRadius: 12,
+      offset: Offset(0, 2),
+      blurRadius: 6,
       spreadRadius: 0,
     ),
   ];
@@ -73,8 +73,8 @@ class DesignTokens {
   static const List<BoxShadow> sectionContainerShadow = [
     BoxShadow(
       color: Color(0x0A1A2421),
-      offset: Offset(0, 4),
-      blurRadius: 16,
+      offset: Offset(0, 2),
+      blurRadius: 8,
       spreadRadius: 0,
     ),
   ];

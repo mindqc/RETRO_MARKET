@@ -178,6 +178,8 @@ class RetroShopAvatar extends StatelessWidget {
 
     final illustrated = _buildIllustratedAvatar(variant, colors);
 
+    final avatarCachePx = (size * 2).round().clamp(64, 240);
+
     return Container(
       width: size,
       height: size,
@@ -197,6 +199,8 @@ class RetroShopAvatar extends StatelessWidget {
                 width: size,
                 height: size,
                 fit: BoxFit.cover,
+                memCacheWidth: avatarCachePx,
+                memCacheHeight: avatarCachePx,
                 placeholder: (_, _) => illustrated,
                 errorWidget: (_, _, _) => illustrated,
               )

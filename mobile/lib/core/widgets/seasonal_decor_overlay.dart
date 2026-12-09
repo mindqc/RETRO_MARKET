@@ -29,8 +29,10 @@ class SeasonalDecorOverlay extends ConsumerWidget {
         Positioned.fill(
           child: IgnorePointer(
             ignoring: true,
-            child: CustomPaint(
-              painter: _HolidayGarlandPainter(),
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _HolidayGarlandPainter(),
+              ),
             ),
           ),
         ),

@@ -79,13 +79,14 @@ class SecureTokenStorage {
   String? get cachedUserRole => _cachedUserRole;
   String? get cachedUserEmail => _cachedUserEmail;
   bool get hasCachedToken =>
-      _cachedAccessToken != null && _cachedAccessToken!.isNotEmpty;
+      _cachedAccessToken != null && _cachedAccessToken!.trim().isNotEmpty;
 
   /// Stream of session alerts (e.g. 401 unauthenticated, 403 account suspended)
   Stream<AuthSessionAlert> get sessionAlerts => _alertController.stream;
 
   void _loadCacheFromPrefs(SharedPreferences prefs) {
-    _cachedAccessToken = prefs.getString(keyAccessToken);
+    final rawToken = prefs.getString(keyAccessToken)?.trim();
+    _cachedAccessToken = (rawToken != null && rawToken.isNotEmpty) ? rawToken : null;
     _cachedUserJson = prefs.getString(keyUserJson);
     _cachedUserId = prefs.getString(keyUserId);
     _cachedUserRole = prefs.getString(keyUserRole);
@@ -143,7 +144,13 @@ class SecureTokenStorage {
     required String email,
     String? userJson,
   }) async {
-    _cachedAccessToken = accessToken;
+    final normalizedToken = accessToken.trim();
+    if (normalizedToken.isEmpty) {
+      await clearTokens();
+      return;
+    }
+
+    _cachedAccessToken = normalizedToken;
     _cachedUserId = userId.toString();
     _cachedUserRole = role;
     _cachedUserEmail = email;
@@ -152,7 +159,7 @@ class SecureTokenStorage {
     }
 
     if (_inMemoryStore != null) {
-      _inMemoryStore[keyAccessToken] = accessToken;
+      _inMemoryStore[keyAccessToken] = normalizedToken;
       _inMemoryStore[keyUserId] = userId.toString();
       _inMemoryStore[keyUserRole] = role;
       _inMemoryStore[keyUserEmail] = email;
@@ -165,7 +172,7 @@ class SecureTokenStorage {
     // Always persist to SharedPreferences (localStorage on Web, fast startup on mobile)
     final prefs = await _getPrefs();
     await Future.wait([
-      prefs.setString(keyAccessToken, accessToken),
+      prefs.setString(keyAccessToken, normalizedToken),
       prefs.setString(keyUserId, userId.toString()),
       prefs.setString(keyUserRole, role),
       prefs.setString(keyUserEmail, email),

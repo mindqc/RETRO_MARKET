@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
@@ -184,7 +186,7 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
         try {
           final response = await repository.dioClient
               .get<Map<String, dynamic>>(ApiEndpoints.sellerDetail(sellerId))
-              .timeout(const Duration(seconds: 5));
+              .timeout(const Duration(seconds: 30));
           final rawData = response.data?['data'];
           final Map<String, dynamic> data;
           if (rawData is Map<String, dynamic>) {
@@ -233,12 +235,29 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     }
   }
 
+  bool _isTimeoutOrConnectionError(Object error) {
+    if (error is TimeoutException) return true;
+    if (error is DioException) {
+      return error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.cancel;
+    }
+    final msg = error.toString().toLowerCase();
+    return msg.contains('timeout') ||
+        msg.contains('timed out') ||
+        msg.contains('socketexception') ||
+        msg.contains('connection') ||
+        msg.contains('canceled');
+  }
+
   /// Loads promotional banners from GET /api/v1/banners with isolated try/catch.
   Future<void> _loadBannersWithFallback() async {
     try {
       final fetched = await repository
           .fetchBanners()
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 30));
       if (fetched.isNotEmpty) {
         _banners = List<HomeBannerModel>.unmodifiable(fetched);
       } else if (_banners.isEmpty) {
@@ -252,18 +271,23 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   }
 
   /// Fetches aggregated GET /api/v1/home independently so a failure never crashes other sections.
-  Future<HomeFeedModel?> _fetchHomeEndpointSafely() async {
+  Future<HomeFeedModel?> _fetchHomeEndpointSafely({
+    void Function(Object error)? onError,
+  }) async {
     try {
       return await repository
           .fetchHomeFeed()
-          .timeout(const Duration(seconds: 8));
-    } catch (_) {
+          .timeout(const Duration(seconds: 30));
+    } catch (error) {
+      onError?.call(error);
       return null;
     }
   }
 
   /// Fetches real APPROVED FIXED_PRICE products from GET /api/v1/products (synced with Catalog).
-  Future<List<ProductSummaryModel>?> _fetchLatestFixedPriceProductsSafely() async {
+  Future<List<ProductSummaryModel>?> _fetchLatestFixedPriceProductsSafely({
+    void Function(Object error)? onError,
+  }) async {
     try {
       final res = await repository
           .searchProducts(
@@ -274,28 +298,34 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
               perPage: 24,
             ),
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 30));
       return res.items;
-    } catch (_) {
+    } catch (error) {
+      onError?.call(error);
       return null;
     }
   }
 
-  /// Fetches real categories from GET /api/v1/catalog/taxonomy independently.
-  Future<List<CategoryModel>?> _fetchTaxonomyCategoriesSafely() async {
+  /// Fetches real categories from GET /api/v1/catalog/taxonomy independently (deduplicated via repository).
+  Future<List<CategoryModel>?> _fetchTaxonomyCategoriesSafely({
+    void Function(Object error)? onError,
+  }) async {
     try {
       final taxonomy = await repository
           .fetchTaxonomy()
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 30));
       return taxonomy.categories;
-    } catch (_) {
+    } catch (error) {
+      onError?.call(error);
       return null;
     }
   }
 
   /// Fetches real live auctions directly from GET /api/v1/auctions?tab=live
   /// using the shared AuctionRepository so Home matches the Auctions tab.
-  Future<List<AuctionSummaryModel>?> _fetchRealLiveAuctionsSafely() async {
+  Future<List<AuctionSummaryModel>?> _fetchRealLiveAuctionsSafely({
+    void Function(Object error)? onError,
+  }) async {
     try {
       final currentUserId = ref.read(authViewModelProvider).currentUser?.id;
       final res = await ref
@@ -306,7 +336,7 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
             perPage: 10,
             currentUserId: currentUserId,
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 30));
       return res.items
           .map(
             (card) => AuctionSummaryModel(
@@ -331,7 +361,8 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
             ),
           )
           .toList();
-    } catch (_) {
+    } catch (error) {
+      onError?.call(error);
       return null;
     }
   }
@@ -412,12 +443,20 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
 
   /// Loads all Home sections concurrently with isolated try/catch per API source.
   /// Never falls back to hardcoded mock shops, categories, or products.
-  Future<({HomeFeedModel feed, bool anySucceeded})> _fetchAggregatedHomeData() async {
+  Future<({HomeFeedModel feed, bool anySucceeded, bool hadTimeoutOrConnectionError})>
+      _fetchAggregatedHomeData() async {
+    var hadTimeoutOrConnectionError = false;
+    void trackError(Object error) {
+      if (_isTimeoutOrConnectionError(error)) {
+        hadTimeoutOrConnectionError = true;
+      }
+    }
+
     final bannersFuture = _loadBannersWithFallback();
-    final homeFuture = _fetchHomeEndpointSafely();
-    final productsFuture = _fetchLatestFixedPriceProductsSafely();
-    final taxonomyFuture = _fetchTaxonomyCategoriesSafely();
-    final auctionsFuture = _fetchRealLiveAuctionsSafely();
+    final homeFuture = _fetchHomeEndpointSafely(onError: trackError);
+    final productsFuture = _fetchLatestFixedPriceProductsSafely(onError: trackError);
+    final taxonomyFuture = _fetchTaxonomyCategoriesSafely(onError: trackError);
+    final auctionsFuture = _fetchRealLiveAuctionsSafely(onError: trackError);
 
     await bannersFuture;
     final homeFeed = await homeFuture;
@@ -457,14 +496,24 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
         latestProducts: latestProducts,
       ),
       anySucceeded: anySucceeded,
+      hadTimeoutOrConnectionError: hadTimeoutOrConnectionError,
     );
   }
 
   /// Fetches real Home feed sections independently (categories, live auctions,
   /// featured sellers, and approved fixed-price products).
+  /// Automatically retries once after 500ms if the initial load hits a timeout/connection error.
   Future<void> loadHomeFeed() async {
     setLoading();
-    final result = await _fetchAggregatedHomeData();
+    var result = await _fetchAggregatedHomeData();
+
+    if (!result.anySucceeded && result.hadTimeoutOrConnectionError) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (isDisposed) return;
+      result = await _fetchAggregatedHomeData();
+    }
+
+    if (isDisposed) return;
     if (result.anySucceeded) {
       setSuccess(result.feed);
     } else if (state.data != null) {

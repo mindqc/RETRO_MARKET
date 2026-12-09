@@ -39,10 +39,11 @@ class ProductDiscoveryService
             $query->whereIn('category_id', $allCategoryIds);
         }
 
-        // 3. Brand Filter
-        if (! empty($filters['brand_id'])) {
-            $query->where('brand_id', (int) $filters['brand_id']);
-        }
+        // 3. Brand Filter (independent of category_id and keyword)
+        $brandId = isset($filters['brand_id']) && $filters['brand_id'] !== ''
+            ? (int) $filters['brand_id']
+            : null;
+        $query->when($brandId !== null && $brandId > 0, fn ($q) => $q->where('brand_id', $brandId));
 
         // 4. Listing Type Filter (FIXED_PRICE, AUCTION)
         if (! empty($filters['listing_type'])) {

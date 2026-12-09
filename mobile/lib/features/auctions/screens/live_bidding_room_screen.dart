@@ -66,7 +66,8 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
 
   // 12-hour payment deadline countdown for Winner & Seller
   Timer? _paymentCountdownTimer;
-  int? _remainingPaymentSeconds;
+  final ValueNotifier<int?> _remainingPaymentSecondsNotifier =
+      ValueNotifier<int?>(null);
   bool _isPaymentExpiredLocally = false;
   bool _hasSyncedPaymentExpiry = false;
   String? _paymentCountdownSignature;
@@ -82,6 +83,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     _extensionPopupTimer?.cancel();
     _extensionPopupTimer = null;
     _stopPaymentCountdownTimer();
+    _remainingPaymentSecondsNotifier.dispose();
     _boundAuctionVm?.stopPolling();
     _photoController.dispose();
     super.dispose();
@@ -143,7 +145,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         _stopPaymentCountdownTimer();
         _paymentCountdownSignature = null;
         if (!auction.isWinnerOrderCancelled) {
-          _remainingPaymentSeconds = null;
+          _remainingPaymentSecondsNotifier.value = null;
           _isPaymentExpiredLocally = false;
           _hasSyncedPaymentExpiry = false;
         }
@@ -175,11 +177,13 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         return;
       }
 
-      setState(() {
-        _remainingPaymentSeconds = initialRemaining;
-        _isPaymentExpiredLocally = false;
-        _hasSyncedPaymentExpiry = false;
-      });
+      _remainingPaymentSecondsNotifier.value = initialRemaining;
+      if (_isPaymentExpiredLocally || _hasSyncedPaymentExpiry) {
+        setState(() {
+          _isPaymentExpiredLocally = false;
+          _hasSyncedPaymentExpiry = false;
+        });
+      }
 
       _paymentCountdownTimer = Timer.periodic(
         const Duration(seconds: 1),
@@ -198,10 +202,8 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
           }
           if (nextRemaining <= 0) {
             _handlePaymentDeadlineReached(vm, latestAuction);
-          } else if (_remainingPaymentSeconds != nextRemaining) {
-            setState(() {
-              _remainingPaymentSeconds = nextRemaining;
-            });
+          } else if (_remainingPaymentSecondsNotifier.value != nextRemaining) {
+            _remainingPaymentSecondsNotifier.value = nextRemaining;
           }
         },
       );
@@ -216,8 +218,8 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     if (!mounted) return;
 
     final wasAlreadyExpired = _isPaymentExpiredLocally;
+    _remainingPaymentSecondsNotifier.value = 0;
     setState(() {
-      _remainingPaymentSeconds = 0;
       _isPaymentExpiredLocally = true;
     });
 
@@ -2308,7 +2310,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     final isPaymentExpired =
         auction.isWinnerOrderCancelled || _isPaymentExpiredLocally;
     final liveRemainingPaymentSec =
-        _remainingPaymentSeconds ??
+        _remainingPaymentSecondsNotifier.value ??
         auction.computeRemainingPaymentSeconds(
           serverNow: ServerTimeService.instance.now(),
         );
@@ -2858,8 +2860,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
       );
     }
 
-    final effectivePaymentSec = remainingPaymentSeconds ?? 43200;
-    final isUrgent = effectivePaymentSec <= 60;
+    final fallbackPaymentSec = remainingPaymentSeconds ?? 43200;
 
     return Container(
       key: const Key('winner_ended_card'),
@@ -2902,42 +2903,54 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: isUrgent
-                  ? AppColors.priceCrimsonSoft
-                  : AppColors.creamBadgeSoft,
-              borderRadius: DesignTokens.borderRadiusFull,
-              border: Border.all(
-                color: isUrgent
-                    ? AppColors.priceCrimsonBorder
-                    : AppColors.creamBadgeBorder,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.timer_outlined,
-                  size: 16,
-                  color: isUrgent
-                      ? AppColors.priceCrimson
-                      : AppColors.pineDeep,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Hạn thanh toán: ${_formatMmSs(effectivePaymentSec)}',
-                  key: const Key('winner_payment_countdown'),
-                  style: AppTypography.countdownTimer.copyWith(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: isUrgent
-                        ? AppColors.priceCrimson
-                        : AppColors.pineDeep,
+          RepaintBoundary(
+            child: ValueListenableBuilder<int?>(
+              valueListenable: _remainingPaymentSecondsNotifier,
+              builder: (context, liveSeconds, _) {
+                final effectivePaymentSec = liveSeconds ?? fallbackPaymentSec;
+                final isUrgent = effectivePaymentSec <= 60;
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
                   ),
-                ),
-              ],
+                  decoration: BoxDecoration(
+                    color: isUrgent
+                        ? AppColors.priceCrimsonSoft
+                        : AppColors.creamBadgeSoft,
+                    borderRadius: DesignTokens.borderRadiusFull,
+                    border: Border.all(
+                      color: isUrgent
+                          ? AppColors.priceCrimsonBorder
+                          : AppColors.creamBadgeBorder,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.timer_outlined,
+                        size: 16,
+                        color: isUrgent
+                            ? AppColors.priceCrimson
+                            : AppColors.pineDeep,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Hạn thanh toán: ${_formatMmSs(effectivePaymentSec)}',
+                        key: const Key('winner_payment_countdown'),
+                        style: AppTypography.countdownTimer.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: isUrgent
+                              ? AppColors.priceCrimson
+                              : AppColors.pineDeep,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
           const SizedBox(height: 12),
@@ -3155,37 +3168,51 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          if (remainingPaymentSeconds != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceCard,
-                borderRadius: DesignTokens.borderRadiusFull,
-                border: Border.all(color: AppColors.creamBadgeBorder),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.timer_outlined,
-                    size: 15,
-                    color: AppColors.ctaTerracotta,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Còn lại: ${_formatMmSs(remainingPaymentSeconds)}',
-                    key: const Key('seller_payment_countdown'),
-                    style: AppTypography.countdownTimer.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.ctaTerracotta,
+          RepaintBoundary(
+            child: ValueListenableBuilder<int?>(
+              valueListenable: _remainingPaymentSecondsNotifier,
+              builder: (context, liveSeconds, _) {
+                final effectiveSeconds = liveSeconds ?? remainingPaymentSeconds;
+                if (effectiveSeconds == null) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceCard,
+                      borderRadius: DesignTokens.borderRadiusFull,
+                      border: Border.all(color: AppColors.creamBadgeBorder),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.timer_outlined,
+                          size: 15,
+                          color: AppColors.ctaTerracotta,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Còn lại: ${_formatMmSs(effectiveSeconds)}',
+                          key: const Key('seller_payment_countdown'),
+                          style: AppTypography.countdownTimer.copyWith(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.ctaTerracotta,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                );
+              },
             ),
-          ],
+          ),
         ],
       ),
     );

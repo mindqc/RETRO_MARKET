@@ -39,6 +39,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   TaxonomyModel? _taxonomy;
   bool _isLoadingTaxonomy = false;
   String? _taxonomyError;
+  Future<void>? _inFlightTaxonomyFuture;
   ProductFilterQuery _currentQuery = const ProductFilterQuery();
   PaginationMeta? _paginationMeta;
   bool _isLoadingMore = false;
@@ -47,6 +48,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   String? _inFlightCacheKey;
   Timer? _keywordDebounceTimer;
   String? _filterValidationError;
+  String? _selectedBrandName;
 
   final Map<String, List<ProductSummaryModel>> _resultCache = {};
   final Map<String, _CachedSearchEntry> _resultCacheEntries = {};
@@ -61,6 +63,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   bool get isLoadingTaxonomy => _isLoadingTaxonomy;
   String? get taxonomyError => _taxonomyError;
   ProductFilterQuery get currentQuery => _currentQuery;
+  String? get selectedBrandName => _selectedBrandName ?? _currentQuery.brandName;
   List<ProductSummaryModel> get products =>
       _isSwitchingQuery ? const [] : (state.data ?? []);
   bool get isLoadingResults => _isSwitchingQuery || state.isLoading;
@@ -72,6 +75,15 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   String? get filterValidationError => _filterValidationError;
   List<String> get recentKeywords => List.unmodifiable(_recentKeywords);
 
+  String? _lookupBrandName(int brandId) {
+    final brands = _taxonomy?.brands;
+    if (brands == null) return null;
+    for (final brand in brands) {
+      if (brand.id == brandId) return brand.name;
+    }
+    return null;
+  }
+
   String _buildCacheKey(ProductFilterQuery query) {
     final normalizedKeyword = (query.q ?? '').trim().toLowerCase();
     return [
@@ -80,6 +92,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
       'q=$normalizedKeyword',
       'type=${query.listingType ?? ''}',
       'cond=${query.condition ?? ''}',
+      'ver=${query.verificationLevel ?? ''}',
       'min=${query.minPrice ?? ''}',
       'max=${query.maxPrice ?? ''}',
       'sort=${query.sort ?? 'newest'}',
@@ -184,20 +197,35 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
     } catch (_) {}
   }
 
-  /// Loads taxonomy directory (categories & brands)
-  Future<void> loadTaxonomy({bool forceRefresh = false}) async {
+  /// Loads taxonomy directory (categories & brands), sharing any active in-flight Future
+  Future<void> loadTaxonomy({bool forceRefresh = false}) {
     // Reuse loaded taxonomy immediately unless explicitly requested to refresh.
-    if (_taxonomy != null && !forceRefresh) return;
+    if (_taxonomy != null && !forceRefresh) {
+      return Future<void>.value();
+    }
 
-    // Prevent duplicate requests while one is already running.
-    if (_isLoadingTaxonomy) return;
+    // Share the single in-flight Future across concurrent callers at startup.
+    if (_inFlightTaxonomyFuture != null) {
+      return _inFlightTaxonomyFuture!;
+    }
 
+    final future = _runLoadTaxonomy(forceRefresh: forceRefresh);
+    _inFlightTaxonomyFuture = future;
+    future.whenComplete(() {
+      if (identical(_inFlightTaxonomyFuture, future)) {
+        _inFlightTaxonomyFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _runLoadTaxonomy({required bool forceRefresh}) async {
     _isLoadingTaxonomy = true;
     _taxonomyError = null;
     notifyListeners();
 
     try {
-      _taxonomy = await repository.fetchTaxonomy();
+      _taxonomy = await repository.fetchTaxonomy(forceRefresh: forceRefresh);
     } catch (error) {
       _taxonomyError = 'Không thể tải danh mục. Vui lòng thử lại.';
 
@@ -231,6 +259,15 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
     final previousKey = _buildCacheKey(_currentQuery);
     final nextKey = _buildCacheKey(queryToRun);
     final queryChanged = previousKey != nextKey;
+
+    if (queryToRun.brandId == null) {
+      _selectedBrandName = null;
+    } else if (queryToRun.brandName != null &&
+        queryToRun.brandName!.trim().isNotEmpty) {
+      _selectedBrandName = queryToRun.brandName!.trim();
+    } else if (queryToRun.brandId != _currentQuery.brandId) {
+      _selectedBrandName = _lookupBrandName(queryToRun.brandId!);
+    }
 
     _filterValidationError = null;
     _currentQuery = queryToRun;
@@ -380,13 +417,28 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
     return search(ProductFilterQuery(categoryId: categoryId));
   }
 
-  /// Set brand filter immediately without debounce (clears stale search keyword & category filter)
-  Future<bool> setBrand(int? brandId) {
+  /// Set brand filter immediately without debounce (clears stale search keyword, category filter & old items)
+  Future<bool> setBrand(int? brandId, {String? brandName}) {
     cancelSearchDebounce();
     if (brandId == null) {
+      _selectedBrandName = null;
       return search(_currentQuery.copyWith(clearBrand: true));
     }
-    return search(ProductFilterQuery(brandId: brandId));
+    final trimmedName = brandName?.trim();
+    _selectedBrandName = (trimmedName != null && trimmedName.isNotEmpty)
+        ? trimmedName
+        : _lookupBrandName(brandId);
+    final brandQuery = ProductFilterQuery(
+      brandId: brandId,
+      brandName: _selectedBrandName,
+    );
+    if (_buildCacheKey(_currentQuery) != _buildCacheKey(brandQuery)) {
+      _isSwitchingQuery = true;
+      _paginationMeta = null;
+      _isLoadingMore = false;
+      notifyListeners();
+    }
+    return search(brandQuery);
   }
 
   /// Set sort option ('newest', 'price_asc', 'price_desc', 'popular')
@@ -399,6 +451,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   Future<bool> resetFilters() {
     cancelSearchDebounce();
     _filterValidationError = null;
+    _selectedBrandName = null;
     return search(_currentQuery.resetFilters());
   }
 

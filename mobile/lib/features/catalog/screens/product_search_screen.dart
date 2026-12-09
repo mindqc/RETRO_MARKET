@@ -93,11 +93,26 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     return hasFacet && !hasKeyword;
   }
 
+  bool _isPureBrandQuery(ProductFilterQuery query) {
+    return query.brandId != null &&
+        query.categoryId == null &&
+        (widget.initialKeyword?.trim().isEmpty ?? true) &&
+        (query.q?.trim().isEmpty ?? true) &&
+        (query.listingType?.isEmpty ?? true) &&
+        (query.condition?.isEmpty ?? true) &&
+        (query.verificationLevel?.isEmpty ?? true) &&
+        query.minPrice == null &&
+        query.maxPrice == null;
+  }
+
   void _applyInitialNavigationQuery(CatalogSearchViewModel searchVM) {
     if (_isBrowseMode) {
       final browseQuery = widget.initialQuery ??
           ProductFilterQuery(sort: widget.initialSort ?? 'newest');
-      if (_isCategoryOrBrandWithoutKeyword(browseQuery)) {
+      if (_isPureBrandQuery(browseQuery)) {
+        _searchController.clear();
+        searchVM.setBrand(browseQuery.brandId, brandName: browseQuery.brandName);
+      } else if (_isCategoryOrBrandWithoutKeyword(browseQuery)) {
         _searchController.clear();
         searchVM.clearKeyword();
         searchVM.search(browseQuery.copyWith(clearQ: true));
@@ -110,7 +125,13 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     if (_isFilteredMode) {
       final filteredQuery = widget.initialQuery ??
           ProductFilterQuery(sort: widget.initialSort ?? 'newest');
-      if (_isCategoryOrBrandWithoutKeyword(filteredQuery)) {
+      if (_isPureBrandQuery(filteredQuery)) {
+        _searchController.clear();
+        searchVM.setBrand(
+          filteredQuery.brandId,
+          brandName: filteredQuery.brandName,
+        );
+      } else if (_isCategoryOrBrandWithoutKeyword(filteredQuery)) {
         _searchController.clear();
         searchVM.clearKeyword();
         searchVM.search(filteredQuery.copyWith(clearQ: true));
@@ -129,7 +150,11 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
       searchVM.setKeyword(kw);
     } else if (widget.initialQuery != null) {
       final query = widget.initialQuery!;
-      if (_isCategoryOrBrandWithoutKeyword(query)) {
+      if (_isPureBrandQuery(query)) {
+        _searchController.clear();
+        _hasSubmittedSearch = true;
+        searchVM.setBrand(query.brandId, brandName: query.brandName);
+      } else if (_isCategoryOrBrandWithoutKeyword(query)) {
         _searchController.clear();
         searchVM.clearKeyword();
         _hasSubmittedSearch = true;
@@ -335,8 +360,17 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     return 'Danh mục #$categoryId';
   }
 
-  String? _resolveBrandName(TaxonomyModel? taxonomy, int? brandId) {
+  String? _resolveBrandName(
+    CatalogSearchViewModel searchVM,
+    ProductFilterQuery query,
+  ) {
+    final brandId = query.brandId;
     if (brandId == null) return null;
+    final explicitName = query.brandName?.trim();
+    if (explicitName != null && explicitName.isNotEmpty) return explicitName;
+    final vmName = searchVM.selectedBrandName?.trim();
+    if (vmName != null && vmName.isNotEmpty) return vmName;
+    final taxonomy = searchVM.taxonomy;
     if (taxonomy != null) {
       for (final b in taxonomy.brands) {
         if (b.id == brandId) return b.name;
@@ -347,38 +381,10 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
 
   List<_ActiveFilterChipData> _buildActiveFilterChips(
     CatalogSearchViewModel searchVM,
-    ProductFilterQuery query,
-  ) {
+    ProductFilterQuery query, {
+    bool excludeQuickToolbarChips = false,
+  }) {
     final chips = <_ActiveFilterChipData>[];
-
-    if (query.minPrice != null || query.maxPrice != null) {
-      chips.add(
-        _ActiveFilterChipData(
-          label: _priceRangeLabel(query.minPrice, query.maxPrice),
-          onRemove: () => searchVM.search(query.copyWith(clearPriceRange: true)),
-        ),
-      );
-    }
-
-    if (query.listingType != null && query.listingType!.isNotEmpty) {
-      final label = query.listingType == 'AUCTION' ? 'Đấu giá' : 'Mua ngay';
-      chips.add(
-        _ActiveFilterChipData(
-          label: label,
-          onRemove: () =>
-              searchVM.search(query.copyWith(clearListingType: true)),
-        ),
-      );
-    }
-
-    if (query.condition != null && query.condition!.isNotEmpty) {
-      chips.add(
-        _ActiveFilterChipData(
-          label: _conditionLabel(query.condition!),
-          onRemove: () => searchVM.search(query.copyWith(clearCondition: true)),
-        ),
-      );
-    }
 
     if (query.categoryId != null) {
       final catName =
@@ -393,12 +399,44 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     }
 
     if (query.brandId != null) {
-      final brandName =
-          _resolveBrandName(searchVM.taxonomy, query.brandId) ?? 'Thương hiệu';
+      final brandName = _resolveBrandName(searchVM, query) ?? 'Thương hiệu';
       chips.add(
         _ActiveFilterChipData(
           label: brandName,
-          onRemove: () => searchVM.search(query.copyWith(clearBrand: true)),
+          onRemove: () => searchVM.setBrand(null),
+        ),
+      );
+    }
+
+    if (query.minPrice != null || query.maxPrice != null) {
+      chips.add(
+        _ActiveFilterChipData(
+          label: _priceRangeLabel(query.minPrice, query.maxPrice),
+          onRemove: () => searchVM.search(query.copyWith(clearPriceRange: true)),
+        ),
+      );
+    }
+
+    if (!excludeQuickToolbarChips &&
+        query.listingType != null &&
+        query.listingType!.isNotEmpty) {
+      final label = query.listingType == 'AUCTION' ? 'Đấu giá' : 'Mua ngay';
+      chips.add(
+        _ActiveFilterChipData(
+          label: label,
+          onRemove: () =>
+              searchVM.search(query.copyWith(clearListingType: true)),
+        ),
+      );
+    }
+
+    if (query.condition != null &&
+        query.condition!.isNotEmpty &&
+        (!excludeQuickToolbarChips || query.condition != 'LIKE_NEW')) {
+      chips.add(
+        _ActiveFilterChipData(
+          label: _conditionLabel(query.condition!),
+          onRemove: () => searchVM.search(query.copyWith(clearCondition: true)),
         ),
       );
     }
@@ -435,9 +473,13 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
         !_hasSubmittedSearch &&
         _searchController.text.trim().isEmpty;
 
-    final activeChips = _isSearchMode
+    final activeChips = showSearchDiscoveryEmptyCanvas
         ? const <_ActiveFilterChipData>[]
-        : _buildActiveFilterChips(searchVM, currentQuery);
+        : _buildActiveFilterChips(
+            searchVM,
+            currentQuery,
+            excludeQuickToolbarChips: _isSearchMode,
+          );
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
@@ -449,7 +491,7 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
           if (_isSearchMode && !showSearchDiscoveryEmptyCanvas)
             _buildSearchQuickFilterToolbar(searchVM, currentQuery),
 
-          if (!_isSearchMode && activeChips.isNotEmpty)
+          if (activeChips.isNotEmpty)
             _buildActiveFilterChipsBar(searchVM, activeChips),
 
           Expanded(
@@ -973,7 +1015,9 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
       children: [
         if (_isSearchMode &&
             searchVM.recentKeywords.isNotEmpty &&
-            _searchController.text.trim().isEmpty)
+            _searchController.text.trim().isEmpty &&
+            currentQuery.brandId == null &&
+            currentQuery.categoryId == null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: _buildRecentSearchesSection(searchVM),

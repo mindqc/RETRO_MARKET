@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/secure_token_storage.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/seasonal_decor_provider.dart';
 import '../../auth/models/user_model.dart';
@@ -9,18 +10,28 @@ import '../repositories/profile_repository.dart';
 class ProfileViewModel extends BaseViewModel<ProfileSummaryModel?> {
   final ProfileRepository profileRepository;
   final SeasonalDecorNotifier seasonalDecorNotifier;
+  final SecureTokenStorage tokenStorage;
 
   ProfileSummaryModel? _profileSummary;
 
   ProfileViewModel({
     required this.profileRepository,
     required this.seasonalDecorNotifier,
+    required this.tokenStorage,
   });
 
   ProfileSummaryModel? get profileSummary => _profileSummary;
 
   /// Loads full account summary with order counts and seller statistics (M-PF-01)
   Future<void> loadProfileSummary() async {
+    final token =
+        (tokenStorage.cachedAccessToken ?? await tokenStorage.getAccessToken())
+            ?.trim();
+    if (token == null || token.isEmpty) {
+      _profileSummary = null;
+      return;
+    }
+
     await runCatching(() async {
       _profileSummary = await profileRepository.fetchMyProfile();
       return _profileSummary;
@@ -102,8 +113,10 @@ class ProfileViewModel extends BaseViewModel<ProfileSummaryModel?> {
 final profileViewModelProvider = ChangeNotifierProvider<ProfileViewModel>((ref) {
   final profileRepo = ref.watch(profileRepositoryProvider);
   final seasonalNotifier = ref.watch(seasonalDecorProvider.notifier);
+  final tokenStorage = ref.watch(secureTokenStorageProvider);
   return ProfileViewModel(
     profileRepository: profileRepo,
     seasonalDecorNotifier: seasonalNotifier,
+    tokenStorage: tokenStorage,
   );
 });

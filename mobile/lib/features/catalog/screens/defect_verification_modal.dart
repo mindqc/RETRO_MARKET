@@ -112,6 +112,7 @@ class DefectVerificationModal extends StatelessWidget {
                             width: 64,
                             height: 64,
                             fit: BoxFit.cover,
+                            cacheWidth: 200,
                             errorBuilder: (context, error, stackTrace) =>
                                 Container(
                               width: 64,
@@ -288,6 +289,7 @@ class DefectVerificationModal extends StatelessWidget {
                                 child: Image.network(
                                   img.imageUrl,
                                   fit: BoxFit.cover,
+                                  cacheWidth: 500,
                                   errorBuilder: (context, error, stackTrace) =>
                                       Container(
                                     color: AppColors.surfaceWarm,

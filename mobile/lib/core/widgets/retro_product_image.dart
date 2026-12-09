@@ -22,6 +22,9 @@ class RetroProductImage extends StatelessWidget {
   final double? height;
   final BorderRadius? borderRadius;
 
+  /// Maximum decoded pixel width for memory-efficient list/grid rendering on Web.
+  final int? cacheWidth;
+
   /// When true, remote images use a static placeholder instead of shimmer.
   ///
   /// This is useful for screens whose widget tests use pumpAndSettle(),
@@ -39,6 +42,7 @@ class RetroProductImage extends StatelessWidget {
     this.width,
     this.height,
     this.borderRadius,
+    this.cacheWidth = 500,
     this.useStaticPlaceholder = false,
   });
 
@@ -65,6 +69,7 @@ class RetroProductImage extends StatelessWidget {
         width: width,
         height: height,
         fit: fit,
+        cacheWidth: cacheWidth,
         errorBuilder: (context, error, stackTrace) => _styledIconFallback(),
       );
     } else {
@@ -73,6 +78,7 @@ class RetroProductImage extends StatelessWidget {
         width: width,
         height: height,
         fit: fit,
+        memCacheWidth: cacheWidth,
         placeholder: (context, url) => useStaticPlaceholder
             ? _styledIconFallback()
             : RetroShimmerBox(
@@ -84,6 +90,7 @@ class RetroProductImage extends StatelessWidget {
           width: width,
           height: height,
           fit: fit,
+          cacheWidth: cacheWidth,
           errorBuilder: (context, err, stackTrace) => _styledIconFallback(),
         ),
       );

@@ -66,6 +66,7 @@ class _ScheduledAuctionHubScreenState
   void dispose() {
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
@@ -88,8 +89,6 @@ class _ScheduledAuctionHubScreenState
 
   @override
   Widget build(BuildContext context) {
-    final vm = ref.watch(auctionHubViewModelProvider);
-
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
       appBar: const IzithriftGlobalAppBar(
@@ -251,12 +250,17 @@ class _ScheduledAuctionHubScreenState
             ),
             const Divider(height: 1, color: AppColors.borderWarm),
             Expanded(
-              child: RefreshIndicator(
-                color: AppColors.ctaTerracotta,
-                onRefresh: () => ref
-                    .read(auctionHubViewModelProvider.notifier)
-                    .fetchInitial(),
-                child: _buildBody(vm),
+              child: Consumer(
+                builder: (context, innerRef, _) {
+                  final vm = innerRef.watch(auctionHubViewModelProvider);
+                  return RefreshIndicator(
+                    color: AppColors.ctaTerracotta,
+                    onRefresh: () => innerRef
+                        .read(auctionHubViewModelProvider.notifier)
+                        .fetchInitial(),
+                    child: _buildBody(vm),
+                  );
+                },
               ),
             ),
           ],

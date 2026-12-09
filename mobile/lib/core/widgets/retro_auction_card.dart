@@ -118,10 +118,11 @@ class RetroAuctionCard extends StatelessWidget {
       ctaFg = AppColors.textCharcoal;
     }
 
-    return Material(
-      color: AppColors.surfaceCard,
-      borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-      clipBehavior: Clip.antiAlias,
+    return RepaintBoundary(
+      child: Material(
+        color: AppColors.surfaceCard,
+        borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+        clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
@@ -521,6 +522,7 @@ class RetroAuctionCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -534,10 +536,11 @@ class RetroAuctionCard extends StatelessWidget {
     final participants =
         watchCount > 0 ? watchCount : (bidCount > 0 ? bidCount + 12 : 18);
 
-    return Material(
-      color: AppColors.surfaceCard,
-      borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-      clipBehavior: Clip.antiAlias,
+    return RepaintBoundary(
+      child: Material(
+        color: AppColors.surfaceCard,
+        borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+        clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
@@ -712,6 +715,7 @@ class RetroAuctionCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }

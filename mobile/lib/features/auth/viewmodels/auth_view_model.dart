@@ -45,7 +45,7 @@ class AuthViewModel extends BaseViewModel<UserModel?> {
 
   UserModel? get currentUser => _currentUser;
   BootstrapModel? get bootstrapConfig => _bootstrapConfig;
-  bool get isAuthenticated => _currentUser != null;
+  bool get isAuthenticated => _currentUser != null && tokenStorage.hasCachedToken;
   bool get hasSeenOnboarding => _hasSeenOnboarding;
   bool get hasRestoredSession => _hasRestoredSession;
   String? get sessionSuspendedReason => _sessionSuspendedReason;
@@ -143,6 +143,7 @@ class AuthViewModel extends BaseViewModel<UserModel?> {
   void _listenToSessionAlerts() {
     _alertSubscription = tokenStorage.sessionAlerts.listen((alert) {
       _authGeneration++;
+      unawaited(tokenStorage.clearTokens());
       authRepository.dioClient.setAuthToken(null);
       if (alert.type == AuthSessionAlertType.accountSuspended) {
         _sessionSuspendedReason = alert.message;
@@ -164,11 +165,13 @@ class AuthViewModel extends BaseViewModel<UserModel?> {
       _hasSeenOnboarding = p.getBool(kHasSeenOnboardingKey) ?? false;
     } catch (_) {}
 
-    final token = await tokenStorage.getAccessToken();
+    final token = (await tokenStorage.getAccessToken())?.trim();
     if (token == null || token.isEmpty) {
+      await tokenStorage.clearTokens();
       authRepository.dioClient.setAuthToken(null);
       _currentUser = null;
       _hasRestoredSession = true;
+      notifyListeners();
       return;
     }
 
@@ -210,6 +213,15 @@ class AuthViewModel extends BaseViewModel<UserModel?> {
   /// Only clears token and logs out on HTTP 401 Unauthorized or 403 ACCOUNT_SUSPENDED.
   Future<void> _refreshProfileSilently() async {
     if (_isRefreshingProfile || isDisposed) return;
+
+    final token =
+        (tokenStorage.cachedAccessToken ?? await tokenStorage.getAccessToken())
+            ?.trim();
+    if (token == null || token.isEmpty) {
+      authRepository.dioClient.setAuthToken(null);
+      return;
+    }
+
     _isRefreshingProfile = true;
     final generation = _authGeneration;
 
@@ -261,11 +273,14 @@ class AuthViewModel extends BaseViewModel<UserModel?> {
         _bootstrapConfig = await authRepository.fetchBootstrap();
       } catch (_) {}
 
-      // 3. Verify existing session against /profile (only clears session on 401/suspended)
-      final hasToken = await tokenStorage.hasToken();
-      if (hasToken) {
+      // 3. Verify existing session against /profile only when a non-empty token exists
+      final savedToken =
+          (tokenStorage.cachedAccessToken ?? await tokenStorage.getAccessToken())
+              ?.trim();
+      if (savedToken != null && savedToken.isNotEmpty) {
         await _refreshProfileSilently();
       } else {
+        authRepository.dioClient.setAuthToken(null);
         _currentUser = null;
       }
 
@@ -321,19 +336,21 @@ class AuthViewModel extends BaseViewModel<UserModel?> {
     });
   }
 
-  /// Logs out active user and clears session credentials
+  /// Logs out active user, wipes persisted token from storage, and triggers Auth Gate redirect to /login
   Future<void> logout() async {
     _authGeneration++;
     setLoading();
     try {
       await authRepository.logout();
     } catch (_) {
+      // Ignore server/network logout errors; local session must always be cleared
+    } finally {
       await tokenStorage.clearTokens();
       authRepository.dioClient.setAuthToken(null);
+      _currentUser = null;
+      _sessionSuspendedReason = null;
+      setSuccess(null);
     }
-    _currentUser = null;
-    _sessionSuspendedReason = null;
-    setSuccess(null);
   }
 
   /// Updates onboarding completion flag in SharedPreferences

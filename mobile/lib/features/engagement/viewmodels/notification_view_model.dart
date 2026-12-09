@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_routes.dart';
+import '../../../core/services/secure_token_storage.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../../orders/screens/seller_orders_screen.dart';
@@ -53,6 +54,7 @@ extension NotificationTabFilterExtension on NotificationTabFilter {
 /// ViewModel for In-App Notification Center (M-NT-01)
 class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   final CommunicationEngagementRepository repository;
+  final SecureTokenStorage tokenStorage;
 
   final List<NotificationItemModel> _notifications = [];
   int _unreadCount = 0;
@@ -60,7 +62,17 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   bool _isDisposed = false;
   NotificationTabFilter _selectedTab = NotificationTabFilter.all;
 
-  NotificationViewModel({required this.repository});
+  NotificationViewModel({
+    required this.repository,
+    required this.tokenStorage,
+  });
+
+  Future<bool> _hasValidAuthToken() async {
+    final token =
+        (tokenStorage.cachedAccessToken ?? await tokenStorage.getAccessToken())
+            ?.trim();
+    return token != null && token.isNotEmpty;
+  }
 
   List<NotificationItemModel> get notifications =>
       List.unmodifiable(_notifications);
@@ -98,6 +110,13 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
 
   /// Silently fetches notifications to keep the global AppBar unread badge synchronized.
   Future<void> refreshUnreadCount() async {
+    if (_isDisposed) return;
+    if (!await _hasValidAuthToken()) {
+      _unreadCount = 0;
+      _notifications.clear();
+      return;
+    }
+
     try {
       final res = await repository.fetchNotifications(perPage: 20);
       if (_isDisposed) return;
@@ -115,6 +134,13 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   /// Fetches notifications from backend
   Future<void> fetchNotifications({bool refresh = false}) async {
     if (_isDisposed) return;
+    if (!await _hasValidAuthToken()) {
+      _unreadCount = 0;
+      _notifications.clear();
+      setSuccess(const []);
+      return;
+    }
+
     if (!refresh || _notifications.isEmpty) {
       setLoading();
     }
@@ -331,11 +357,17 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
 final notificationViewModelProvider =
     ChangeNotifierProvider<NotificationViewModel>((ref) {
       final repo = ref.watch(communicationEngagementRepositoryProvider);
+      final tokenStorage = ref.watch(secureTokenStorageProvider);
       final isAuthenticated = ref.watch(
         authViewModelProvider.select((vm) => vm.isAuthenticated),
       );
-      final vm = NotificationViewModel(repository: repo);
-      if (isAuthenticated) {
+      final vm = NotificationViewModel(
+        repository: repo,
+        tokenStorage: tokenStorage,
+      );
+      final hasCachedToken =
+          (tokenStorage.cachedAccessToken?.trim().isNotEmpty ?? false);
+      if (isAuthenticated && hasCachedToken) {
         Future.microtask(() => vm.refreshUnreadCount());
       }
       return vm;

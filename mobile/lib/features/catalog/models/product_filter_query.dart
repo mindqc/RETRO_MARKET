@@ -3,6 +3,7 @@ class ProductFilterQuery {
   final String? q;
   final int? categoryId;
   final int? brandId;
+  final String? brandName;
   final String? listingType;
   final String? condition;
   final String? verificationLevel;
@@ -16,6 +17,7 @@ class ProductFilterQuery {
     this.q,
     this.categoryId,
     this.brandId,
+    this.brandName,
     this.listingType,
     this.condition,
     this.verificationLevel,
@@ -52,6 +54,7 @@ class ProductFilterQuery {
     String? q,
     int? categoryId,
     int? brandId,
+    String? brandName,
     String? listingType,
     String? condition,
     String? verificationLevel,
@@ -72,6 +75,7 @@ class ProductFilterQuery {
       q: clearQ ? null : (q ?? this.q),
       categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
       brandId: clearBrand ? null : (brandId ?? this.brandId),
+      brandName: clearBrand ? null : (brandName ?? this.brandName),
       listingType: clearListingType ? null : (listingType ?? this.listingType),
       condition: clearCondition ? null : (condition ?? this.condition),
       verificationLevel: clearVerificationLevel ? null : (verificationLevel ?? this.verificationLevel),
@@ -103,7 +107,7 @@ class ProductFilterQuery {
       params['category_id'] = categoryId;
     }
     if (brandId != null) {
-      params['brand_id'] = brandId;
+      params['brand_id'] = brandId.toString();
     }
     if (listingType != null && listingType!.isNotEmpty) {
       params['listing_type'] = listingType;

@@ -16,7 +16,7 @@ class ProductSearchRequest extends FormRequest
         return [
             'q' => ['nullable', 'string', 'max:150'],
             'category_id' => ['nullable', 'integer', 'exists:categories,id'],
-            'brand_id' => ['nullable', 'integer', 'exists:brands,id'],
+            'brand_id' => ['nullable', 'integer', 'min:1'],
             'listing_type' => ['nullable', 'string', 'in:FIXED_PRICE,AUCTION,fixed_price,auction'],
             'condition' => ['nullable', 'string', 'in:NEW_WITH_TAGS,LIKE_NEW,GOOD,FAIR,VINTAGE_WORN'],
             'verification_level' => ['nullable', 'string'],

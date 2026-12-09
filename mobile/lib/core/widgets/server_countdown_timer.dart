@@ -119,57 +119,59 @@ class _ServerCountdownTimerState extends State<ServerCountdownTimer> {
 
     final formattedText = _formatDuration(_remaining);
 
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: widget.isCompact ? 8 : 11,
-        vertical: widget.isCompact ? 4 : 6,
-      ),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(DesignTokens.radiusSm),
-        border: Border.all(
-          color: isEndingSoon
-              ? AppColors.priceCrimsonBorder
-              : AppColors.creamBadgeBorder,
-          width: isEndingSoon ? 1.4 : 1.0,
+    return RepaintBoundary(
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.isCompact ? 8 : 11,
+          vertical: widget.isCompact ? 4 : 6,
         ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isEndingSoon ? Icons.timer_outlined : Icons.schedule_outlined,
-            size: widget.isCompact ? 13 : 15,
-            color: timerColor,
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(DesignTokens.radiusSm),
+          border: Border.all(
+            color: isEndingSoon
+                ? AppColors.priceCrimsonBorder
+                : AppColors.creamBadgeBorder,
+            width: isEndingSoon ? 1.4 : 1.0,
           ),
-          const SizedBox(width: 4),
-          Text(
-            formattedText,
-            style: AppTypography.countdownTimer.copyWith(
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isEndingSoon ? Icons.timer_outlined : Icons.schedule_outlined,
+              size: widget.isCompact ? 13 : 15,
               color: timerColor,
-              fontSize: widget.isCompact ? 11 : 13,
-              fontWeight: FontWeight.w800,
             ),
-          ),
-          if (widget.extendedCount > 0) ...[
-            const SizedBox(width: 5),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppColors.starGold,
-                borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+            const SizedBox(width: 4),
+            Text(
+              formattedText,
+              style: AppTypography.countdownTimer.copyWith(
+                color: timerColor,
+                fontSize: widget.isCompact ? 11 : 13,
+                fontWeight: FontWeight.w800,
               ),
-              child: Text(
-                '+${widget.extendedCount}',
-                style: AppTypography.caption.copyWith(
-                  color: AppColors.textCharcoal,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 9.5,
+            ),
+            if (widget.extendedCount > 0) ...[
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.starGold,
+                  borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+                ),
+                child: Text(
+                  '+${widget.extendedCount}',
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.textCharcoal,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 9.5,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

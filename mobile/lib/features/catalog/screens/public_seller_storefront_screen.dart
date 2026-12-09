@@ -186,6 +186,7 @@ class _PublicSellerStorefrontScreenState
                     Image.network(
                       seller.coverImageUrl!,
                       fit: BoxFit.cover,
+                      cacheWidth: 800,
                       errorBuilder: (context, error, stackTrace) =>
                           Container(color: AppColors.pineDeep),
                     )

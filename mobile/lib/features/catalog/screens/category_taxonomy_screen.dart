@@ -494,10 +494,17 @@ class _CategoryTaxonomyScreenState extends ConsumerState<CategoryTaxonomyScreen>
       borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
       child: InkWell(
         onTap: () {
-          ref.read(catalogSearchViewModelProvider).clearKeyword();
+          final brandId = brand.id as int;
+          final brandName = (brand.name as String).trim();
+          ref
+              .read(catalogSearchViewModelProvider)
+              .setBrand(brandId, brandName: brandName);
           context.push(
             AppRoutes.search,
-            extra: ProductFilterQuery(brandId: brand.id as int),
+            extra: ProductFilterQuery(
+              brandId: brandId,
+              brandName: brandName,
+            ),
           );
         },
         borderRadius: BorderRadius.circular(DesignTokens.radiusLg),

@@ -23,8 +23,13 @@ class ProductController extends Controller
     public function index(ProductSearchRequest $request): JsonResponse
     {
         $perPage = (int) $request->query('per_page', 12);
+        $filters = $request->validated();
+        if ($request->filled('brand_id')) {
+            $filters['brand_id'] = (int) $request->input('brand_id');
+        }
+
         $products = $this->discoveryService->searchPublicProducts(
-            $request->validated(),
+            $filters,
             $request->user(),
             $perPage
         );
