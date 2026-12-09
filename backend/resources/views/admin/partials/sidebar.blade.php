@@ -5,6 +5,8 @@
         ? strtolower((string) $user->role->value)
         : strtolower((string) ($user?->role ?? ''));
     $isAdmin = ($user?->isAdmin() ?? false) || $roleValue === 'admin';
+    $isModerator = $roleValue === 'moderator';
+    $canAccessOperations = $isAdmin || $isModerator;
 @endphp
 
 <aside class="admin-sidebar w-64 bg-[#102920] text-[#E6ECE9] flex flex-col shrink-0 border-r border-[#1E4436]">
@@ -83,7 +85,7 @@
             <p class="px-3.5 text-[11px] font-semibold tracking-wide text-[#85A396]">Vận hành &amp; Giao dịch</p>
         </div>
 
-        @if (AdminPermission::can($user, 'auctions.view'))
+        @if ($canAccessOperations || AdminPermission::can($user, 'auctions.view'))
             <a href="{{ route('admin.auctions.index') }}"
                class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.auctions.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#C2D4CC] hover:bg-[#173B2D] hover:text-white' }}">
                 <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -93,7 +95,7 @@
             </a>
         @endif
 
-        @if (AdminPermission::can($user, 'orders.view'))
+        @if ($canAccessOperations || AdminPermission::can($user, 'orders.view'))
             <a href="{{ route('admin.orders.index') }}"
                class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.orders.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#C2D4CC] hover:bg-[#173B2D] hover:text-white' }}">
                 <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -103,7 +105,7 @@
             </a>
         @endif
 
-        @if (AdminPermission::can($user, 'payments.view'))
+        @if ($canAccessOperations || AdminPermission::can($user, 'payments.view'))
             <a href="{{ route('admin.payments.index') }}"
                class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.payments.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#C2D4CC] hover:bg-[#173B2D] hover:text-white' }}">
                 <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -113,7 +115,7 @@
             </a>
         @endif
 
-        @if (AdminPermission::can($user, 'escrow.view'))
+        @if ($canAccessOperations || AdminPermission::can($user, 'escrow.view'))
             <a href="{{ route('admin.escrow.index') }}"
                class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.escrow.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#C2D4CC] hover:bg-[#173B2D] hover:text-white' }}">
                 <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -123,7 +125,7 @@
             </a>
         @endif
 
-        @if (AdminPermission::can($user, 'disputes.view'))
+        @if ($canAccessOperations || AdminPermission::can($user, 'disputes.view'))
             <a href="{{ route('admin.disputes.index') }}"
                class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.disputes.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#C2D4CC] hover:bg-[#173B2D] hover:text-white' }}">
                 <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -133,7 +135,7 @@
             </a>
         @endif
 
-        @if (AdminPermission::can($user, 'users.view'))
+        @if ($canAccessOperations || AdminPermission::can($user, 'users.view'))
             <a href="{{ route('admin.users.index') }}"
                class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.users.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#C2D4CC] hover:bg-[#173B2D] hover:text-white' }}">
                 <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">

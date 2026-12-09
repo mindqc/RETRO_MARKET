@@ -141,44 +141,36 @@ Route::prefix('admin')->name('admin.')->group(function () {
         // P8-03: Order Management & 360° Inspector (A-OR-01, A-OR-02)
         Route::prefix('orders')->name('orders.')->group(function () {
             Route::get('/', [OrderManagementController::class, 'index'])
-                ->middleware('admin.can:orders.view')
                 ->name('index');
 
             Route::get('/{id}', [OrderManagementController::class, 'show'])
-                ->middleware('admin.can:orders.view')
                 ->name('show');
         });
 
-        // P8-03: Payment Transactions Management (A-PM-01)
+        // P8-03: Payment Transactions Management (A-PM-01) - Strictly Read-Only for Operations Staff
         Route::get('/payments', [PaymentManagementController::class, 'index'])
-            ->middleware('admin.can:payments.view')
             ->name('payments.index');
 
         // P8-04: Immutable Escrow & Wallet Ledger Explorer (A-ES-01) - Strictly Read-Only
         Route::get('/escrow', [EscrowLedgerController::class, 'index'])
-            ->middleware('admin.can:escrow.view')
             ->name('escrow.index');
 
         // P8-04: Dispute Management Queue & 2-Way Evidence Case Room (A-DP-01, A-DP-02)
         Route::prefix('disputes')->name('disputes.')->group(function () {
             Route::get('/', [DisputeManagementController::class, 'index'])
-                ->middleware('admin.can:disputes.view')
                 ->name('index');
 
             Route::get('/{id}', [DisputeManagementController::class, 'show'])
-                ->middleware('admin.can:disputes.view')
                 ->name('show');
 
             Route::post('/{id}/assign', [DisputeManagementController::class, 'assignStaff'])
-                ->middleware('admin.can:disputes.view')
+                ->middleware(EnsureAdminRole::class)
                 ->name('assign');
 
             Route::post('/{id}/request-info', [DisputeManagementController::class, 'requestInfo'])
-                ->middleware('admin.can:disputes.view')
                 ->name('request_info');
 
             Route::post('/{id}/verdict', [DisputeManagementController::class, 'verdict'])
-                ->middleware('admin.can:disputes.verdict')
                 ->name('verdict');
         });
 
