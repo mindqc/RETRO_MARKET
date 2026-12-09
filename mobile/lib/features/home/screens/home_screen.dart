@@ -19,6 +19,7 @@ import '../../../core/widgets/retro_shop_avatar.dart';
 import '../../../core/widgets/seasonal_animations.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
+import '../../catalog/models/category_model.dart';
 import '../../catalog/models/product_filter_query.dart';
 import '../../catalog/models/product_summary_model.dart';
 import '../../catalog/repositories/home_catalog_repository.dart';
@@ -29,108 +30,167 @@ import '../models/featured_seller_model.dart';
 import '../models/home_feed_model.dart';
 import '../viewmodels/home_view_model.dart';
 
-class _FashionCategoryItem {
-  final String label;
-  final String searchKeyword;
+class _FashionCategoryStyle {
   final FashionCategoryGlyph glyph;
   final Color iconColor;
   final Color tileTint;
 
-  const _FashionCategoryItem({
-    required this.label,
-    required this.searchKeyword,
+  const _FashionCategoryStyle({
     required this.glyph,
     required this.iconColor,
     required this.tileTint,
   });
 }
 
-const List<_FashionCategoryItem> _kSecondhandFashionCategories = [
-  _FashionCategoryItem(
-    label: 'American Tee',
-    searchKeyword: 'American Tee',
+class _HomeCategoryEntry {
+  final int id;
+  final String name;
+
+  const _HomeCategoryEntry({
+    required this.id,
+    required this.name,
+  });
+}
+
+const List<_FashionCategoryStyle> _kCategoryStylePalette = [
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.americanTee,
     iconColor: Color(0xFFB34B2E),
     tileTint: Color(0xFFFAF0EB),
   ),
-  _FashionCategoryItem(
-    label: 'Boxy Tee',
-    searchKeyword: 'Boxy Tee',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.boxyTee,
     iconColor: Color(0xFF1A4B38),
     tileTint: Color(0xFFEDF5F1),
   ),
-  _FashionCategoryItem(
-    label: 'Flare Jeans',
-    searchKeyword: 'Flare Jeans',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.flareJeans,
     iconColor: Color(0xFF2E4D7B),
     tileTint: Color(0xFFEEF3FA),
   ),
-  _FashionCategoryItem(
-    label: 'Denim Jacket',
-    searchKeyword: 'Denim Jacket',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.denimJacket,
     iconColor: Color(0xFF395273),
     tileTint: Color(0xFFEFF2F7),
   ),
-  _FashionCategoryItem(
-    label: 'Vintage Shirt',
-    searchKeyword: 'Vintage Shirt',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.vintageShirt,
     iconColor: Color(0xFF9C6621),
     tileTint: Color(0xFFFAF4E6),
   ),
-  _FashionCategoryItem(
-    label: 'Trousers',
-    searchKeyword: 'Trousers',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.trousers,
     iconColor: Color(0xFF6B4C35),
     tileTint: Color(0xFFF6F0EA),
   ),
-  _FashionCategoryItem(
-    label: 'Sneakers',
-    searchKeyword: 'Sneakers',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.sneakers,
     iconColor: Color(0xFFA63434),
     tileTint: Color(0xFFFBEEEE),
   ),
-  _FashionCategoryItem(
-    label: 'Leather Bags',
-    searchKeyword: 'Leather Bags',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.leatherBag,
     iconColor: Color(0xFF7B4A2D),
     tileTint: Color(0xFFF7EFE9),
   ),
-  _FashionCategoryItem(
-    label: 'Watches',
-    searchKeyword: 'Watches',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.watch,
     iconColor: Color(0xFF8C6B1F),
     tileTint: Color(0xFFFBF6E5),
   ),
-  _FashionCategoryItem(
-    label: 'Accessories',
-    searchKeyword: 'Accessories',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.accessories,
     iconColor: Color(0xFF28635A),
     tileTint: Color(0xFFECF6F4),
   ),
-  _FashionCategoryItem(
-    label: 'Sweaters',
-    searchKeyword: 'Sweaters',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.sweater,
     iconColor: Color(0xFF873A43),
     tileTint: Color(0xFFF9EEF0),
   ),
-  _FashionCategoryItem(
-    label: 'Outerwear',
-    searchKeyword: 'Outerwear',
+  _FashionCategoryStyle(
     glyph: FashionCategoryGlyph.outerwear,
     iconColor: Color(0xFF3D5937),
     tileTint: Color(0xFFF0F5EE),
   ),
 ];
+
+_FashionCategoryStyle _resolveCategoryStyle(String name, int index) {
+  final n = name.toLowerCase();
+  if (n.contains('boxy')) return _kCategoryStylePalette[1];
+  if (n.contains('thun') || n.contains('tee') || n.contains('t-shirt')) {
+    return _kCategoryStylePalette[0];
+  }
+  if ((n.contains('denim') || n.contains('bò') || n.contains('jean')) &&
+      (n.contains('áo') ||
+          n.contains('ao') ||
+          n.contains('khoác') ||
+          n.contains('khoac') ||
+          n.contains('jacket'))) {
+    return _kCategoryStylePalette[3];
+  }
+  if (n.contains('jean') || n.contains('flare') || n.contains('denim')) {
+    return _kCategoryStylePalette[2];
+  }
+  if (n.contains('sơ mi') ||
+      n.contains('so mi') ||
+      n.contains('shirt') ||
+      n.contains('flannel')) {
+    return _kCategoryStylePalette[4];
+  }
+  if (n.contains('len') ||
+      n.contains('sweater') ||
+      n.contains('hoodie') ||
+      n.contains('cardigan') ||
+      n.contains('nỉ')) {
+    return _kCategoryStylePalette[10];
+  }
+  if (n.contains('khoác') ||
+      n.contains('khoac') ||
+      n.contains('outerwear') ||
+      n.contains('jacket') ||
+      n.contains('coat') ||
+      n.contains('varsity') ||
+      n.contains('blazer')) {
+    return _kCategoryStylePalette[11];
+  }
+  if (n.contains('quần') ||
+      n.contains('quan') ||
+      n.contains('trouser') ||
+      n.contains('pant') ||
+      n.contains('short') ||
+      n.contains('kaki')) {
+    return _kCategoryStylePalette[5];
+  }
+  if (n.contains('giày') ||
+      n.contains('giay') ||
+      n.contains('sneaker') ||
+      n.contains('boot') ||
+      n.contains('shoe') ||
+      n.contains('dép')) {
+    return _kCategoryStylePalette[6];
+  }
+  if (n.contains('túi') ||
+      n.contains('tui') ||
+      n.contains('bag') ||
+      n.contains('balo') ||
+      n.contains('ba lô') ||
+      n.contains('ví')) {
+    return _kCategoryStylePalette[7];
+  }
+  if (n.contains('đồng hồ') || n.contains('dong ho') || n.contains('watch')) {
+    return _kCategoryStylePalette[8];
+  }
+  if (n.contains('phụ kiện') ||
+      n.contains('phu kien') ||
+      n.contains('accessor') ||
+      n.contains('kính') ||
+      n.contains('mũ') ||
+      n.contains('nón')) {
+    return _kCategoryStylePalette[9];
+  }
+  return _kCategoryStylePalette[index % _kCategoryStylePalette.length];
+}
 
 /// M-HM-01: Home Discovery Feed Screen (Tab 1 Root)
 /// Redesigned layout:
@@ -178,6 +238,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _startBannerAutoScroll();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(homeViewModelProvider).loadHomeFeed();
+      ref.read(catalogSearchViewModelProvider).loadTaxonomy();
     });
   }
 
@@ -395,7 +456,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final discoveryProducts = _resolveDiscoveryProducts(feed, demoStore);
 
     return RefreshIndicator(
-      onRefresh: homeVM.refresh,
+      onRefresh: () async {
+        await Future.wait([
+          homeVM.refresh(),
+          ref
+              .read(catalogSearchViewModelProvider)
+              .loadTaxonomy(forceRefresh: true),
+        ]);
+      },
       color: AppColors.ctaTerracotta,
       backgroundColor: AppColors.surfaceCard,
       child: ListView(
@@ -510,11 +578,62 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   // ---------------------------------------------------------------------------
   // 2. Visually Contained Compact Categories Card + Horizontal Scroll Indicator
   // ---------------------------------------------------------------------------
+  List<_HomeCategoryEntry> _resolveHomeCategories(
+    CatalogSearchViewModel searchVM,
+    List<dynamic> backendCategories,
+  ) {
+    final entries = <_HomeCategoryEntry>[];
+    final seenIds = <int>{};
+
+    void appendCategoryModel(CategoryModel category) {
+      if (category.id > 0 && seenIds.add(category.id)) {
+        entries.add(_HomeCategoryEntry(id: category.id, name: category.name));
+      }
+      for (final child in category.children) {
+        appendCategoryModel(child);
+      }
+    }
+
+    final taxonomyCategories = searchVM.taxonomy?.categories ?? const <CategoryModel>[];
+    if (taxonomyCategories.isNotEmpty) {
+      for (final category in taxonomyCategories) {
+        appendCategoryModel(category);
+      }
+    } else if (backendCategories.isNotEmpty) {
+      for (final item in backendCategories) {
+        if (item is CategoryModel) {
+          appendCategoryModel(item);
+        } else {
+          final id = item.id as int?;
+          final name = item.name as String?;
+          if (id != null &&
+              id > 0 &&
+              name != null &&
+              name.trim().isNotEmpty &&
+              seenIds.add(id)) {
+            entries.add(_HomeCategoryEntry(id: id, name: name.trim()));
+          }
+        }
+      }
+    }
+
+    if (entries.isEmpty) {
+      for (final fallback in RetroDemoMarketplaceStore.fallbackCategories) {
+        appendCategoryModel(fallback);
+      }
+    }
+
+    return entries;
+  }
+
   Widget _buildCategoriesContainer(
     BuildContext context,
     WidgetRef ref,
     List<dynamic> backendCategories,
   ) {
+    final searchVM = ref.watch(catalogSearchViewModelProvider);
+    final categories = _resolveHomeCategories(searchVM, backendCategories);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
       child: Container(
@@ -579,17 +698,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 10),
 
-            // Horizontally scrollable 12 secondhand fashion categories
+            // Horizontally scrollable categories from API taxonomy
             SizedBox(
               height: 76,
               child: ListView.separated(
                 controller: _categoryScrollController,
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(),
-                itemCount: _kSecondhandFashionCategories.length,
+                itemCount: categories.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (context, index) {
-                  final cat = _kSecondhandFashionCategories[index];
+                  final category = categories[index];
+                  final style = _resolveCategoryStyle(category.name, index);
                   return SizedBox(
                     width: 68,
                     child: Material(
@@ -597,27 +717,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: InkWell(
                         borderRadius: BorderRadius.circular(14),
                         onTap: () {
-                          final searchVM =
-                              ref.read(catalogSearchViewModelProvider);
-                          int? matchedCategoryId;
-                          for (final bc in backendCategories) {
-                            final bcName = (bc.name as String).toLowerCase();
-                            if (bcName == cat.label.toLowerCase()) {
-                              matchedCategoryId = bc.id as int?;
-                              break;
-                            }
-                          }
-                          if (matchedCategoryId != null) {
-                            searchVM.search(
-                              ProductFilterQuery(categoryId: matchedCategoryId),
-                            );
-                          } else {
-                            searchVM.addRecentKeyword(cat.searchKeyword);
-                            searchVM.search(
-                              ProductFilterQuery(q: cat.searchKeyword),
-                            );
-                          }
-                          context.push(AppRoutes.search);
+                          final query =
+                              ProductFilterQuery(categoryId: category.id);
+                          ref
+                              .read(catalogSearchViewModelProvider)
+                              .search(query);
+                          context.push(
+                            '${AppRoutes.search}?mode=filtered&title=${Uri.encodeComponent(category.name)}',
+                            extra: query,
+                          );
                         },
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -626,22 +734,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               width: 44,
                               height: 44,
                               decoration: BoxDecoration(
-                                color: cat.tileTint,
+                                color: style.tileTint,
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                  color: cat.iconColor.withValues(alpha: 0.22),
+                                  color: style.iconColor.withValues(alpha: 0.22),
                                 ),
                               ),
                               alignment: Alignment.center,
                               child: FashionCategoryIcon(
-                                glyph: cat.glyph,
-                                color: cat.iconColor,
+                                glyph: style.glyph,
+                                color: style.iconColor,
                                 size: 22,
                               ),
                             ),
                             const SizedBox(height: 5),
                             Text(
-                              cat.label,
+                              category.name,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.center,
@@ -976,10 +1084,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
       case 'CATEGORY':
         if (targetId != null && targetId > 0) {
-          ref.read(catalogSearchViewModelProvider).search(
-                ProductFilterQuery(categoryId: targetId),
-              );
-          context.push(AppRoutes.search);
+          final query = ProductFilterQuery(categoryId: targetId);
+          ref.read(catalogSearchViewModelProvider).search(query);
+          context.push(
+            '${AppRoutes.search}?mode=filtered&title=${Uri.encodeComponent(banner.title.replaceAll('\n', ' '))}',
+            extra: query,
+          );
         } else {
           context.push(AppRoutes.discoverPath(tab: 'categories'));
         }

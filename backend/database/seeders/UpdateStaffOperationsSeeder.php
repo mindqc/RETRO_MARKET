@@ -23,91 +23,82 @@ class UpdateStaffOperationsSeeder extends Seeder
                 'support@izithrift.local',
             ];
 
-            $legacyUserIds = DB::table('users')
+            $oldIds = DB::table('users')
                 ->whereIn('email', $legacyEmails)
                 ->pluck('id')
                 ->map(static fn ($id): int => (int) $id)
                 ->all();
 
-            if (! empty($legacyUserIds)) {
-                $fallbackAdminId = DB::table('users')
-                    ->where('email', 'admin@izithrift.vn')
-                    ->whereNotIn('id', $legacyUserIds)
+            if (! empty($oldIds)) {
+                $adminId = DB::table('users')
+                    ->whereIn('email', ['admin@izithrift.vn', 'admin@izithrift.local'])
+                    ->whereNotIn('id', $oldIds)
+                    ->orderByRaw("CASE WHEN email = 'admin@izithrift.vn' THEN 0 ELSE 1 END")
                     ->value('id');
 
-                if (! $fallbackAdminId) {
-                    $fallbackAdminId = DB::table('users')
+                if (! $adminId) {
+                    $adminId = DB::table('users')
                         ->where('role', UserRole::ADMIN->value)
-                        ->whereNotIn('id', $legacyUserIds)
+                        ->whereNotIn('id', $oldIds)
                         ->orderBy('id')
                         ->value('id');
                 }
 
-                $fallbackAdminId = $fallbackAdminId ? (int) $fallbackAdminId : null;
+                $adminId = $adminId ? (int) $adminId : null;
 
-                // Clear or reassign foreign keys on disputes before deleting legacy staff users
-                if (Schema::hasTable('disputes')) {
-                    $disputeColumns = Schema::getColumnListing('disputes');
-                    foreach (['assigned_support_id', 'assigned_to', 'assigned_admin_id', 'admin_id', 'resolved_by_admin_id'] as $col) {
-                        if (in_array($col, $disputeColumns, true)) {
-                            DB::table('disputes')
-                                ->whereIn($col, $legacyUserIds)
-                                ->update([$col => $fallbackAdminId]);
-                        }
-                    }
-                }
-
-                // Reassign or clean up other potential FK references to avoid PostgreSQL constraint errors
-                $reassignMap = [
-                    'dispute_evidences' => ['uploader_id'],
-                    'audit_logs' => ['actor_id', 'user_id'],
-                    'products' => ['approved_by', 'moderated_by', 'reviewed_by', 'moderator_id'],
-                    'reports' => ['assigned_to', 'resolved_by', 'reviewed_by', 'admin_id', 'moderator_id'],
-                    'moderation_reports' => ['assigned_to', 'resolved_by', 'reviewed_by', 'admin_id', 'moderator_id'],
-                    'auctions' => ['cancelled_by', 'cancelled_by_id'],
-                    'orders' => ['cancelled_by_id'],
-                ];
-
-                foreach ($reassignMap as $table => $columns) {
-                    if (! Schema::hasTable($table)) {
-                        continue;
-                    }
-                    $tableColumns = Schema::getColumnListing($table);
-                    foreach ($columns as $col) {
-                        if (in_array($col, $tableColumns, true)) {
-                            DB::table($table)
-                                ->whereIn($col, $legacyUserIds)
-                                ->update([$col => $fallbackAdminId]);
-                        }
-                    }
-                }
-
-                $deleteOwnedTables = [
-                    'notifications',
+                $personalTables = [
                     'user_profiles',
                     'seller_profiles',
-                    'wallets',
-                    'addresses',
-                    'sessions',
+                    'personal_access_tokens',
+                    'notifications',
                 ];
 
-                foreach ($deleteOwnedTables as $table) {
-                    if (Schema::hasTable($table) && Schema::hasColumn($table, 'user_id')) {
+                $foreignKeys = DB::select("
+                    SELECT DISTINCT
+                        kcu.table_name,
+                        kcu.column_name
+                    FROM information_schema.table_constraints AS tc
+                    INNER JOIN information_schema.key_column_usage AS kcu
+                        ON tc.constraint_name = kcu.constraint_name
+                        AND tc.table_schema = kcu.table_schema
+                    INNER JOIN information_schema.constraint_column_usage AS ccu
+                        ON ccu.constraint_name = tc.constraint_name
+                        AND ccu.table_schema = tc.table_schema
+                    WHERE tc.constraint_type = 'FOREIGN KEY'
+                        AND tc.table_schema = current_schema()
+                        AND ccu.table_name = 'users'
+                        AND ccu.column_name = 'id'
+                ");
+
+                foreach ($foreignKeys as $fk) {
+                    $table = (string) $fk->table_name;
+                    $col = (string) $fk->column_name;
+
+                    if ($table === 'users' && $col === 'id') {
+                        continue;
+                    }
+
+                    if (in_array($table, $personalTables, true)) {
                         DB::table($table)
-                            ->whereIn('user_id', $legacyUserIds)
+                            ->whereIn($col, $oldIds)
                             ->delete();
+                    } else {
+                        DB::table($table)
+                            ->whereIn($col, $oldIds)
+                            ->update([$col => $adminId]);
                     }
                 }
 
+                // Clean up polymorphic Sanctum tokens not enforced by a DB foreign key
                 if (Schema::hasTable('personal_access_tokens')) {
                     DB::table('personal_access_tokens')
                         ->where('tokenable_type', User::class)
-                        ->whereIn('tokenable_id', $legacyUserIds)
+                        ->whereIn('tokenable_id', $oldIds)
                         ->delete();
                 }
 
                 DB::table('users')
-                    ->whereIn('id', $legacyUserIds)
+                    ->whereIn('id', $oldIds)
                     ->delete();
             }
 

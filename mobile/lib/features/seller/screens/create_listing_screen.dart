@@ -340,19 +340,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     vm.addImageFiles([file]);
   }
 
-  void _addProductImageUrl(SellerProductFormViewModel vm, String url) {
-    final total = vm.imageUrls.length + vm.imageFiles.length;
-    if (total >= 10) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Bạn đã đạt giới hạn tối đa 10 ảnh sản phẩm.'),
-        ),
-      );
-      return;
-    }
-    vm.addImageUrl(url);
-  }
-
   void _addDefectPhoto({XFile? file, String? url}) {
     if (_defectPhotos.length >= 5) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -518,8 +505,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   void _openPhotoSourceSheet({
     required String title,
     required ValueChanged<XFile> onPickedFile,
-    required ValueChanged<String> onPickedUrl,
-    Set<String> selectedDemoUrls = const {},
   }) {
     showModalBottomSheet<void>(
       context: context,
@@ -589,30 +574,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                   );
                 },
               ),
-              _buildPhotoSourceOption(
-                icon: Icons.collections_outlined,
-                title: 'Chọn ảnh mẫu',
-                subtitle: 'Chọn nhanh từ thư viện ảnh mẫu Vintage',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openDemoPhotoLibrarySheet(
-                    selectedUrls: selectedDemoUrls,
-                    onSelectUrl: onPickedUrl,
-                  );
-                },
-              ),
-              _buildPhotoSourceOption(
-                icon: Icons.link_rounded,
-                title: 'Nhập URL',
-                subtitle: 'Dán đường dẫn hình ảnh trực tuyến',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _promptSingleImageUrl(
-                    dialogTitle: title,
-                    onConfirm: onPickedUrl,
-                  );
-                },
-              ),
             ],
           ),
         ),
@@ -675,61 +636,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         ),
       ),
     );
-  }
-
-  void _promptSingleImageUrl({
-    required String dialogTitle,
-    required ValueChanged<String> onConfirm,
-  }) {
-    final urlController = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: _cardBorder),
-        ),
-        title: Text(
-          dialogTitle,
-          style: AppTypography.headingSmall.copyWith(
-            fontSize: 16.5,
-            color: _textPrimary,
-          ),
-        ),
-        content: TextField(
-          controller: urlController,
-          decoration: _editorialInputDecoration(
-            hintText: 'https://...',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            style: TextButton.styleFrom(foregroundColor: _textSecondary),
-            child: const Text('Hủy'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: activeColor,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              elevation: 0,
-            ),
-            onPressed: () {
-              final text = urlController.text.trim();
-              if (text.isNotEmpty) {
-                onConfirm(text);
-              }
-              Navigator.pop(ctx);
-            },
-            child: const Text('Lưu ảnh'),
-          ),
-        ],
-      ),
-    ).whenComplete(urlController.dispose);
   }
 
   static const String _defaultQuantity = '1';
@@ -1331,9 +1237,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                     slotKey: const Key('slot_product_images'),
                     onTap: () => _openPhotoSourceSheet(
                       title: 'Thêm ảnh sản phẩm',
-                      selectedDemoUrls: vm.imageUrls.toSet(),
                       onPickedFile: (file) => _addProductImageFile(vm, file),
-                      onPickedUrl: (url) => _addProductImageUrl(vm, url),
                     ),
                   )
                 : SizedBox(
@@ -1359,11 +1263,8 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                                 slotKey: const Key('slot_product_images'),
                                 onTap: () => _openPhotoSourceSheet(
                                   title: 'Thêm ảnh sản phẩm',
-                                  selectedDemoUrls: vm.imageUrls.toSet(),
                                   onPickedFile: (file) =>
                                       _addProductImageFile(vm, file),
-                                  onPickedUrl: (url) =>
-                                      _addProductImageUrl(vm, url),
                                 ),
                               ),
                             )
@@ -1410,14 +1311,8 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                       onRemove: () => _removeDefectPhoto(i),
                       onTap: () => _openPhotoSourceSheet(
                         title: 'Đổi ảnh chi tiết lỗi',
-                        selectedDemoUrls: _defectPhotos
-                            .where((e) => e.url != null)
-                            .map((e) => e.url!)
-                            .toSet(),
                         onPickedFile: (file) =>
                             _replaceDefectPhoto(i, file: file),
-                        onPickedUrl: (url) =>
-                            _replaceDefectPhoto(i, url: url),
                       ),
                     ),
                     if (i < _defectPhotos.length - 1 ||
@@ -1429,12 +1324,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                       slotKey: const Key('slot_defect_images'),
                       onTap: () => _openPhotoSourceSheet(
                         title: 'Thêm ảnh chi tiết lỗi',
-                        selectedDemoUrls: _defectPhotos
-                            .where((e) => e.url != null)
-                            .map((e) => e.url!)
-                            .toSet(),
                         onPickedFile: (file) => _addDefectPhoto(file: file),
-                        onPickedUrl: (url) => _addDefectPhoto(url: url),
                       ),
                     ),
                 ],
@@ -1465,10 +1355,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                       onRemove: () => _removeLabelPhoto(vm, i),
                       onTap: () => _openPhotoSourceSheet(
                         title: 'Đổi ảnh xác thực sản phẩm',
-                        selectedDemoUrls: labelPhotos
-                            .where((e) => e.url != null)
-                            .map((e) => e.url!)
-                            .toSet(),
                         onPickedFile: (file) {
                           if (i == 0) {
                             vm.setLabelImageFile(file);
@@ -1477,18 +1363,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                               _secondaryLabelPhoto = _OrderedPhotoEntry(
                                 keyId: 'label_extra_${_photoKeyCounter++}',
                                 file: file,
-                              );
-                            });
-                          }
-                        },
-                        onPickedUrl: (url) {
-                          if (i == 0) {
-                            vm.setLabelImageUrl(url);
-                          } else {
-                            setState(() {
-                              _secondaryLabelPhoto = _OrderedPhotoEntry(
-                                keyId: 'label_extra_${_photoKeyCounter++}',
-                                url: url,
                               );
                             });
                           }
@@ -1502,12 +1376,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                     _buildAddPhotoSlot(
                       onTap: () => _openPhotoSourceSheet(
                         title: 'Thêm ảnh xác thực sản phẩm',
-                        selectedDemoUrls: labelPhotos
-                            .where((e) => e.url != null)
-                            .map((e) => e.url!)
-                            .toSet(),
                         onPickedFile: (file) => _addLabelPhoto(vm, file: file),
-                        onPickedUrl: (url) => _addLabelPhoto(vm, url: url),
                       ),
                     ),
                 ],
@@ -1535,22 +1404,14 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                     onRemove: vm.clearVerificationImage,
                     onTap: () => _openPhotoSourceSheet(
                       title: 'Đổi ảnh định danh',
-                      selectedDemoUrls: vm.verificationImageUrl != null
-                          ? {vm.verificationImageUrl!}
-                          : const {},
                       onPickedFile: vm.setVerificationImageFile,
-                      onPickedUrl: vm.setVerificationImageUrl,
                     ),
                   )
                 : _buildAddPhotoSlot(
                     showLockBadge: true,
                     onTap: () => _openPhotoSourceSheet(
                       title: 'Thêm ảnh định danh',
-                      selectedDemoUrls: vm.verificationImageUrl != null
-                          ? {vm.verificationImageUrl!}
-                          : const {},
                       onPickedFile: vm.setVerificationImageFile,
-                      onPickedUrl: vm.setVerificationImageUrl,
                     ),
                   ),
           ),
@@ -1844,118 +1705,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  void _openDemoPhotoLibrarySheet({
-    required Set<String> selectedUrls,
-    required ValueChanged<String> onSelectUrl,
-  }) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.surfaceCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(DesignTokens.radius2xl),
-        ),
-      ),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Thư viện ảnh sản phẩm Vintage',
-                      style: AppTypography.headingSmall.copyWith(fontSize: 16.5),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              Text(
-                'Chọn nhanh ảnh đồ si rõ nét để xem trước hoặc trình diễn đăng bài.',
-                style: AppTypography.caption.copyWith(color: AppColors.textMuted),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 220,
-                child: GridView.builder(
-                  itemCount: ProductImageResolver.curatedDemoPhotos.length,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    childAspectRatio: 0.78,
-                  ),
-                  itemBuilder: (context, idx) {
-                    final option = ProductImageResolver.curatedDemoPhotos[idx];
-                    final alreadyAdded =
-                        selectedUrls.contains(option.assetPath);
-                    return InkWell(
-                      onTap: () {
-                        onSelectUrl(option.assetPath);
-                        Navigator.pop(ctx);
-                      },
-                      borderRadius: DesignTokens.borderRadiusMd,
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                ClipRRect(
-                                  borderRadius: DesignTokens.borderRadiusMd,
-                                  child: Image.asset(
-                                    option.assetPath,
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                                if (alreadyAdded)
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: AppColors.pineDeep.withValues(
-                                        alpha: 0.55,
-                                      ),
-                                      borderRadius: DesignTokens.borderRadiusMd,
-                                    ),
-                                    child: const Icon(
-                                      Icons.check_circle_rounded,
-                                      color: Colors.white,
-                                      size: 24,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            option.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTypography.caption.copyWith(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );
