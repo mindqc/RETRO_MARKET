@@ -77,9 +77,9 @@ class UserManagementController extends Controller
     }
 
     /**
-     * Display Internal Staff Management List (Admin only).
+     * Ensure the current authenticated actor has supreme Admin privileges.
      */
-    public function staffIndex(Request $request): View
+    protected function ensureAdminActor(Request $request): User
     {
         /** @var \App\Models\User|null $actor */
         $actor = Auth::guard('web')->user() ?? $request->user();
@@ -87,11 +87,22 @@ class UserManagementController extends Controller
             ? strtolower((string) $actor->role->value)
             : strtolower((string) ($actor?->role ?? ''));
 
-        if (! (($actor?->isAdmin() ?? false) || $actorRole === 'admin')) {
-            abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền truy cập trang Quản lý nhân viên.');
+        if (! $actor || ! ($actor->isAdmin() || $actorRole === 'admin')) {
+            abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền thực hiện thao tác này.');
         }
 
+        return $actor;
+    }
+
+    /**
+     * Display Internal Staff Management List (Admin only).
+     */
+    public function staffIndex(Request $request): View
+    {
+        $this->ensureAdminActor($request);
+
         $staffRoles = [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT];
+        $operationalRoles = [UserRole::MODERATOR, UserRole::SUPPORT];
         $query = User::query()->whereIn('role', $staffRoles);
 
         if ($search = trim((string) $request->input('search', ''))) {
@@ -103,13 +114,10 @@ class UserManagementController extends Controller
         }
 
         $roleFilter = strtolower(trim((string) $request->input('role', '')));
-        $roleMap = [
-            'admin' => UserRole::ADMIN,
-            'moderator' => UserRole::MODERATOR,
-            'support' => UserRole::SUPPORT,
-        ];
-        if (isset($roleMap[$roleFilter])) {
-            $query->where('role', $roleMap[$roleFilter]);
+        if ($roleFilter === 'admin') {
+            $query->where('role', UserRole::ADMIN);
+        } elseif (in_array($roleFilter, ['operations', 'moderator', 'support'], true)) {
+            $query->whereIn('role', $operationalRoles);
         }
 
         $statusFilter = strtoupper(trim((string) $request->input('status', '')));
@@ -124,19 +132,179 @@ class UserManagementController extends Controller
         $stats = [
             'total' => User::whereIn('role', $staffRoles)->count(),
             'admins' => User::where('role', UserRole::ADMIN)->count(),
-            'moderators' => User::where('role', UserRole::MODERATOR)->count(),
-            'support' => User::where('role', UserRole::SUPPORT)->count(),
+            'operations' => User::whereIn('role', $operationalRoles)->count(),
             'active' => User::whereIn('role', $staffRoles)->where('status', UserStatus::ACTIVE)->count(),
             'suspended' => User::whereIn('role', $staffRoles)->where('status', UserStatus::SUSPENDED)->count(),
         ];
 
         $staffMembers = $query
-            ->orderByRaw("CASE WHEN role = 'admin' THEN 1 WHEN role = 'moderator' THEN 2 WHEN role = 'support' THEN 3 ELSE 4 END")
+            ->orderByRaw("CASE WHEN role = 'admin' THEN 1 ELSE 2 END")
             ->orderBy('id')
             ->paginate(15)
             ->withQueryString();
 
         return view('admin.staff.index', compact('staffMembers', 'stats'));
+    }
+
+    /**
+     * Display Internal Staff Detail Page (Admin only).
+     */
+    public function staffShow(Request $request, int $user): View
+    {
+        $this->ensureAdminActor($request);
+
+        $staffRoles = [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT];
+        $staffMember = User::whereIn('role', $staffRoles)->findOrFail($user);
+
+        $auditLogs = AuditLog::where('target_type', 'users')
+            ->where('target_id', $staffMember->id)
+            ->with(['actor'])
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+
+        return view('admin.staff.show', compact('staffMember', 'auditLogs'));
+    }
+
+    /**
+     * Update an internal staff account status (Admin only).
+     */
+    public function updateStaffStatus(Request $request, int $user): RedirectResponse
+    {
+        $actor = $this->ensureAdminActor($request);
+
+        $validated = $request->validate([
+            'status' => 'required|string|in:ACTIVE,SUSPENDED',
+            'reason' => 'required|string|min:5|max:1000',
+        ], [
+            'status.required' => 'Vui lòng chọn trạng thái tài khoản.',
+            'status.in' => 'Trạng thái tài khoản không hợp lệ.',
+            'reason.required' => 'Vui lòng nhập lý do (bắt buộc).',
+            'reason.min' => 'Lý do phải có ít nhất 5 ký tự.',
+        ]);
+
+        $staffRoles = [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT];
+        $targetUser = User::whereIn('role', $staffRoles)->findOrFail($user);
+        $previousStatus = $targetUser->status instanceof \BackedEnum
+            ? (string) $targetUser->status->value
+            : (string) $targetUser->status;
+        $reason = trim($validated['reason']);
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
+
+        try {
+            $this->userGovernanceService->updateAccountStatus(
+                $actor,
+                $targetUser,
+                $validated['status'],
+                $reason
+            );
+
+            $auditLogged = AuditLog::query()
+                ->where('id', '>', $latestAuditLogIdBefore)
+                ->where('target_id', $targetUser->id)
+                ->whereIn('target_type', ['users', 'user', User::class])
+                ->exists();
+
+            if (! $auditLogged) {
+                $isSuspended = $validated['status'] === 'SUSPENDED';
+
+                $this->auditLogService->record(
+                    actor: $actor,
+                    action: $isSuspended ? 'USER_SUSPENDED' : 'USER_ACTIVATED',
+                    targetType: 'users',
+                    targetId: $targetUser->id,
+                    reason: ($isSuspended ? 'Khóa tài khoản nhân viên ' : 'Mở khóa tài khoản nhân viên ') . "{$targetUser->display_name} ({$targetUser->email}): {$reason}",
+                    oldValues: [
+                        'status' => $previousStatus,
+                    ],
+                    newValues: [
+                        'status' => $validated['status'],
+                        'display_name' => $targetUser->display_name,
+                        'email' => $targetUser->email,
+                    ],
+                    ipAddress: $request->ip()
+                );
+            }
+
+            $actionText = ($validated['status'] === 'ACTIVE') ? 'kích hoạt lại' : 'tạm khóa';
+
+            return redirect()->route('admin.staff.show', $targetUser->id)
+                ->with('success', "Tài khoản nhân viên {$targetUser->display_name} đã được {$actionText} thành công.");
+        } catch (\Exception $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage())
+                ->withInput();
+        }
+    }
+
+    /**
+     * Update an internal staff account role between Admin and System Operations Staff (Admin only).
+     */
+    public function updateStaffRole(Request $request, int $user): RedirectResponse
+    {
+        $actor = $this->ensureAdminActor($request);
+
+        $validated = $request->validate([
+            'role' => 'required|string|in:admin,moderator,operations,support',
+            'reason' => 'required|string|min:5|max:1000',
+        ], [
+            'role.required' => 'Vui lòng chọn vai trò nội bộ.',
+            'role.in' => 'Vai trò nội bộ không hợp lệ.',
+            'reason.required' => 'Vui lòng nhập lý do thay đổi vai trò (bắt buộc).',
+            'reason.min' => 'Lý do phải có ít nhất 5 ký tự.',
+        ]);
+
+        $targetRole = $validated['role'] === 'admin' ? 'admin' : 'moderator';
+        $roleLabel = $targetRole === 'admin' ? 'Quản trị viên' : 'Nhân viên vận hành hệ thống';
+
+        $staffRoles = [UserRole::ADMIN, UserRole::MODERATOR, UserRole::SUPPORT];
+        $targetUser = User::whereIn('role', $staffRoles)->findOrFail($user);
+        $previousRole = $targetUser->role instanceof \BackedEnum
+            ? (string) $targetUser->role->value
+            : (string) $targetUser->role;
+        $reason = trim($validated['reason']);
+        $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
+
+        try {
+            $this->userGovernanceService->updateUserRole(
+                $actor,
+                $targetUser,
+                $targetRole,
+                $reason
+            );
+
+            $auditLogged = AuditLog::query()
+                ->where('id', '>', $latestAuditLogIdBefore)
+                ->where('target_id', $targetUser->id)
+                ->whereIn('target_type', ['users', 'user', User::class])
+                ->exists();
+
+            if (! $auditLogged) {
+                $this->auditLogService->record(
+                    actor: $actor,
+                    action: 'USER_ROLE_UPDATED',
+                    targetType: 'users',
+                    targetId: $targetUser->id,
+                    reason: "Đổi vai trò nhân viên {$targetUser->display_name} ({$targetUser->email}) từ {$previousRole} sang {$targetRole}: {$reason}",
+                    oldValues: [
+                        'role' => $previousRole,
+                    ],
+                    newValues: [
+                        'role' => $targetRole,
+                        'display_name' => $targetUser->display_name,
+                        'email' => $targetUser->email,
+                    ],
+                    ipAddress: $request->ip()
+                );
+            }
+
+            return redirect()->route('admin.staff.show', $targetUser->id)
+                ->with('success', "Vai trò của {$targetUser->display_name} đã được cập nhật thành {$roleLabel}.");
+        } catch (\Exception $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage())
+                ->withInput();
+        }
     }
 
     /**

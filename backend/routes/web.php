@@ -216,8 +216,22 @@ Route::prefix('admin')->name('admin.')->group(function () {
         // System Section — Strictly ADMIN only (403 for MODERATOR / SUPPORT)
         Route::middleware([EnsureAdminRole::class])->group(function () {
             // Internal Staff Management
-            Route::get('/staff', [UserManagementController::class, 'staffIndex'])
-                ->name('staff.index');
+            Route::prefix('staff')->name('staff.')->group(function () {
+                Route::get('/', [UserManagementController::class, 'staffIndex'])
+                    ->name('index');
+
+                Route::get('/{user}', [UserManagementController::class, 'staffShow'])
+                    ->whereNumber('user')
+                    ->name('show');
+
+                Route::patch('/{user}/status', [UserManagementController::class, 'updateStaffStatus'])
+                    ->whereNumber('user')
+                    ->name('status');
+
+                Route::patch('/{user}/role', [UserManagementController::class, 'updateStaffRole'])
+                    ->whereNumber('user')
+                    ->name('role');
+            });
 
             // P8-05: Platform Settings (Buyer Protection Fee & Timers) (A-ST-01)
             Route::prefix('settings')->name('settings.')->group(function () {

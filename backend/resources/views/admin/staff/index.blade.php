@@ -17,7 +17,7 @@
             </nav>
             <h1 class="text-2xl font-bold tracking-tight text-[#0F172A]">Quản lý nhân viên</h1>
             <p class="text-sm text-[#64748B] mt-1">
-                Danh sách tài khoản nhân sự nội bộ vận hành sàn izithrift (Quản trị viên, Kiểm duyệt viên và Nhân viên hỗ trợ).
+                Quản lý danh sách Quản trị viên và Nhân viên vận hành hệ thống izithrift.
             </p>
         </div>
 
@@ -26,7 +26,7 @@
             <svg class="w-4 h-4 text-[#64748B]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>
             </svg>
-            <span>Xem tất cả người dùng</span>
+            <span>Xem người dùng App</span>
         </a>
     </div>
 
@@ -43,13 +43,13 @@
             </div>
             <p class="mt-3 text-2xl font-bold text-[#0F172A] tabular-nums">{{ $stats['total'] ?? 0 }}</p>
             <p class="mt-1 text-xs text-[#64748B]">
-                {{ $stats['active'] ?? 0 }} hoạt động · {{ $stats['suspended'] ?? 0 }} tạm khóa
+                {{ $stats['active'] ?? 0 }} hoạt động &middot; {{ $stats['suspended'] ?? 0 }} tạm khóa
             </p>
         </div>
 
         <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 shadow-xs">
             <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-[#64748B]">Quản trị viên (Admin)</span>
+                <span class="text-xs font-semibold text-[#64748B]">Quản trị viên</span>
                 <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#065F46]">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
@@ -62,28 +62,28 @@
 
         <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 shadow-xs">
             <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-[#64748B]">Kiểm duyệt viên</span>
+                <span class="text-xs font-semibold text-[#64748B]">Nhân viên vận hành hệ thống</span>
                 <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
                     </svg>
                 </span>
             </div>
-            <p class="mt-3 text-2xl font-bold text-[#0F172A] tabular-nums">{{ $stats['moderators'] ?? 0 }}</p>
-            <p class="mt-1 text-xs text-[#64748B]">Kiểm duyệt bài đăng &amp; vận hành</p>
+            <p class="mt-3 text-2xl font-bold text-[#0F172A] tabular-nums">{{ $stats['operations'] ?? 0 }}</p>
+            <p class="mt-1 text-xs text-[#64748B]">Kiểm duyệt &amp; xử lý vận hành</p>
         </div>
 
         <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 shadow-xs">
             <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-[#64748B]">Nhân viên hỗ trợ</span>
-                <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                <span class="text-xs font-semibold text-[#64748B]">Đang hoạt động</span>
+                <span class="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#148F68]">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
                     </svg>
                 </span>
             </div>
-            <p class="mt-3 text-2xl font-bold text-[#0F172A] tabular-nums">{{ $stats['support'] ?? 0 }}</p>
-            <p class="mt-1 text-xs text-[#64748B]">Hỗ trợ khách hàng &amp; khiếu nại</p>
+            <p class="mt-3 text-2xl font-bold text-[#148F68] tabular-nums">{{ $stats['active'] ?? 0 }}</p>
+            <p class="mt-1 text-xs text-[#64748B]">{{ $stats['suspended'] ?? 0 }} tài khoản tạm khóa</p>
         </div>
     </div>
 
@@ -104,15 +104,18 @@
 
             <div class="md:col-span-3">
                 <label for="staff-role" class="block text-xs font-semibold text-[#475569] mb-1.5">Vai trò</label>
+                @php
+                    $selectedRoleFilter = strtolower(trim((string) request('role', '')));
+                    $isOperationsFilter = in_array($selectedRoleFilter, ['operations', 'moderator', 'support'], true);
+                @endphp
                 <select
                     id="staff-role"
                     name="role"
                     class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
                 >
                     <option value="">Tất cả vai trò nội bộ</option>
-                    <option value="admin" @selected(strtolower((string) request('role')) === 'admin')>Quản trị viên (Admin)</option>
-                    <option value="moderator" @selected(strtolower((string) request('role')) === 'moderator')>Kiểm duyệt viên (Moderator)</option>
-                    <option value="support" @selected(strtolower((string) request('role')) === 'support')>Nhân viên hỗ trợ (Support)</option>
+                    <option value="admin" @selected($selectedRoleFilter === 'admin')>Quản trị viên</option>
+                    <option value="operations" @selected($isOperationsFilter)>Nhân viên vận hành hệ thống</option>
                 </select>
             </div>
 
@@ -153,7 +156,7 @@
         <div class="px-6 py-4 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-3">
             <div>
                 <h2 class="text-sm font-bold text-[#0F172A]">Danh sách nhân viên nội bộ</h2>
-                <p class="text-xs text-[#64748B] mt-0.5">Hiển thị các tài khoản thuộc nhóm Quản trị viên, Kiểm duyệt viên và Hỗ trợ.</p>
+                <p class="text-xs text-[#64748B] mt-0.5">Hiển thị các tài khoản Quản trị viên và Nhân viên vận hành hệ thống.</p>
             </div>
             <span class="text-xs font-semibold text-[#475569] bg-white px-3 py-1 rounded-full border border-[#E2E8F0]">
                 {{ $staffMembers->total() }} tài khoản
@@ -183,24 +186,16 @@
                                 ? strtoupper((string) $member->status->value)
                                 : strtoupper((string) $member->status);
 
-                            $roleMeta = match ($roleVal) {
-                                'admin' => [
+                            $isMemberAdmin = $roleVal === 'admin';
+                            $roleMeta = $isMemberAdmin
+                                ? [
                                     'label' => 'Quản trị viên',
                                     'style' => 'background-color: #ECFDF5; color: #065F46; border-color: #A7F3D0;',
-                                ],
-                                'moderator' => [
-                                    'label' => 'Kiểm duyệt viên',
+                                ]
+                                : [
+                                    'label' => 'Nhân viên vận hành hệ thống',
                                     'style' => 'background-color: #EFF6FF; color: #1D4ED8; border-color: #BFDBFE;',
-                                ],
-                                'support' => [
-                                    'label' => 'Nhân viên hỗ trợ',
-                                    'style' => 'background-color: #FFFBEB; color: #B45309; border-color: #FDE68A;',
-                                ],
-                                default => [
-                                    'label' => strtoupper($roleVal),
-                                    'style' => 'background-color: #F8FAFC; color: #475569; border-color: #E2E8F0;',
-                                ],
-                            };
+                                ];
 
                             $isActive = $statusVal === 'ACTIVE';
                             $displayName = (string) ($member->display_name ?: $member->email);
@@ -248,7 +243,7 @@
                                 {{ $member->created_at?->format('d/m/Y H:i') ?? '—' }}
                             </td>
                             <td class="py-4 px-6 text-right whitespace-nowrap">
-                                <a href="{{ route('admin.users.show', $member->id) }}"
+                                <a href="{{ route('admin.staff.show', $member->id) }}"
                                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#148F68] bg-[#ECFDF5] hover:bg-[#D1FAE5] border border-[#A7F3D0] transition-colors">
                                     <span>Chi tiết</span>
                                     <span aria-hidden="true">&rarr;</span>
