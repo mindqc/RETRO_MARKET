@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,10 +16,25 @@ import '../models/product_summary_model.dart';
 import '../models/taxonomy_model.dart';
 import '../repositories/home_catalog_repository.dart';
 
+class _CachedSearchEntry {
+  final List<ProductSummaryModel> items;
+  final PaginationMeta? meta;
+  final DateTime cachedAt;
+
+  const _CachedSearchEntry({
+    required this.items,
+    required this.meta,
+    required this.cachedAt,
+  });
+}
+
 /// ViewModel managing Catalog Taxonomy, Multi-Filter Search & Pagination (M-DS-01, M-DS-02, M-DS-03)
 class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   final HomeCatalogRepository repository;
   final Ref ref;
+
+  static const Duration _cacheTtl = Duration(seconds: 60);
+  static const Duration _keywordDebounceDuration = Duration(milliseconds: 350);
 
   TaxonomyModel? _taxonomy;
   bool _isLoadingTaxonomy = false;
@@ -25,7 +42,14 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   ProductFilterQuery _currentQuery = const ProductFilterQuery();
   PaginationMeta? _paginationMeta;
   bool _isLoadingMore = false;
+  bool _isSwitchingQuery = false;
+  int _activeSearchToken = 0;
+  String? _inFlightCacheKey;
+  Timer? _keywordDebounceTimer;
   String? _filterValidationError;
+
+  final Map<String, List<ProductSummaryModel>> _resultCache = {};
+  final Map<String, _CachedSearchEntry> _resultCacheEntries = {};
 
   static const String recentKeywordsKey = 'recent_search_keywords';
   static const int maxRecentKeywords = 10;
@@ -37,7 +61,9 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   bool get isLoadingTaxonomy => _isLoadingTaxonomy;
   String? get taxonomyError => _taxonomyError;
   ProductFilterQuery get currentQuery => _currentQuery;
-  List<ProductSummaryModel> get products => state.data ?? [];
+  List<ProductSummaryModel> get products =>
+      _isSwitchingQuery ? const [] : (state.data ?? []);
+  bool get isLoadingResults => _isSwitchingQuery || state.isLoading;
   PaginationMeta? get paginationMeta => _paginationMeta;
   bool get isLoadingMore => _isLoadingMore;
   bool get hasMorePages =>
@@ -45,6 +71,67 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
       _paginationMeta!.currentPage < _paginationMeta!.lastPage;
   String? get filterValidationError => _filterValidationError;
   List<String> get recentKeywords => List.unmodifiable(_recentKeywords);
+
+  String _buildCacheKey(ProductFilterQuery query) {
+    final normalizedKeyword = (query.q ?? '').trim().toLowerCase();
+    return [
+      'cat=${query.categoryId ?? ''}',
+      'brand=${query.brandId ?? ''}',
+      'q=$normalizedKeyword',
+      'type=${query.listingType ?? ''}',
+      'cond=${query.condition ?? ''}',
+      'min=${query.minPrice ?? ''}',
+      'max=${query.maxPrice ?? ''}',
+      'sort=${query.sort ?? 'newest'}',
+    ].join('|');
+  }
+
+  _CachedSearchEntry? _getValidCacheEntry(String cacheKey) {
+    final entry = _resultCacheEntries[cacheKey];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.cachedAt) > _cacheTtl) {
+      _resultCacheEntries.remove(cacheKey);
+      _resultCache.remove(cacheKey);
+      return null;
+    }
+    return entry;
+  }
+
+  void _storeCacheEntry(
+    String cacheKey,
+    List<ProductSummaryModel> items,
+    PaginationMeta? meta,
+  ) {
+    final frozenItems = List<ProductSummaryModel>.unmodifiable(items);
+    _resultCache[cacheKey] = frozenItems;
+    _resultCacheEntries[cacheKey] = _CachedSearchEntry(
+      items: frozenItems,
+      meta: meta,
+      cachedAt: DateTime.now(),
+    );
+  }
+
+  /// Cancels any pending typing debounce timer immediately.
+  void cancelSearchDebounce() {
+    _keywordDebounceTimer?.cancel();
+    _keywordDebounceTimer = null;
+  }
+
+  /// Debounced search handler used ONLY while the user is actively typing in the search field.
+  void onKeywordChanged(
+    String rawKeyword, {
+    Duration delay = _keywordDebounceDuration,
+  }) {
+    cancelSearchDebounce();
+    _keywordDebounceTimer = Timer(delay, () {
+      if (isDisposed) return;
+      final trimmed = rawKeyword.trim();
+      final nextQuery = trimmed.isEmpty
+          ? _currentQuery.copyWith(clearQ: true)
+          : _currentQuery.copyWith(q: trimmed);
+      search(nextQuery);
+    });
+  }
 
   /// Loads recent search history from SharedPreferences
   Future<void> loadRecentKeywords() async {
@@ -99,11 +186,11 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
 
   /// Loads taxonomy directory (categories & brands)
   Future<void> loadTaxonomy({bool forceRefresh = false}) async {
+    // Reuse loaded taxonomy immediately unless explicitly requested to refresh.
+    if (_taxonomy != null && !forceRefresh) return;
+
     // Prevent duplicate requests while one is already running.
     if (_isLoadingTaxonomy) return;
-
-    // Reuse loaded taxonomy unless explicitly requested to refresh.
-    if (_taxonomy != null && !forceRefresh) return;
 
     _isLoadingTaxonomy = true;
     _taxonomyError = null;
@@ -124,7 +211,12 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
 
   /// Searches products with the provided filter query (M-DS-02, M-DS-03)
   /// Enforces client-side validation: minPrice <= maxPrice
-  Future<bool> search([ProductFilterQuery? newQuery]) async {
+  /// Immediately clears stale items when switching category/filters, serves valid 60s cache hits instantly.
+  Future<bool> search(
+    [ProductFilterQuery? newQuery, bool forceRefresh = false]
+  ) async {
+    cancelSearchDebounce();
+
     var queryToRun = (newQuery ?? _currentQuery).copyWith(page: 1);
     if (queryToRun.q != null && queryToRun.q!.trim().isEmpty) {
       queryToRun = queryToRun.copyWith(clearQ: true);
@@ -136,18 +228,70 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
       return false;
     }
 
+    final previousKey = _buildCacheKey(_currentQuery);
+    final nextKey = _buildCacheKey(queryToRun);
+    final queryChanged = previousKey != nextKey;
+
     _filterValidationError = null;
     _currentQuery = queryToRun;
 
+    // Serve immediately from 60s in-memory cache when not force-refreshing
+    if (!forceRefresh) {
+      final cached = _getValidCacheEntry(nextKey);
+      if (cached != null) {
+        _activeSearchToken++;
+        _inFlightCacheKey = null;
+        _isSwitchingQuery = false;
+        _isLoadingMore = false;
+        _paginationMeta = cached.meta;
+        if (cached.items.isEmpty) {
+          setEmpty('Không tìm thấy sản phẩm phù hợp với bộ lọc.');
+        } else {
+          setSuccess(List<ProductSummaryModel>.from(cached.items));
+        }
+        return true;
+      }
+
+      // Skip firing duplicate network call if the exact same query is already in flight
+      if (_inFlightCacheKey == nextKey && (_isSwitchingQuery || state.isLoading)) {
+        return true;
+      }
+    }
+
+    final int requestToken = ++_activeSearchToken;
+    _inFlightCacheKey = nextKey;
+
+    // Clear previous category/filter products immediately so stale items never flash
+    if (queryChanged || forceRefresh || (state.data?.isEmpty ?? true)) {
+      _isSwitchingQuery = true;
+      _paginationMeta = null;
+      _isLoadingMore = false;
+      notifyListeners();
+    }
+
     await runCatching(
       () async {
-        final paginated = await repository.searchProducts(_currentQuery);
+        final paginated = await repository.searchProducts(queryToRun);
+        if (requestToken != _activeSearchToken) {
+          return List<ProductSummaryModel>.from(state.data ?? const []);
+        }
+        _inFlightCacheKey = null;
+        _isSwitchingQuery = false;
         _paginationMeta = paginated.meta;
+        _storeCacheEntry(nextKey, paginated.items, paginated.meta);
         return paginated.items;
       },
       isEmpty: (list) => list.isEmpty,
       emptyMessage: 'Không tìm thấy sản phẩm phù hợp với bộ lọc.',
     );
+
+    if (requestToken == _activeSearchToken) {
+      _inFlightCacheKey = null;
+      if (_isSwitchingQuery) {
+        _isSwitchingQuery = false;
+        notifyListeners();
+      }
+    }
 
     return true;
   }
@@ -163,7 +307,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
     if (!queryToRun.isPriceRangeValid) return;
 
     if (!silent) {
-      await search(queryToRun);
+      await search(queryToRun, true);
       return;
     }
 
@@ -172,6 +316,7 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
       if (isDisposed) return;
       _currentQuery = queryToRun;
       _paginationMeta = paginated.meta;
+      _storeCacheEntry(_buildCacheKey(queryToRun), paginated.items, paginated.meta);
       if (paginated.items.isEmpty) {
         setEmpty('Không tìm thấy sản phẩm phù hợp với bộ lọc.');
       } else {
@@ -220,21 +365,24 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
 
   /// Synchronously clears any stale search keyword from the active query
   void clearKeyword() {
+    cancelSearchDebounce();
     if (_currentQuery.q == null) return;
     _currentQuery = _currentQuery.copyWith(clearQ: true);
     notifyListeners();
   }
 
-  /// Set category filter (clears stale search keyword & brand filter)
+  /// Set category filter immediately without debounce (clears stale search keyword & brand filter)
   Future<bool> setCategory(int? categoryId) {
+    cancelSearchDebounce();
     if (categoryId == null) {
       return search(_currentQuery.copyWith(clearCategory: true));
     }
     return search(ProductFilterQuery(categoryId: categoryId));
   }
 
-  /// Set brand filter (clears stale search keyword & category filter)
+  /// Set brand filter immediately without debounce (clears stale search keyword & category filter)
   Future<bool> setBrand(int? brandId) {
+    cancelSearchDebounce();
     if (brandId == null) {
       return search(_currentQuery.copyWith(clearBrand: true));
     }
@@ -243,13 +391,21 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
 
   /// Set sort option ('newest', 'price_asc', 'price_desc', 'popular')
   Future<bool> setSort(String sort) {
+    cancelSearchDebounce();
     return search(_currentQuery.copyWith(sort: sort));
   }
 
   /// Reset all filters while preserving search keyword
   Future<bool> resetFilters() {
+    cancelSearchDebounce();
     _filterValidationError = null;
     return search(_currentQuery.resetFilters());
+  }
+
+  @override
+  void dispose() {
+    cancelSearchDebounce();
+    super.dispose();
   }
 
   /// Optimistic toggle favorite for a product in search results
@@ -275,6 +431,10 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
       favoriteCount: nextCount,
     );
     setSuccess(updated);
+    final activeCacheKey = _buildCacheKey(_currentQuery);
+    if (_resultCacheEntries.containsKey(activeCacheKey)) {
+      _storeCacheEntry(activeCacheKey, updated, _paginationMeta);
+    }
 
     try {
       final result = await repository.toggleFavorite(productId);
@@ -290,6 +450,9 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
             favoriteCount: serverCount,
           );
           setSuccess(synced);
+          if (_resultCacheEntries.containsKey(activeCacheKey)) {
+            _storeCacheEntry(activeCacheKey, synced, _paginationMeta);
+          }
         }
       }
       return true;

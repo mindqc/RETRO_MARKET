@@ -56,15 +56,38 @@ class SellerProductController extends Controller
      */
     public function store(StoreProductRequest $request): JsonResponse
     {
+        $validated = $request->validated();
+        $imageFiles = $this->normalizeUploadedFiles($request->file('images', []));
         $labelImageFile = $request->file('label_image')
             ?? ($request->hasFile('label_image_url') ? $request->file('label_image_url') : null);
         $verificationImageFile = $request->file('verification_image')
             ?? ($request->hasFile('verification_image_url') ? $request->file('verification_image_url') : null);
 
+        if ($this->isSubmittingForPendingReview($request, $validated)) {
+            $hasProductImages = ! empty($imageFiles)
+                || $this->hasNonEmptyStringList($validated['image_urls'] ?? $request->input('image_urls'))
+                || $this->hasNonEmptyStringList($validated['images'] ?? null);
+            $hasLabelImage = $labelImageFile !== null
+                || $this->hasNonEmptyString($validated['label_image_url'] ?? $request->input('label_image_url'));
+            $hasVerificationImage = $verificationImageFile !== null
+                || $this->hasNonEmptyString($validated['verification_image_url'] ?? $request->input('verification_image_url'));
+            $isAuthenticityCommitted = filter_var(
+                $validated['authenticity_committed'] ?? $request->input('authenticity_committed', false),
+                FILTER_VALIDATE_BOOLEAN
+            );
+
+            if (! $hasProductImages || ! $hasLabelImage || ! $hasVerificationImage || ! $isAuthenticityCommitted) {
+                return ApiResponse::error(
+                    'Vui lòng tải lên đầy đủ ảnh xác thực, ảnh định danh và xác nhận cam kết hàng thật trước khi gửi kiểm duyệt.',
+                    422
+                );
+            }
+        }
+
         $product = $this->sellerProductService->createListing(
             $request->user(),
-            $request->validated(),
-            $request->file('images', []),
+            $validated,
+            $imageFiles,
             $labelImageFile,
             $verificationImageFile
         );
@@ -80,13 +103,58 @@ class SellerProductController extends Controller
      */
     public function update(UpdateProductRequest $request, int $id): JsonResponse
     {
-        $product = Product::findOrFail($id);
+        $product = Product::with('images')->findOrFail($id);
+        $validated = $request->validated();
+        $imageFiles = $this->normalizeUploadedFiles($request->file('images', []));
+        $labelImageFile = $request->file('label_image')
+            ?? ($request->hasFile('label_image_url') ? $request->file('label_image_url') : null);
+        $verificationImageFile = $request->file('verification_image')
+            ?? ($request->hasFile('verification_image_url') ? $request->file('verification_image_url') : null);
+
+        if ($labelImageFile !== null) {
+            $storedPath = $labelImageFile->store('products/verification', 'public');
+            $validated['label_image_url'] = '/storage/' . ltrim($storedPath, '/');
+        }
+        if ($verificationImageFile !== null) {
+            $storedPath = $verificationImageFile->store('products/verification', 'public');
+            $validated['verification_image_url'] = '/storage/' . ltrim($storedPath, '/');
+        }
+
+        if ($this->isSubmittingForPendingReview($request, $validated, $product)) {
+            $hasProductImages = ! empty($imageFiles)
+                || $this->hasNonEmptyStringList($validated['image_urls'] ?? $request->input('image_urls'))
+                || $product->images->isNotEmpty();
+
+            $incomingLabelUrl = $validated['label_image_url'] ?? $request->input('label_image_url');
+            $hasLabelImage = $labelImageFile !== null
+                || $this->hasNonEmptyString($incomingLabelUrl)
+                || (! array_key_exists('label_image_url', $validated) && $this->hasNonEmptyString($product->label_image_url));
+
+            $incomingVerificationUrl = $validated['verification_image_url'] ?? $request->input('verification_image_url');
+            $hasVerificationImage = $verificationImageFile !== null
+                || $this->hasNonEmptyString($incomingVerificationUrl)
+                || (! array_key_exists('verification_image_url', $validated) && $this->hasNonEmptyString($product->verification_image_url));
+
+            $rawCommitted = array_key_exists('authenticity_committed', $validated)
+                ? $validated['authenticity_committed']
+                : ($request->has('authenticity_committed')
+                    ? $request->input('authenticity_committed')
+                    : $product->authenticity_committed);
+            $isAuthenticityCommitted = filter_var($rawCommitted, FILTER_VALIDATE_BOOLEAN);
+
+            if (! $hasProductImages || ! $hasLabelImage || ! $hasVerificationImage || ! $isAuthenticityCommitted) {
+                return ApiResponse::error(
+                    'Vui lòng tải lên đầy đủ ảnh xác thực, ảnh định danh và xác nhận cam kết hàng thật trước khi gửi kiểm duyệt.',
+                    422
+                );
+            }
+        }
 
         $updatedProduct = $this->sellerProductService->updateOrResubmitListing(
             $request->user(),
             $product,
-            $request->validated(),
-            $request->file('images', [])
+            $validated,
+            $imageFiles
         );
 
         return ApiResponse::success(
@@ -131,5 +199,88 @@ class SellerProductController extends Controller
             new ProductDetailResource($updated),
             'Cập nhật sản phẩm thành công.'
         );
+    }
+
+    /**
+     * Determine whether the create/update request will submit the listing into PENDING moderation.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    protected function isSubmittingForPendingReview(
+        Request $request,
+        array $validated,
+        ?Product $existingProduct = null
+    ): bool {
+        $saveAsDraft = filter_var(
+            $validated['save_as_draft'] ?? $request->input('save_as_draft', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        if ($saveAsDraft) {
+            return false;
+        }
+
+        $requestedStatus = strtoupper(trim((string) ($validated['status'] ?? $request->input('status', ''))));
+        if ($requestedStatus === 'DRAFT' || $requestedStatus === 'HIDDEN' || $requestedStatus === 'ARCHIVED') {
+            return false;
+        }
+
+        if (in_array($requestedStatus, ['PENDING', 'PENDING_REVIEW'], true)) {
+            return true;
+        }
+
+        if ($existingProduct === null) {
+            // New listings default to PENDING moderation unless explicitly saved as DRAFT
+            return $requestedStatus === '';
+        }
+
+        $resubmit = filter_var(
+            $validated['resubmit'] ?? $request->input('resubmit', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+        if ($resubmit) {
+            return true;
+        }
+
+        $currentStatus = $existingProduct->status instanceof \BackedEnum
+            ? strtoupper((string) $existingProduct->status->value)
+            : strtoupper((string) $existingProduct->status);
+
+        return in_array($currentStatus, ['PENDING', 'PENDING_REVIEW', 'REJECTED'], true);
+    }
+
+    /**
+     * @return array<int, mixed>
+     */
+    protected function normalizeUploadedFiles(mixed $files): array
+    {
+        if ($files === null) {
+            return [];
+        }
+
+        if (is_array($files)) {
+            return array_values(array_filter($files, static fn ($file): bool => $file !== null));
+        }
+
+        return [$files];
+    }
+
+    protected function hasNonEmptyString(mixed $value): bool
+    {
+        return is_string($value) && trim($value) !== '';
+    }
+
+    protected function hasNonEmptyStringList(mixed $value): bool
+    {
+        if (! is_array($value)) {
+            return false;
+        }
+
+        foreach ($value as $item) {
+            if ($this->hasNonEmptyString($item)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

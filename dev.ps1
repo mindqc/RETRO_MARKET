@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Khởi động nhanh môi trường phát triển cục bộ cho Retro Market (izithrift):
     Docker (PostgreSQL, Redis, Mailpit) + Laravel API (8000) + Flutter Web (3001).
@@ -12,13 +12,18 @@
 .PARAMETER WebServer
     Chạy Flutter bằng `-d web-server` thay vì tự mở cửa sổ Chrome mới (`-d chrome`).
 
+.PARAMETER Release
+    Chạy Flutter Web ở chế độ Demo (Release) với cờ `--release` để tăng tốc độ trình diễn.
+
 .EXAMPLE
     .\dev.ps1
+    .\dev.ps1 -Release
     .\dev.ps1 -Pull
     .\dev.ps1 -WebServer
 #>
 
 param(
+    [switch]$Release,
     [switch]$Pull,
     [switch]$WebServer
 )
@@ -113,7 +118,16 @@ try {
     Pop-Location
 }
 
-# 5. Khởi động Laravel API Server (cổng 8000) trong cửa sổ PowerShell riêng
+# 5. Xóa sạch cache Laravel và khởi động Laravel API Server (cổng 8000) trong cửa sổ PowerShell riêng
+Write-Step "Xóa cache Laravel (php artisan optimize:clear)..."
+Push-Location $BackendDir
+try {
+    php artisan optimize:clear
+    Write-Ok "Đã xóa sạch cache route/view/config của Laravel."
+} finally {
+    Pop-Location
+}
+
 Write-Step "Kiểm tra Laravel API Server (http://127.0.0.1:8000)..."
 if (Test-PortInUse -Port 8000) {
     Write-Warn "Cổng 8000 đang có tiến trình chạy sẵn. Bỏ qua bước mở Laravel mới."
@@ -125,18 +139,25 @@ if (Test-PortInUse -Port 8000) {
 }
 
 # 6. Khởi động Flutter Web (cổng 3001) trong cửa sổ PowerShell riêng
-Write-Step "Kiểm tra Flutter Web (http://localhost:3001)..."
+$FlutterModeLabel = if ($Release) { "Demo (Release)" } else { "Debug (Hot Reload / Hot Restart)" }
+Write-Step "Kiểm tra Flutter Web (http://localhost:3001) - Chế độ: $FlutterModeLabel..."
 if (Test-PortInUse -Port 3001) {
     Write-Warn "Cổng 3001 đang có tiến trình chạy sẵn. Bỏ qua bước mở Flutter mới."
 } else {
     $TargetDevice = if ($WebServer) { "web-server" } else { "chrome" }
-    $FlutterCmd = "Set-Location -LiteralPath '$MobileDir'; Write-Host '=== FLUTTER WEB (localhost:3001) - Nhấn R (viết hoa) để Hot Restart ===' -ForegroundColor Cyan; flutter run -d $TargetDevice --web-port 3001"
+    if ($Release) {
+        Write-Host "[INFO] Đang khởi động Flutter Web ở chế độ Demo (Release)..." -ForegroundColor Yellow
+        $FlutterCmd = "Set-Location -LiteralPath '$MobileDir'; Write-Host '=== FLUTTER WEB (localhost:3001) - CHẾ ĐỘ DEMO (RELEASE) ===' -ForegroundColor Yellow; flutter run -d $TargetDevice --web-port 3001 --release"
+    } else {
+        $FlutterCmd = "Set-Location -LiteralPath '$MobileDir'; Write-Host '=== FLUTTER WEB (localhost:3001) - Nhấn R (viết hoa) để Hot Restart ===' -ForegroundColor Cyan; flutter run -d $TargetDevice --web-port 3001"
+    }
     Start-Process powershell -ArgumentList "-NoExit", "-Command", $FlutterCmd
-    Write-Ok "Đã mở cửa sổ Flutter Web trên cổng 3001 (device: $TargetDevice)."
+    Write-Ok "Đã mở cửa sổ Flutter Web trên cổng 3001 (device: $TargetDevice, chế độ: $FlutterModeLabel)."
 }
 
 Write-Host "`n==================================================" -ForegroundColor Green
 Write-Host "  HOÀN TẤT KHỞI ĐỘNG MÔI TRƯỜNG DEV!" -ForegroundColor Green
+Write-Host "  - Chế độ App  : $FlutterModeLabel" -ForegroundColor White
 Write-Host "  - Laravel API : http://127.0.0.1:8000/api/v1/home" -ForegroundColor White
 Write-Host "  - Admin Web   : http://127.0.0.1:8000/admin" -ForegroundColor White
 Write-Host "  - Flutter Web : http://localhost:3001" -ForegroundColor White

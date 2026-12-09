@@ -49,6 +49,28 @@ class DeveloperToolsController extends Controller
         'role_has_permissions',
     ];
 
+    /**
+     * Curated close-up clothing tag / craftsmanship detail photos for label_image_url.
+     *
+     * @var array<int, string>
+     */
+    private const SAMPLE_LABEL_IMAGES = [
+        'https://images.unsplash.com/photo-1558769132-cb1aea458c5e?auto=format&fit=crop&w=900&q=80',
+        'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&q=80',
+        'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=900&q=80',
+    ];
+
+    /**
+     * Curated real-world verification proof photos for verification_image_url.
+     *
+     * @var array<int, string>
+     */
+    private const SAMPLE_VERIFICATION_IMAGES = [
+        'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=900&q=80',
+        'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=900&q=80',
+        'https://images.unsplash.com/photo-1512436991641-6745cdb1723f?auto=format&fit=crop&w=900&q=80',
+    ];
+
     public function __construct(
         protected SystemDevToolsService $devToolsService,
         protected PlatformConfigService $configService
@@ -229,26 +251,41 @@ class DeveloperToolsController extends Controller
                         'title' => 'Áo khoác Denim Levi\'s Vintage 90s Wash Nhẹ',
                         'price' => 580000,
                         'condition' => 'LIKE_NEW',
-                        'status' => 'ACTIVE',
+                        'status' => 'APPROVED',
                         'defect_info' => 'Bạc màu tự nhiên nhẹ ở cổ tay, cúc đồng nguyên bản còn rất đẹp.',
+                        'image_url' => 'https://images.unsplash.com/photo-1576995853123-5a10305d93c0?auto=format&fit=crop&w=900&q=80',
+                        'label_image_url' => self::SAMPLE_LABEL_IMAGES[0],
+                        'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[0],
+                        'authenticity_committed' => true,
                     ],
                     [
                         'title' => 'Túi đeo chéo Da Thật Retro Khóa Đồng Cổ',
                         'price' => 750000,
                         'condition' => 'GOOD',
-                        'status' => 'ACTIVE',
+                        'status' => 'APPROVED',
                         'defect_info' => 'Có vết xước mảnh 1cm ở mặt đáy túi, lớp lót bên trong sạch sẽ.',
+                        'image_url' => 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?auto=format&fit=crop&w=900&q=80',
+                        'label_image_url' => self::SAMPLE_LABEL_IMAGES[1],
+                        'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[1],
+                        'authenticity_committed' => true,
                     ],
                     [
                         'title' => 'Áo len Cardigan Giáng Sinh Họa Tiết Bắc Âu',
                         'price' => 390000,
                         'condition' => 'LIKE_NEW',
-                        'status' => 'PENDING_REVIEW',
+                        'status' => 'PENDING',
                         'defect_info' => 'Không xù lông, không rách, khuy gỗ còn đủ nguyên vẹn.',
+                        'image_url' => 'https://images.unsplash.com/photo-1620799140408-edc6dcb6d633?auto=format&fit=crop&w=900&q=80',
+                        'label_image_url' => self::SAMPLE_LABEL_IMAGES[2],
+                        'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[2],
+                        'authenticity_committed' => true,
                     ],
                 ]);
                 $seedMessage = "đã khởi tạo lại {$createdCount} sản phẩm mẫu App";
             }
+
+            // Guarantee every seeded product (especially PENDING ones) has complete verification records
+            $this->ensureSeededProductsHaveVerificationData();
 
             $this->recordDevToolsAudit(
                 $request,
@@ -566,22 +603,34 @@ class DeveloperToolsController extends Controller
                     'title' => 'Áo khoác Bomber Da Lộn Vintage Thập Niên 90',
                     'price' => 620000,
                     'condition' => 'LIKE_NEW',
-                    'status' => 'PENDING_REVIEW',
+                    'status' => 'PENDING',
                     'defect_info' => 'Sờn nhẹ phần bo tay áo, khóa kéo kim loại hoạt động trơn tru.',
+                    'image_url' => 'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=900&q=80',
+                    'label_image_url' => self::SAMPLE_LABEL_IMAGES[0],
+                    'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[0],
+                    'authenticity_committed' => true,
                 ],
                 [
                     'title' => 'Máy ảnh Film Compact Olympus Retro Đời Cổ',
                     'price' => 1450000,
                     'condition' => 'GOOD',
-                    'status' => 'PENDING_REVIEW',
+                    'status' => 'PENDING',
                     'defect_info' => 'Thân máy có vài vết xước dăm theo thời gian, ống kính sạch không mốc.',
+                    'image_url' => 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?auto=format&fit=crop&w=900&q=80',
+                    'label_image_url' => self::SAMPLE_LABEL_IMAGES[1],
+                    'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[1],
+                    'authenticity_committed' => true,
                 ],
                 [
                     'title' => 'Áo sơ mi Flannel Kẻ Caro Đỏ Rượu Ấm Áp',
                     'price' => 290000,
                     'condition' => 'LIKE_NEW',
-                    'status' => 'PENDING_REVIEW',
+                    'status' => 'PENDING',
                     'defect_info' => 'Vải cotton dày dặn, không bung chỉ, màu sắc còn rất tươi.',
+                    'image_url' => 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=80',
+                    'label_image_url' => self::SAMPLE_LABEL_IMAGES[2],
+                    'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[2],
+                    'authenticity_committed' => true,
                 ],
             ];
 
@@ -607,7 +656,7 @@ class DeveloperToolsController extends Controller
             );
 
             return redirect()->route('admin.dev_tools.index')
-                ->with('success', "Đã tạo thêm {$createdCount} sản phẩm mẫu ở trạng thái PENDING_REVIEW để kiểm duyệt.");
+                ->with('success', "Đã tạo thêm {$createdCount} sản phẩm mẫu ở trạng thái PENDING kèm đầy đủ hồ sơ xác thực để kiểm duyệt.");
         } catch (\Throwable $e) {
             return redirect()->route('admin.dev_tools.index')
                 ->with('error', 'Không thể tạo sản phẩm mẫu chờ duyệt: ' . $e->getMessage());
@@ -662,12 +711,18 @@ class DeveloperToolsController extends Controller
         $created = 0;
         $now = now();
 
-        foreach ($items as $item) {
+        foreach ($items as $index => $item) {
             $title = (string) $item['title'];
             $slug = Str::slug($title) . '-' . Str::lower(Str::random(6));
-            $sampleImage = 'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=800&q=80';
+            $sampleImage = (string) ($item['image_url'] ?? 'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=900&q=80');
+            $labelImage = (string) ($item['label_image_url'] ?? self::SAMPLE_LABEL_IMAGES[$index % count(self::SAMPLE_LABEL_IMAGES)]);
+            $verificationImage = (string) ($item['verification_image_url'] ?? self::SAMPLE_VERIFICATION_IMAGES[$index % count(self::SAMPLE_VERIFICATION_IMAGES)]);
+            $authenticityCommitted = array_key_exists('authenticity_committed', $item)
+                ? (bool) $item['authenticity_committed']
+                : true;
 
             $candidate = [
+                'product_code' => 'PRD-' . $now->format('Y') . '-' . strtoupper(Str::random(8)),
                 'seller_id' => $sellerId,
                 'user_id' => $sellerId,
                 'category_id' => $categoryId,
@@ -685,12 +740,12 @@ class DeveloperToolsController extends Controller
                 'defect_info' => $item['defect_info'],
                 'status' => $item['status'],
                 'location' => 'Quận 1, TP. Hồ Chí Minh',
-                'shipping_note' => 'Giao hàng toàn quốc • Cho kiểm tra trước khi nhận',
-                'label_image_url' => $sampleImage,
-                'verification_image_url' => $sampleImage,
+                'shipping_note' => 'SPX Express',
+                'label_image_url' => $labelImage,
+                'verification_image_url' => $verificationImage,
                 'primary_image_url' => $sampleImage,
                 'image_url' => $sampleImage,
-                'authenticity_committed' => true,
+                'authenticity_committed' => $authenticityCommitted,
                 'submitted_at' => $now,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -719,6 +774,72 @@ class DeveloperToolsController extends Controller
         }
 
         return $created;
+    }
+
+    /**
+     * Backfill label_image_url, verification_image_url, and authenticity_committed on seeded products.
+     */
+    protected function ensureSeededProductsHaveVerificationData(): void
+    {
+        if (!Schema::hasTable('products')) {
+            return;
+        }
+
+        $columns = array_flip(Schema::getColumnListing('products'));
+        $hasLabel = isset($columns['label_image_url']);
+        $hasVerification = isset($columns['verification_image_url']);
+        $hasCommitted = isset($columns['authenticity_committed']);
+
+        if (!$hasLabel && !$hasVerification && !$hasCommitted) {
+            return;
+        }
+
+        $selectColumns = ['id'];
+        if ($hasLabel) {
+            $selectColumns[] = 'label_image_url';
+        }
+        if ($hasVerification) {
+            $selectColumns[] = 'verification_image_url';
+        }
+        if ($hasCommitted) {
+            $selectColumns[] = 'authenticity_committed';
+        }
+
+        $products = DB::table('products')
+            ->where(function ($query) use ($hasLabel, $hasVerification, $hasCommitted): void {
+                if ($hasLabel) {
+                    $query->orWhereNull('label_image_url')->orWhere('label_image_url', '');
+                }
+                if ($hasVerification) {
+                    $query->orWhereNull('verification_image_url')->orWhere('verification_image_url', '');
+                }
+                if ($hasCommitted) {
+                    $query->orWhereNull('authenticity_committed')->orWhere('authenticity_committed', false);
+                }
+            })
+            ->orderBy('id')
+            ->get($selectColumns);
+
+        $now = now();
+        foreach ($products as $index => $product) {
+            $update = [];
+            if ($hasLabel && trim((string) ($product->label_image_url ?? '')) === '') {
+                $update['label_image_url'] = self::SAMPLE_LABEL_IMAGES[$index % count(self::SAMPLE_LABEL_IMAGES)];
+            }
+            if ($hasVerification && trim((string) ($product->verification_image_url ?? '')) === '') {
+                $update['verification_image_url'] = self::SAMPLE_VERIFICATION_IMAGES[$index % count(self::SAMPLE_VERIFICATION_IMAGES)];
+            }
+            if ($hasCommitted && !filter_var($product->authenticity_committed ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                $update['authenticity_committed'] = true;
+            }
+
+            if (!empty($update)) {
+                if (isset($columns['updated_at'])) {
+                    $update['updated_at'] = $now;
+                }
+                DB::table('products')->where('id', $product->id)->update($update);
+            }
+        }
     }
 
     /**

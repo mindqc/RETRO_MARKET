@@ -177,7 +177,9 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
       if (!mounted) return;
       final searchVM = ref.read(catalogSearchViewModelProvider);
       searchVM.loadRecentKeywords();
-      searchVM.loadTaxonomy();
+      if (searchVM.taxonomy == null) {
+        searchVM.loadTaxonomy();
+      }
       _applyInitialNavigationQuery(searchVM);
     });
   }
@@ -458,7 +460,7 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
                     searchVM: searchVM,
                     currentQuery: currentQuery,
                     products: products,
-                    isLoading: state.isLoading,
+                    isLoading: searchVM.isLoadingResults,
                     isError: state.isError,
                     isEmpty: state.isEmpty,
                     errorMessage: state.errorMessage,
@@ -545,7 +547,23 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
             autofocus: widget.autoFocusSearch,
             textInputAction: TextInputAction.search,
             onSubmitted: (value) => _submitSearchKeyword(searchVM, value),
-            onChanged: (_) => setState(() {}),
+            onChanged: (value) {
+              final trimmed = value.trim();
+              setState(() {
+                if (trimmed.isNotEmpty) {
+                  _hasSubmittedSearch = true;
+                } else if (widget.autoFocusSearch) {
+                  _hasSubmittedSearch = false;
+                }
+              });
+              if (trimmed.isNotEmpty) {
+                searchVM.onKeywordChanged(trimmed);
+              } else if (!widget.autoFocusSearch) {
+                searchVM.onKeywordChanged('');
+              } else {
+                searchVM.cancelSearchDebounce();
+              }
+            },
             style: AppTypography.bodyMedium.copyWith(fontSize: 13.5),
             decoration: InputDecoration(
               hintText: 'Tìm kiếm sản phẩm, thương hiệu...',
@@ -566,6 +584,7 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
                         color: AppColors.textMuted,
                       ),
                       onPressed: () {
+                        searchVM.cancelSearchDebounce();
                         _searchController.clear();
                         setState(() {
                           _hasSubmittedSearch = !widget.autoFocusSearch;
@@ -922,14 +941,12 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     required String? errorMessage,
   }) {
     if (isLoading && products.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppColors.ctaTerracotta),
-      );
+      return _buildLoadingSkeletonGrid();
     }
     if (isError && products.isEmpty) {
       return RetroErrorRetryView(
         errorMessage: errorMessage ?? 'Đã xảy ra sự cố tải sản phẩm.',
-        onRetry: () => searchVM.search(),
+        onRetry: () => searchVM.search(null, true),
       );
     }
     if (isEmpty || products.isEmpty) {
@@ -997,6 +1014,102 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     );
   }
 
+  Widget _buildLoadingSkeletonGrid() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final crossAxisCount = constraints.maxWidth >= 1100
+            ? 4
+            : constraints.maxWidth >= 680
+                ? 3
+                : 2;
+        final cardAspectRatio = crossAxisCount == 4
+            ? 0.72
+            : crossAxisCount == 3
+                ? 0.72
+                : 0.70;
+
+        return GridView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+          itemCount: crossAxisCount * 3,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            childAspectRatio: cardAspectRatio,
+            crossAxisSpacing: DesignTokens.spaceMd,
+            mainAxisSpacing: DesignTokens.spaceMd,
+          ),
+          itemBuilder: (context, index) {
+            return Container(
+              decoration: BoxDecoration(
+                color: AppColors.surfaceCard,
+                borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+                border: Border.all(color: AppColors.borderWarm),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: Container(
+                      color: AppColors.surfaceSection,
+                      child: const Center(
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.borderWarm,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            height: 11,
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceSection,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                          Container(
+                            height: 11,
+                            width: 90,
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceSection,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                          Container(
+                            height: 14,
+                            width: 76,
+                            decoration: BoxDecoration(
+                              color: AppColors.creamBadgeSoft,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildProductGrid(
     BuildContext context,
     CatalogSearchViewModel searchVM,
@@ -1016,7 +1129,7 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
                 : 0.70;
 
         return RefreshIndicator(
-          onRefresh: () => searchVM.search(),
+          onRefresh: () => searchVM.search(null, true),
           color: AppColors.ctaTerracotta,
           child: GridView.builder(
             controller: _scrollController,
