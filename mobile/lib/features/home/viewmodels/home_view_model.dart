@@ -390,14 +390,18 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     final sellers = <FeaturedSellerModel>[];
     bySellerId.forEach((sellerId, sellerProducts) {
       final sample = sellerProducts.first;
+      final resolvedShopName =
+          (sample.displaySellerName?.trim().isNotEmpty == true)
+              ? sample.displaySellerName!.trim()
+              : 'Cửa hàng Vintage';
       sellers.add(
         FeaturedSellerModel(
           id: sellerId,
           userId: sellerId,
-          shopName: sample.displaySellerName,
+          shopName: resolvedShopName,
           shopSlug: sample.sellerShopSlug ?? '',
           avatarUrl: sample.sellerAvatarUrl,
-          region: sample.location,
+          region: 'TP.HCM',
           activeProductsCount: sellerProducts.length,
           featuredProducts: sellerProducts.take(3).toList(),
         ),
