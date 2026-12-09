@@ -125,7 +125,10 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   /// Searches products with the provided filter query (M-DS-02, M-DS-03)
   /// Enforces client-side validation: minPrice <= maxPrice
   Future<bool> search([ProductFilterQuery? newQuery]) async {
-    final queryToRun = (newQuery ?? _currentQuery).copyWith(page: 1);
+    var queryToRun = (newQuery ?? _currentQuery).copyWith(page: 1);
+    if (queryToRun.q != null && queryToRun.q!.trim().isEmpty) {
+      queryToRun = queryToRun.copyWith(clearQ: true);
+    }
 
     if (!queryToRun.isPriceRangeValid) {
       _filterValidationError = 'Giá tối thiểu không được lớn hơn giá tối đa';
@@ -215,20 +218,27 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
     return search(_currentQuery.copyWith(clearQ: true));
   }
 
-  /// Set category filter
+  /// Synchronously clears any stale search keyword from the active query
+  void clearKeyword() {
+    if (_currentQuery.q == null) return;
+    _currentQuery = _currentQuery.copyWith(clearQ: true);
+    notifyListeners();
+  }
+
+  /// Set category filter (clears stale search keyword & brand filter)
   Future<bool> setCategory(int? categoryId) {
     if (categoryId == null) {
       return search(_currentQuery.copyWith(clearCategory: true));
     }
-    return search(_currentQuery.copyWith(categoryId: categoryId));
+    return search(ProductFilterQuery(categoryId: categoryId));
   }
 
-  /// Set brand filter
+  /// Set brand filter (clears stale search keyword & category filter)
   Future<bool> setBrand(int? brandId) {
     if (brandId == null) {
       return search(_currentQuery.copyWith(clearBrand: true));
     }
-    return search(_currentQuery.copyWith(brandId: brandId));
+    return search(ProductFilterQuery(brandId: brandId));
   }
 
   /// Set sort option ('newest', 'price_asc', 'price_desc', 'popular')

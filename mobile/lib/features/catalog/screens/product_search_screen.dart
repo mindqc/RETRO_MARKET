@@ -85,13 +85,91 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
   bool get _isFilteredMode =>
       widget.displayMode == ProductCatalogDisplayMode.filtered;
 
+  bool _isCategoryOrBrandWithoutKeyword(ProductFilterQuery? query) {
+    if (query == null) return false;
+    final hasFacet = query.categoryId != null || query.brandId != null;
+    final hasKeyword = (widget.initialKeyword?.trim().isNotEmpty ?? false) ||
+        (query.q?.trim().isNotEmpty ?? false);
+    return hasFacet && !hasKeyword;
+  }
+
+  void _applyInitialNavigationQuery(CatalogSearchViewModel searchVM) {
+    if (_isBrowseMode) {
+      final browseQuery = widget.initialQuery ??
+          ProductFilterQuery(sort: widget.initialSort ?? 'newest');
+      if (_isCategoryOrBrandWithoutKeyword(browseQuery)) {
+        _searchController.clear();
+        searchVM.clearKeyword();
+        searchVM.search(browseQuery.copyWith(clearQ: true));
+      } else {
+        searchVM.search(browseQuery);
+      }
+      return;
+    }
+
+    if (_isFilteredMode) {
+      final filteredQuery = widget.initialQuery ??
+          ProductFilterQuery(sort: widget.initialSort ?? 'newest');
+      if (_isCategoryOrBrandWithoutKeyword(filteredQuery)) {
+        _searchController.clear();
+        searchVM.clearKeyword();
+        searchVM.search(filteredQuery.copyWith(clearQ: true));
+      } else {
+        searchVM.search(filteredQuery);
+      }
+      return;
+    }
+
+    // Dedicated Search mode
+    if (widget.initialKeyword != null &&
+        widget.initialKeyword!.trim().isNotEmpty) {
+      final kw = widget.initialKeyword!.trim();
+      _searchController.text = kw;
+      _hasSubmittedSearch = true;
+      searchVM.setKeyword(kw);
+    } else if (widget.initialQuery != null) {
+      final query = widget.initialQuery!;
+      if (_isCategoryOrBrandWithoutKeyword(query)) {
+        _searchController.clear();
+        searchVM.clearKeyword();
+        _hasSubmittedSearch = true;
+        searchVM.search(query.copyWith(clearQ: true));
+      } else {
+        final qText = query.q?.trim() ?? '';
+        _searchController.text = qText;
+        _hasSubmittedSearch = true;
+        searchVM.search(qText.isEmpty ? query.copyWith(clearQ: true) : query);
+      }
+    } else if (widget.autoFocusSearch) {
+      // Fresh dedicated search entry from Home search bar:
+      // Focus keyboard immediately & prioritize keyword suggestions.
+      _searchController.clear();
+      _searchFocusNode.requestFocus();
+    } else {
+      // Legacy / pre-populated search navigation (e.g. category/brand tile tap).
+      final existingQ = searchVM.currentQuery.q?.trim() ?? '';
+      if (existingQ.isEmpty) {
+        _searchController.clear();
+      } else if (_searchController.text != existingQ) {
+        _searchController.text = existingQ;
+      }
+      if (searchVM.products.isEmpty && !searchVM.state.isLoading) {
+        searchVM.search();
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     final initialText = widget.initialKeyword?.trim() ??
         widget.initialQuery?.q?.trim() ??
         '';
-    _searchController = TextEditingController(text: initialText);
+    _searchController = TextEditingController(
+      text: _isCategoryOrBrandWithoutKeyword(widget.initialQuery)
+          ? ''
+          : initialText,
+    );
     _hasSubmittedSearch = !widget.autoFocusSearch || initialText.isNotEmpty;
     _scrollController.addListener(_onScroll);
 
@@ -100,46 +178,24 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
       final searchVM = ref.read(catalogSearchViewModelProvider);
       searchVM.loadRecentKeywords();
       searchVM.loadTaxonomy();
-
-      if (_isBrowseMode) {
-        final browseQuery = widget.initialQuery ??
-            ProductFilterQuery(sort: widget.initialSort ?? 'newest');
-        searchVM.search(browseQuery);
-        return;
-      }
-
-      if (_isFilteredMode) {
-        final filteredQuery = widget.initialQuery ??
-            ProductFilterQuery(sort: widget.initialSort ?? 'newest');
-        searchVM.search(filteredQuery);
-        return;
-      }
-
-      // Dedicated Search mode
-      if (widget.initialKeyword != null &&
-          widget.initialKeyword!.trim().isNotEmpty) {
-        _hasSubmittedSearch = true;
-        searchVM.setKeyword(widget.initialKeyword);
-      } else if (widget.initialQuery != null) {
-        _searchController.text = widget.initialQuery!.q ?? '';
-        _hasSubmittedSearch = true;
-        searchVM.search(widget.initialQuery!);
-      } else if (widget.autoFocusSearch) {
-        // Fresh dedicated search entry from Home search bar:
-        // Focus keyboard immediately & prioritize keyword suggestions.
-        _searchController.clear();
-        _searchFocusNode.requestFocus();
-      } else {
-        // Legacy / pre-populated search navigation (e.g. category tile tap).
-        final existingQ = searchVM.currentQuery.q ?? '';
-        if (_searchController.text != existingQ) {
-          _searchController.text = existingQ;
-        }
-        if (searchVM.products.isEmpty && !searchVM.state.isLoading) {
-          searchVM.search();
-        }
-      }
+      _applyInitialNavigationQuery(searchVM);
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ProductSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final queryChanged =
+        oldWidget.initialQuery?.categoryId != widget.initialQuery?.categoryId ||
+            oldWidget.initialQuery?.brandId != widget.initialQuery?.brandId ||
+            oldWidget.initialQuery?.q != widget.initialQuery?.q ||
+            oldWidget.initialKeyword != widget.initialKeyword;
+    if (queryChanged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _applyInitialNavigationQuery(ref.read(catalogSearchViewModelProvider));
+      });
+    }
   }
 
   @override
@@ -269,6 +325,9 @@ class _ProductSearchScreenState extends ConsumerState<ProductSearchScreen> {
     if (taxonomy != null) {
       for (final c in taxonomy.categories) {
         if (c.id == categoryId) return c.name;
+        for (final child in c.children) {
+          if (child.id == categoryId) return child.name;
+        }
       }
     }
     return 'Danh mục #$categoryId';

@@ -9,6 +9,7 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/widgets/fashion_category_icon.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
+import '../models/product_filter_query.dart';
 import '../models/taxonomy_model.dart';
 import '../viewmodels/catalog_search_view_model.dart';
 
@@ -89,7 +90,9 @@ class _CategoryTaxonomyScreenState extends ConsumerState<CategoryTaxonomyScreen>
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
                 child: RetroSearchPill(
                   placeholder: 'Tìm món đồ vintage bạn đang săn...',
-                  onTap: () => context.push(AppRoutes.search),
+                  onTap: () => context.push(
+                    '${AppRoutes.search}?mode=search&autofocus=true',
+                  ),
                 ),
               ),
               Padding(
@@ -273,10 +276,11 @@ class _CategoryTaxonomyScreenState extends ConsumerState<CategoryTaxonomyScreen>
             )
           : InkWell(
               onTap: () {
-                ref
-                    .read(catalogSearchViewModelProvider)
-                    .setCategory(category.id as int);
-                context.push(AppRoutes.search);
+                ref.read(catalogSearchViewModelProvider).clearKeyword();
+                context.push(
+                  AppRoutes.search,
+                  extra: ProductFilterQuery(categoryId: category.id as int),
+                );
               },
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -339,10 +343,11 @@ class _CategoryTaxonomyScreenState extends ConsumerState<CategoryTaxonomyScreen>
   Widget _buildSeeAllRow(BuildContext context, dynamic category, Color color) {
     return InkWell(
       onTap: () {
-        ref
-            .read(catalogSearchViewModelProvider)
-            .setCategory(category.id as int);
-        context.push(AppRoutes.search);
+        ref.read(catalogSearchViewModelProvider).clearKeyword();
+        context.push(
+          AppRoutes.search,
+          extra: ProductFilterQuery(categoryId: category.id as int),
+        );
       },
       borderRadius: DesignTokens.borderRadiusFull,
       child: Container(
@@ -378,8 +383,11 @@ class _CategoryTaxonomyScreenState extends ConsumerState<CategoryTaxonomyScreen>
   ) {
     return InkWell(
       onTap: () {
-        ref.read(catalogSearchViewModelProvider).setCategory(child.id as int);
-        context.push(AppRoutes.search);
+        ref.read(catalogSearchViewModelProvider).clearKeyword();
+        context.push(
+          AppRoutes.search,
+          extra: ProductFilterQuery(categoryId: child.id as int),
+        );
       },
       borderRadius: DesignTokens.borderRadiusFull,
       child: Container(
@@ -486,8 +494,11 @@ class _CategoryTaxonomyScreenState extends ConsumerState<CategoryTaxonomyScreen>
       borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
       child: InkWell(
         onTap: () {
-          ref.read(catalogSearchViewModelProvider).setBrand(brand.id as int);
-          context.push(AppRoutes.search);
+          ref.read(catalogSearchViewModelProvider).clearKeyword();
+          context.push(
+            AppRoutes.search,
+            extra: ProductFilterQuery(brandId: brand.id as int),
+          );
         },
         borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
         child: Ink(
