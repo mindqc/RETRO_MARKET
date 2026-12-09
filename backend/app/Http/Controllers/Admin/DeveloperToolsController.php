@@ -8,7 +8,6 @@ use App\Services\Governance\PlatformConfigService;
 use App\Services\Governance\SystemDevToolsService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -16,38 +15,6 @@ use Illuminate\View\View;
 
 class DeveloperToolsController extends Controller
 {
-    /**
-     * System & governance tables that must NEVER be truncated during App Data reset.
-     *
-     * @var array<int, string>
-     */
-    private const PROTECTED_TABLES = [
-        'audit_logs',
-        'users',
-        'categories',
-        'brands',
-        'system_settings',
-        'platform_settings',
-        'settings',
-        'wallets',
-        'migrations',
-        'sessions',
-        'cache',
-        'cache_locks',
-        'jobs',
-        'job_batches',
-        'failed_jobs',
-        'password_reset_tokens',
-        'personal_access_tokens',
-        'roles',
-        'permissions',
-        'role_permissions',
-        'admin_roles',
-        'admin_permissions',
-        'model_has_roles',
-        'model_has_permissions',
-        'role_has_permissions',
-    ];
 
     /**
      * Curated close-up clothing tag / craftsmanship detail photos for label_image_url.
@@ -183,8 +150,7 @@ class DeveloperToolsController extends Controller
     }
 
     /**
-     * Reset only App transactional/listing tables (strictly preserving audit_logs, users,
-     * categories, brands, and system_settings), then re-seed sample App data.
+     * Restore sample AUCTION listings to LIVE (15 minutes) with 0 bids while preserving all FIXED_PRICE products.
      */
     public function resetAppData(Request $request): RedirectResponse
     {
@@ -196,113 +162,306 @@ class DeveloperToolsController extends Controller
         }
 
         try {
-            $driver = DB::getDriverName();
-            $allTables = $this->listDatabaseTables($driver);
+            if (!Schema::hasTable('products') || !Schema::hasTable('auctions')) {
+                return redirect()->route('admin.dev_tools.index')
+                    ->with('error', 'Không tìm thấy bảng products hoặc auctions trong cơ sở dữ liệu.');
+            }
 
-            $tablesToTruncate = array_values(array_filter(
-                $allTables,
-                static fn (string $table): bool => !in_array($table, self::PROTECTED_TABLES, true)
-                    && preg_match('/^[a-zA-Z0-9_]+$/', $table) === 1
-            ));
+            $now = now();
+            $endsAt = $now->copy()->addMinutes(15);
+            $productColumns = Schema::getColumnListing('products');
+            $auctionColumns = Schema::getColumnListing('auctions');
 
-            if (!empty($tablesToTruncate)) {
-                if ($driver === 'pgsql') {
-                    $quotedTables = implode(', ', array_map(
-                        static fn (string $table): string => '"' . $table . '"',
-                        $tablesToTruncate
-                    ));
-                    DB::statement("TRUNCATE TABLE {$quotedTables} RESTART IDENTITY");
-                } else {
-                    Schema::disableForeignKeyConstraints();
-                    try {
-                        foreach ($tablesToTruncate as $table) {
-                            DB::table($table)->truncate();
+            $createdAuctionProductsCount = 0;
+            $updatedProductsCount = 0;
+            $restoredAuctionsCount = 0;
+            $clearedBidsCount = 0;
+
+            DB::transaction(function () use (
+                $request,
+                $now,
+                $endsAt,
+                $productColumns,
+                $auctionColumns,
+                &$createdAuctionProductsCount,
+                &$updatedProductsCount,
+                &$restoredAuctionsCount,
+                &$clearedBidsCount
+            ): void {
+                $hasListingType = in_array('listing_type', $productColumns, true);
+                $hasDeletedAt = in_array('deleted_at', $productColumns, true);
+                $hasProductPrice = in_array('price', $productColumns, true);
+                $hasProductSellerId = in_array('seller_id', $productColumns, true);
+                $hasProductUserId = in_array('user_id', $productColumns, true);
+
+                $fetchAuctionProducts = static function () use (
+                    $hasListingType,
+                    $hasDeletedAt,
+                    $hasProductPrice,
+                    $hasProductSellerId,
+                    $hasProductUserId
+                ) {
+                    $selectCols = ['id'];
+                    if ($hasProductPrice) {
+                        $selectCols[] = 'price';
+                    }
+                    if ($hasProductSellerId) {
+                        $selectCols[] = 'seller_id';
+                    }
+                    if ($hasProductUserId) {
+                        $selectCols[] = 'user_id';
+                    }
+
+                    $query = DB::table('products');
+                    if ($hasListingType) {
+                        $query->where('listing_type', 'AUCTION');
+                    }
+                    if ($hasDeletedAt) {
+                        $query->whereNull('deleted_at');
+                    }
+
+                    return $query->orderBy('id')->get($selectCols);
+                };
+
+                $auctionProducts = $fetchAuctionProducts();
+
+                if ($auctionProducts->isEmpty()) {
+                    $createdAuctionProductsCount = $this->insertSampleProducts($request, [
+                        [
+                            'title' => 'Đồng hồ Cơ Vintage Seiko 5 Mặt Kem Cổ Điển',
+                            'listing_type' => 'AUCTION',
+                            'price' => 650000,
+                            'condition' => 'LIKE_NEW',
+                            'status' => 'APPROVED',
+                            'defect_info' => 'Mặt kính có vết xước lông mèo rất nhỏ, máy cơ tự động chạy chuẩn giờ.',
+                            'image_url' => 'https://images.unsplash.com/photo-1524592094714-0f0654e20314?auto=format&fit=crop&w=900&q=80',
+                            'label_image_url' => self::SAMPLE_LABEL_IMAGES[0],
+                            'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[0],
+                            'authenticity_committed' => true,
+                        ],
+                        [
+                            'title' => 'Áo khoác Da Biker Retro Thập Niên 90 Form Rộng',
+                            'listing_type' => 'AUCTION',
+                            'price' => 890000,
+                            'condition' => 'GOOD',
+                            'status' => 'APPROVED',
+                            'defect_info' => 'Da mềm tự nhiên có nếp gấp nhẹ ở khuỷu tay, khóa kéo kim loại còn chắc chắn.',
+                            'image_url' => 'https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=900&q=80',
+                            'label_image_url' => self::SAMPLE_LABEL_IMAGES[1],
+                            'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[1],
+                            'authenticity_committed' => true,
+                        ],
+                        [
+                            'title' => 'Máy ảnh Film SLR Canon AE-1 Cổ Điển Kèm Lens 50mm',
+                            'listing_type' => 'AUCTION',
+                            'price' => 1250000,
+                            'condition' => 'GOOD',
+                            'status' => 'APPROVED',
+                            'defect_info' => 'Ngoại hình đẹp sưu tầm, đo sáng hoạt động tốt, ống kính sạch trong.',
+                            'image_url' => 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?auto=format&fit=crop&w=900&q=80',
+                            'label_image_url' => self::SAMPLE_LABEL_IMAGES[2],
+                            'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[2],
+                            'authenticity_committed' => true,
+                        ],
+                    ]);
+
+                    $auctionProducts = $fetchAuctionProducts();
+                }
+
+                if ($auctionProducts->isEmpty()) {
+                    return;
+                }
+
+                $auctionProductIds = $auctionProducts->pluck('id')
+                    ->map(static fn ($id): int => (int) $id)
+                    ->values()
+                    ->all();
+
+                // Ensure all AUCTION products are APPROVED and available (quantity = 1 if column exists)
+                $productCandidate = [
+                    'status' => 'APPROVED',
+                    'quantity' => 1,
+                    'stock_quantity' => 1,
+                    'is_hidden' => false,
+                    'is_visible' => true,
+                    'updated_at' => $now,
+                ];
+                $productUpdate = array_intersect_key($productCandidate, array_flip($productColumns));
+                if (!empty($productUpdate)) {
+                    $updatedProductsCount = DB::table('products')
+                        ->whereIn('id', $auctionProductIds)
+                        ->update($productUpdate);
+                }
+
+                $hasAuctionProductId = in_array('product_id', $auctionColumns, true);
+                $hasAuctionStatus = in_array('status', $auctionColumns, true);
+                $hasStartingPrice = in_array('starting_price', $auctionColumns, true);
+                $defaultSellerId = $this->resolveDemoSellerId($request);
+
+                // Pick only the latest auction (MAX(id)) per product_id to satisfy uq_auctions_active_product
+                $latestAuctionIdByProduct = [];
+                if ($hasAuctionProductId) {
+                    $latestAuctionIdByProduct = DB::table('auctions')
+                        ->selectRaw('product_id, MAX(id) as latest_id')
+                        ->whereIn('product_id', $auctionProductIds)
+                        ->groupBy('product_id')
+                        ->pluck('latest_id', 'product_id')
+                        ->map(static fn ($id): int => (int) $id)
+                        ->all();
+                }
+
+                $existingLatestIds = array_values($latestAuctionIdByProduct);
+                $existingLatestMap = [];
+                if (!empty($existingLatestIds)) {
+                    $selectAuctionCols = ['id'];
+                    if ($hasStartingPrice) {
+                        $selectAuctionCols[] = 'starting_price';
+                    }
+                    $existingLatestMap = DB::table('auctions')
+                        ->whereIn('id', $existingLatestIds)
+                        ->get($selectAuctionCols)
+                        ->keyBy('id')
+                        ->all();
+                }
+
+                $restoredAuctionIds = [];
+
+                foreach ($auctionProducts as $product) {
+                    $productId = (int) $product->id;
+                    $productPrice = $hasProductPrice ? (float) ($product->price ?? 0) : 0.0;
+                    $latestAuctionId = $latestAuctionIdByProduct[$productId] ?? null;
+
+                    if ($latestAuctionId !== null) {
+                        // Mark older auctions for this product as ENDED before activating the latest one
+                        if ($hasAuctionProductId && $hasAuctionStatus) {
+                            $olderCandidate = [
+                                'status' => 'ENDED',
+                                'updated_at' => $now,
+                            ];
+                            $olderPayload = array_intersect_key($olderCandidate, array_flip($auctionColumns));
+                            if (!empty($olderPayload)) {
+                                DB::table('auctions')
+                                    ->where('product_id', $productId)
+                                    ->where('id', '!=', $latestAuctionId)
+                                    ->update($olderPayload);
+                            }
                         }
-                    } finally {
-                        Schema::enableForeignKeyConstraints();
+
+                        $latestAuction = $existingLatestMap[$latestAuctionId] ?? null;
+                        $resolvedStartingPrice = ($hasStartingPrice && $latestAuction !== null)
+                            ? (float) ($latestAuction->starting_price ?? 0)
+                            : 0.0;
+                        if ($resolvedStartingPrice <= 0) {
+                            $resolvedStartingPrice = $productPrice > 0 ? $productPrice : 250000.0;
+                        }
+
+                        $auctionCandidate = [
+                            'starting_price' => $resolvedStartingPrice,
+                            'current_price' => $resolvedStartingPrice,
+                            'status' => 'LIVE',
+                            'starts_at' => $now,
+                            'ends_at' => $endsAt,
+                            'winner_id' => null,
+                            'highest_bidder_id' => null,
+                            'winning_bid_id' => null,
+                            'highest_bid_id' => null,
+                            'bid_count' => 0,
+                            'total_bids' => 0,
+                            'extension_count' => 0,
+                            'ended_at' => null,
+                            'closed_at' => null,
+                            'updated_at' => $now,
+                        ];
+
+                        $auctionUpdate = array_intersect_key($auctionCandidate, array_flip($auctionColumns));
+                        if (!empty($auctionUpdate)) {
+                            DB::table('auctions')
+                                ->where('id', $latestAuctionId)
+                                ->update($auctionUpdate);
+                        }
+
+                        $restoredAuctionIds[] = $latestAuctionId;
+                        $restoredAuctionsCount++;
+                    } else {
+                        // Create a fresh LIVE auction if this AUCTION product has no auction record yet
+                        $resolvedStartingPrice = $productPrice > 0 ? $productPrice : 250000.0;
+                        $sellerId = (int) (($hasProductSellerId ? ($product->seller_id ?? null) : null)
+                            ?? ($hasProductUserId ? ($product->user_id ?? null) : null)
+                            ?? $defaultSellerId);
+
+                        $newAuctionCandidate = [
+                            'auction_code' => 'AUC-' . $now->format('Y') . '-' . strtoupper(Str::random(8)),
+                            'product_id' => $productId,
+                            'seller_id' => $sellerId,
+                            'starting_price' => $resolvedStartingPrice,
+                            'current_price' => $resolvedStartingPrice,
+                            'min_increment' => 20000,
+                            'min_bid_increment' => 20000,
+                            'bid_step' => 20000,
+                            'step_price' => 20000,
+                            'status' => 'LIVE',
+                            'starts_at' => $now,
+                            'ends_at' => $endsAt,
+                            'winner_id' => null,
+                            'highest_bidder_id' => null,
+                            'winning_bid_id' => null,
+                            'highest_bid_id' => null,
+                            'bid_count' => 0,
+                            'total_bids' => 0,
+                            'extension_count' => 0,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ];
+
+                        $newAuctionPayload = array_intersect_key($newAuctionCandidate, array_flip($auctionColumns));
+                        if (!empty($newAuctionPayload)) {
+                            $newAuctionId = (int) DB::table('auctions')->insertGetId($newAuctionPayload);
+                            $restoredAuctionIds[] = $newAuctionId;
+                            $restoredAuctionsCount++;
+                        }
                     }
                 }
-            }
 
-            // Reset preserved user wallet balances to 0 if the wallets table exists
-            if (Schema::hasTable('wallets')) {
-                $walletColumns = Schema::getColumnListing('wallets');
-                $walletReset = [];
-                foreach (['balance', 'available_balance', 'pending_balance', 'frozen_balance'] as $col) {
-                    if (in_array($col, $walletColumns, true)) {
-                        $walletReset[$col] = 0;
+                // Clear old bids on all restored auctions so every auction starts cleanly at 0 bids
+                if (!empty($restoredAuctionIds)) {
+                    foreach (['bids', 'auction_bids'] as $bidTable) {
+                        if (!Schema::hasTable($bidTable)) {
+                            continue;
+                        }
+                        $bidColumns = Schema::getColumnListing($bidTable);
+                        if (in_array('auction_id', $bidColumns, true)) {
+                            $clearedBidsCount += DB::table($bidTable)
+                                ->whereIn('auction_id', $restoredAuctionIds)
+                                ->delete();
+                        }
                     }
                 }
-                if (!empty($walletReset)) {
-                    if (in_array('updated_at', $walletColumns, true)) {
-                        $walletReset['updated_at'] = now();
-                    }
-                    DB::table('wallets')->update($walletReset);
-                }
-            }
-
-            // Re-seed App sample data
-            $seedMessage = 'đã seed lại dữ liệu mẫu App';
-            try {
-                Artisan::call('db:seed', ['--force' => true]);
-            } catch (\Throwable) {
-                $createdCount = $this->insertSampleProducts($request, [
-                    [
-                        'title' => 'Áo khoác Denim Levi\'s Vintage 90s Wash Nhẹ',
-                        'price' => 580000,
-                        'condition' => 'LIKE_NEW',
-                        'status' => 'APPROVED',
-                        'defect_info' => 'Bạc màu tự nhiên nhẹ ở cổ tay, cúc đồng nguyên bản còn rất đẹp.',
-                        'image_url' => 'https://images.unsplash.com/photo-1576995853123-5a10305d93c0?auto=format&fit=crop&w=900&q=80',
-                        'label_image_url' => self::SAMPLE_LABEL_IMAGES[0],
-                        'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[0],
-                        'authenticity_committed' => true,
-                    ],
-                    [
-                        'title' => 'Túi đeo chéo Da Thật Retro Khóa Đồng Cổ',
-                        'price' => 750000,
-                        'condition' => 'GOOD',
-                        'status' => 'APPROVED',
-                        'defect_info' => 'Có vết xước mảnh 1cm ở mặt đáy túi, lớp lót bên trong sạch sẽ.',
-                        'image_url' => 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?auto=format&fit=crop&w=900&q=80',
-                        'label_image_url' => self::SAMPLE_LABEL_IMAGES[1],
-                        'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[1],
-                        'authenticity_committed' => true,
-                    ],
-                    [
-                        'title' => 'Áo len Cardigan Giáng Sinh Họa Tiết Bắc Âu',
-                        'price' => 390000,
-                        'condition' => 'LIKE_NEW',
-                        'status' => 'PENDING',
-                        'defect_info' => 'Không xù lông, không rách, khuy gỗ còn đủ nguyên vẹn.',
-                        'image_url' => 'https://images.unsplash.com/photo-1620799140408-edc6dcb6d633?auto=format&fit=crop&w=900&q=80',
-                        'label_image_url' => self::SAMPLE_LABEL_IMAGES[2],
-                        'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[2],
-                        'authenticity_committed' => true,
-                    ],
-                ]);
-                $seedMessage = "đã khởi tạo lại {$createdCount} sản phẩm mẫu App";
-            }
-
-            // Guarantee every seeded product (especially PENDING ones) has complete verification records
-            $this->ensureSeededProductsHaveVerificationData();
+            });
 
             $this->recordDevToolsAudit(
                 $request,
                 'DEVTOOLS_RESET_APP_DATA',
                 [
                     'action_key' => 'RESET_APP_DATA',
-                    'truncated_tables_count' => count($tablesToTruncate),
-                    'preserved_tables' => ['audit_logs', 'users', 'categories', 'brands', 'system_settings'],
+                    'restored_auctions' => $restoredAuctionsCount,
+                    'created_auction_products' => $createdAuctionProductsCount,
+                    'products_updated' => $updatedProductsCount,
+                    'cleared_bids' => $clearedBidsCount,
+                    'ends_at' => $endsAt->toDateTimeString(),
                 ],
-                'Khôi phục dữ liệu mẫu của App'
+                'Khôi phục dữ liệu đấu giá mẫu'
             );
 
             return redirect()->route('admin.dev_tools.index')
-                ->with('success', "Đã làm mới dữ liệu App (giữ nguyên audit_logs, users, categories, brands, system_settings) và {$seedMessage}.");
+                ->with('success', 'Đã khôi phục toàn bộ phiên đấu giá mẫu về trạng thái đang diễn ra (15 phút). Các sản phẩm Mua ngay hiện có được giữ nguyên.')
+                ->with('job_result', [
+                    'restored_auctions' => $restoredAuctionsCount,
+                    'created_auction_products' => $createdAuctionProductsCount,
+                    'cleared_bids' => $clearedBidsCount,
+                ]);
         } catch (\Throwable $e) {
             return redirect()->route('admin.dev_tools.index')
-                ->with('error', 'Không thể đặt lại dữ liệu App: ' . $e->getMessage());
+                ->with('error', 'Không thể khôi phục dữ liệu đấu giá mẫu: ' . $e->getMessage());
         }
     }
 
@@ -664,28 +823,6 @@ class DeveloperToolsController extends Controller
     }
 
     /**
-     * List all table names in the current database schema.
-     *
-     * @return array<int, string>
-     */
-    protected function listDatabaseTables(string $driver): array
-    {
-        if ($driver === 'pgsql') {
-            return collect(DB::select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'))
-                ->pluck('tablename')
-                ->map(static fn ($name): string => (string) $name)
-                ->all();
-        }
-
-        return array_map(
-            static fn (string $table): string => str_contains($table, '.')
-                ? substr($table, strrpos($table, '.') + 1)
-                : $table,
-            Schema::getTableListing()
-        );
-    }
-
-    /**
      * Insert sample products safely using only columns present on the products table.
      *
      * @param  array<int, array<string, mixed>>  $items
@@ -732,7 +869,7 @@ class DeveloperToolsController extends Controller
                 'name' => $title,
                 'slug' => $slug,
                 'description' => 'Sản phẩm đồ si tuyển chọn phong cách vintage, đã kiểm tra chất lượng cơ bản và chụp ảnh thực tế.',
-                'listing_type' => 'FIXED_PRICE',
+                'listing_type' => $item['listing_type'] ?? 'FIXED_PRICE',
                 'price' => $item['price'],
                 'quantity' => 1,
                 'stock_quantity' => 1,

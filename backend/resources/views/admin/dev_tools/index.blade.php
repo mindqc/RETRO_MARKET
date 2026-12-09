@@ -16,8 +16,8 @@
         'CLOSE_EXPIRED_AUCTIONS' => 'Đóng phiên đấu giá hết hạn',
         'EXPIRE_UNPAID_AUCTION_ORDERS' => 'Hủy đơn đấu giá quá hạn thanh toán',
         'AUTO_COMPLETE_DELIVERED_ORDERS' => 'Tự động hoàn tất đơn đã giao',
-        'RESET_APP_DATA' => 'Khôi phục dữ liệu mẫu của App',
-        'DEVTOOLS_RESET_APP_DATA' => 'Khôi phục dữ liệu mẫu của App',
+        'RESET_APP_DATA' => 'Khôi phục dữ liệu đấu giá mẫu',
+        'DEVTOOLS_RESET_APP_DATA' => 'Khôi phục dữ liệu đấu giá mẫu',
         'SEED_PENDING_PRODUCTS' => 'Nạp nhanh bài chờ kiểm duyệt',
         'DEVTOOLS_SEED_PENDING_PRODUCTS' => 'Nạp nhanh bài chờ kiểm duyệt',
         'SEED_PENDING' => 'Nạp nhanh bài chờ kiểm duyệt',
@@ -44,7 +44,7 @@
         }
 
         if (str_contains($upperReason, 'RESET') || str_contains(mb_strtolower($rawReason), 'khôi phục')) {
-            return 'Khôi phục dữ liệu mẫu của App';
+            return 'Khôi phục dữ liệu đấu giá mẫu';
         }
         if (str_contains($upperReason, 'SEED') || str_contains(mb_strtolower($rawReason), 'chờ duyệt') || str_contains(mb_strtolower($rawReason), 'kiểm duyệt')) {
             return 'Nạp nhanh bài chờ kiểm duyệt';
@@ -98,6 +98,9 @@
         'products_created' => 'Sản phẩm đã nạp',
         'products_updated' => 'Sản phẩm đã hiển thị',
         'reopened_auctions' => 'Phiên đã mở lại',
+        'restored_auctions' => 'Phiên đấu giá đã khôi phục',
+        'created_auction_products' => 'Sản phẩm đấu giá tạo mới',
+        'cleared_bids' => 'Lượt trả giá đã xóa',
         'fast_forwarded_auctions' => 'Phiên đã tua nhanh',
         'fixed_price_count' => 'Sản phẩm Mua ngay',
         'auction_count' => 'Sản phẩm Đấu giá',
@@ -234,7 +237,7 @@
 
     <!-- 4 thẻ chức năng chính -->
     <div class="grid gap-5" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));">
-        <!-- Thẻ 1 (Nổi bật, viền đỏ nhạt): Khôi phục dữ liệu mẫu của App -->
+        <!-- Thẻ 1 (Nổi bật, viền đỏ nhạt): Khôi phục dữ liệu đấu giá mẫu -->
         <div class="bg-white rounded-2xl border border-red-200 ring-1 ring-red-100/80 p-6 shadow-xs flex flex-col justify-between">
             <div>
                 <div class="flex items-center justify-between gap-3 mb-4">
@@ -249,10 +252,10 @@
                 </div>
 
                 <h3 class="text-base font-bold text-[#0F172A] mb-2">
-                    Khôi phục dữ liệu mẫu của App
+                    Khôi phục dữ liệu đấu giá mẫu
                 </h3>
                 <p class="text-xs text-[#64748B] leading-relaxed">
-                    Làm mới toàn bộ sản phẩm, đấu giá, đơn hàng và khiếu nại trên App về trạng thái mẫu. Giữ nguyên lịch sử thao tác, tài khoản nhân viên và cài đặt hệ thống.
+                    Đặt lại các phiên đấu giá mẫu về trạng thái đang diễn ra (xóa lượt trả giá cũ, đặt lại giá khởi điểm và thời gian 15 phút). Giữ nguyên toàn bộ sản phẩm Mua ngay hiện có, tài khoản nhân viên và lịch sử thao tác.
                 </p>
             </div>
 
@@ -268,7 +271,7 @@
                         type="submit"
                         class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                     >
-                        <span>Khôi phục dữ liệu App</span>
+                        <span>Khôi phục đấu giá mẫu</span>
                     </button>
                 </form>
             </div>
@@ -424,7 +427,7 @@
                     @forelse($recentTriggers as $trig)
                         @php
                             $taskLabel = $resolveTaskName($trig);
-                            $isResetTask = ($taskLabel === 'Khôi phục dữ liệu mẫu của App');
+                            $isResetTask = ($taskLabel === 'Khôi phục dữ liệu đấu giá mẫu');
                             $isReopenTask = ($taskLabel === 'Gia hạn & Mở lại phiên đấu giá mẫu');
                             $isFastForwardTask = ($taskLabel === 'Tua nhanh phiên đấu giá còn 3 phút');
                             $summaryItems = $formatResultSummary($trig->new_values ?? null);
@@ -469,7 +472,7 @@
 
 <script>
     function handleResetAppDataSubmit(form) {
-        const pin = window.prompt('Nhập mã PIN (123456) để xác nhận khôi phục dữ liệu App:');
+        const pin = window.prompt('Nhập mã PIN (123456) để xác nhận khôi phục dữ liệu đấu giá mẫu:');
         if (pin === null || pin.trim() === '') {
             return false;
         }
