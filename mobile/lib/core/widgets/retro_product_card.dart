@@ -243,7 +243,7 @@ class RetroProductCard extends StatelessWidget {
                               ),
                               color: AppColors.pineDeep.withValues(alpha: 0.92),
                               child: Text(
-                                'Sản phẩm của bạn (BR-AC-02)',
+                                'Sản phẩm của bạn',
                                 textAlign: TextAlign.center,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

@@ -40,7 +40,7 @@ class DefectAuthenticityBox extends StatelessWidget {
         ],
         if (hasDefect)
           _buildAlert(
-            title: 'Lưu ý khuyết tật & hao mòn vintage (BR-PR-03)',
+            title: 'Lưu ý khuyết tật & hao mòn vintage',
             description: defectInfo!,
             icon: Icons.info_outline,
             backgroundColor: AppColors.creamBadgeSoft,

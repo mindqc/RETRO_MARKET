@@ -218,7 +218,7 @@ class _OpenDisputeScreenState extends ConsumerState<OpenDisputeScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            'Ảnh chụp bằng chứng (tối đa 5 ảnh - BR-DP-02):',
+                            'Ảnh chụp bằng chứng (tối đa 5 ảnh):',
                             style: AppTypography.labelStrong
                                 .copyWith(fontSize: 13),
                           ),

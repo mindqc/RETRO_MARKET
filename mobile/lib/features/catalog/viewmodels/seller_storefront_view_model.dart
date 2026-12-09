@@ -101,7 +101,7 @@ class SellerStorefrontViewModel extends BaseViewModel<SellerPublicProfileModel> 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Bạn không thể theo dõi chính gian hàng của mình (BR-AC-02).'),
+            content: Text('Bạn không thể theo dõi chính gian hàng của mình.'),
             backgroundColor: AppColors.statusDanger,
           ),
         );

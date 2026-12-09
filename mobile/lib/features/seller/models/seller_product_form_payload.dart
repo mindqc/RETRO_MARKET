@@ -96,7 +96,7 @@ class SellerProductFormPayload {
 
     // BR-PR-03: Mandatory defect info with minimum 5 non-whitespace characters
     if (defectInfo.trim().length < 5) {
-      return 'Mô tả khuyết điểm là bắt buộc và phải có ít nhất 5 ký tự (BR-PR-03).';
+      return 'Mô tả khuyết điểm là bắt buộc và phải có ít nhất 5 ký tự.';
     }
 
     if (imageUrls.length > 10) {
@@ -124,7 +124,7 @@ class SellerProductFormPayload {
     // BR-PR-01: Auction constraints
     if (listingType.toUpperCase() == 'AUCTION') {
       if (availableQuantity != 1) {
-        return 'Sản phẩm đấu giá bắt buộc phải có số lượng bằng 1 (BR-PR-01).';
+        return 'Sản phẩm đấu giá bắt buộc phải có số lượng bằng 1.';
       }
       if (startingPrice == null || startingPrice! <= 0) {
         return 'Vui lòng nhập giá khởi điểm hợp lệ cho phiên đấu giá.';

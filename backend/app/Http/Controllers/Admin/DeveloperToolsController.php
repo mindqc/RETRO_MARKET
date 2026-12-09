@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Auction;
 use App\Models\AuditLog;
 use App\Services\Governance\PlatformConfigService;
 use App\Services\Governance\SystemDevToolsService;
@@ -150,7 +151,7 @@ class DeveloperToolsController extends Controller
     }
 
     /**
-     * Restore sample AUCTION listings to LIVE (15 minutes) with 0 bids while preserving all FIXED_PRICE products.
+     * Restore sample AUCTION listings to LIVE (-5m starts_at, +30m ends_at) with 0 bids while preserving FIXED_PRICE products.
      */
     public function resetAppData(Request $request): RedirectResponse
     {
@@ -167,8 +168,13 @@ class DeveloperToolsController extends Controller
                     ->with('error', 'Không tìm thấy bảng products hoặc auctions trong cơ sở dữ liệu.');
             }
 
-            $now = now();
-            $endsAt = $now->copy()->addMinutes(15);
+            $now = now(Auction::AUCTION_TIMEZONE);
+            $nowIso = $now->toIso8601String();
+            $startsAt = $now->copy()->subMinutes(5);
+            $startsAtIso = $startsAt->toIso8601String();
+            $endsAt = $now->copy()->addMinutes(30);
+            $endsAtIso = $endsAt->toIso8601String();
+
             $productColumns = Schema::getColumnListing('products');
             $auctionColumns = Schema::getColumnListing('auctions');
 
@@ -180,7 +186,9 @@ class DeveloperToolsController extends Controller
             DB::transaction(function () use (
                 $request,
                 $now,
-                $endsAt,
+                $nowIso,
+                $startsAtIso,
+                $endsAtIso,
                 $productColumns,
                 $auctionColumns,
                 &$createdAuctionProductsCount,
@@ -189,14 +197,14 @@ class DeveloperToolsController extends Controller
                 &$clearedBidsCount
             ): void {
                 $hasListingType = in_array('listing_type', $productColumns, true);
-                $hasDeletedAt = in_array('deleted_at', $productColumns, true);
+                $hasProductDeletedAt = in_array('deleted_at', $productColumns, true);
                 $hasProductPrice = in_array('price', $productColumns, true);
                 $hasProductSellerId = in_array('seller_id', $productColumns, true);
                 $hasProductUserId = in_array('user_id', $productColumns, true);
 
                 $fetchAuctionProducts = static function () use (
                     $hasListingType,
-                    $hasDeletedAt,
+                    $hasProductDeletedAt,
                     $hasProductPrice,
                     $hasProductSellerId,
                     $hasProductUserId
@@ -216,7 +224,7 @@ class DeveloperToolsController extends Controller
                     if ($hasListingType) {
                         $query->where('listing_type', 'AUCTION');
                     }
-                    if ($hasDeletedAt) {
+                    if ($hasProductDeletedAt) {
                         $query->whereNull('deleted_at');
                     }
 
@@ -225,8 +233,10 @@ class DeveloperToolsController extends Controller
 
                 $auctionProducts = $fetchAuctionProducts();
 
-                if ($auctionProducts->isEmpty()) {
-                    $createdAuctionProductsCount = $this->insertSampleProducts($request, [
+                // Ensure at least 3 sample AUCTION products exist
+                if ($auctionProducts->count() < 3) {
+                    $needed = 3 - $auctionProducts->count();
+                    $sampleTemplates = [
                         [
                             'title' => 'Đồng hồ Cơ Vintage Seiko 5 Mặt Kem Cổ Điển',
                             'listing_type' => 'AUCTION',
@@ -263,7 +273,12 @@ class DeveloperToolsController extends Controller
                             'verification_image_url' => self::SAMPLE_VERIFICATION_IMAGES[2],
                             'authenticity_committed' => true,
                         ],
-                    ]);
+                    ];
+
+                    $createdAuctionProductsCount = $this->insertSampleProducts(
+                        $request,
+                        array_slice($sampleTemplates, 0, $needed)
+                    );
 
                     $auctionProducts = $fetchAuctionProducts();
                 }
@@ -277,14 +292,19 @@ class DeveloperToolsController extends Controller
                     ->values()
                     ->all();
 
-                // Ensure all AUCTION products are APPROVED and available (quantity = 1 if column exists)
+                // Ensure all AUCTION products match public listing/visibility conditions
                 $productCandidate = [
+                    'listing_type' => 'AUCTION',
                     'status' => 'APPROVED',
                     'quantity' => 1,
+                    'available_quantity' => 1,
+                    'total_quantity' => 1,
                     'stock_quantity' => 1,
+                    'is_active' => true,
                     'is_hidden' => false,
                     'is_visible' => true,
-                    'updated_at' => $now,
+                    'approved_at' => $nowIso,
+                    'updated_at' => $nowIso,
                 ];
                 $productUpdate = array_intersect_key($productCandidate, array_flip($productColumns));
                 if (!empty($productUpdate)) {
@@ -296,6 +316,7 @@ class DeveloperToolsController extends Controller
                 $hasAuctionProductId = in_array('product_id', $auctionColumns, true);
                 $hasAuctionStatus = in_array('status', $auctionColumns, true);
                 $hasStartingPrice = in_array('starting_price', $auctionColumns, true);
+                $hasMinBidIncrement = in_array('min_bid_increment', $auctionColumns, true);
                 $defaultSellerId = $this->resolveDemoSellerId($request);
 
                 // Pick only the latest auction (MAX(id)) per product_id to satisfy uq_auctions_active_product
@@ -317,6 +338,9 @@ class DeveloperToolsController extends Controller
                     if ($hasStartingPrice) {
                         $selectAuctionCols[] = 'starting_price';
                     }
+                    if ($hasMinBidIncrement) {
+                        $selectAuctionCols[] = 'min_bid_increment';
+                    }
                     $existingLatestMap = DB::table('auctions')
                         ->whereIn('id', $existingLatestIds)
                         ->get($selectAuctionCols)
@@ -336,7 +360,8 @@ class DeveloperToolsController extends Controller
                         if ($hasAuctionProductId && $hasAuctionStatus) {
                             $olderCandidate = [
                                 'status' => 'ENDED',
-                                'updated_at' => $now,
+                                'closed_at' => $nowIso,
+                                'updated_at' => $nowIso,
                             ];
                             $olderPayload = array_intersect_key($olderCandidate, array_flip($auctionColumns));
                             if (!empty($olderPayload)) {
@@ -355,22 +380,39 @@ class DeveloperToolsController extends Controller
                             $resolvedStartingPrice = $productPrice > 0 ? $productPrice : 250000.0;
                         }
 
+                        $resolvedIncrement = ($hasMinBidIncrement && $latestAuction !== null)
+                            ? (float) ($latestAuction->min_bid_increment ?? 0)
+                            : 0.0;
+                        if ($resolvedIncrement <= 0) {
+                            $resolvedIncrement = 20000.0;
+                        }
+
                         $auctionCandidate = [
                             'starting_price' => $resolvedStartingPrice,
+                            'current_highest_bid' => $resolvedStartingPrice,
                             'current_price' => $resolvedStartingPrice,
+                            'min_bid_increment' => $resolvedIncrement,
                             'status' => 'LIVE',
-                            'starts_at' => $now,
-                            'ends_at' => $endsAt,
-                            'winner_id' => null,
+                            'auction_starts_at' => $startsAtIso,
+                            'auction_ends_at' => $endsAtIso,
+                            'starts_at' => $startsAtIso,
+                            'ends_at' => $endsAtIso,
+                            'leading_bidder_id' => null,
                             'highest_bidder_id' => null,
+                            'winner_id' => null,
                             'winning_bid_id' => null,
                             'highest_bid_id' => null,
                             'bid_count' => 0,
                             'total_bids' => 0,
+                            'extended_count' => 0,
                             'extension_count' => 0,
+                            'last_extended_at' => null,
+                            'closed_early_by_seller' => false,
+                            'cancel_reason' => null,
                             'ended_at' => null,
                             'closed_at' => null,
-                            'updated_at' => $now,
+                            'deleted_at' => null,
+                            'updated_at' => $nowIso,
                         ];
 
                         $auctionUpdate = array_intersect_key($auctionCandidate, array_flip($auctionColumns));
@@ -394,23 +436,33 @@ class DeveloperToolsController extends Controller
                             'product_id' => $productId,
                             'seller_id' => $sellerId,
                             'starting_price' => $resolvedStartingPrice,
+                            'current_highest_bid' => $resolvedStartingPrice,
                             'current_price' => $resolvedStartingPrice,
-                            'min_increment' => 20000,
-                            'min_bid_increment' => 20000,
-                            'bid_step' => 20000,
-                            'step_price' => 20000,
+                            'min_bid_increment' => 20000.0,
+                            'min_increment' => 20000.0,
+                            'bid_step' => 20000.0,
+                            'step_price' => 20000.0,
                             'status' => 'LIVE',
-                            'starts_at' => $now,
-                            'ends_at' => $endsAt,
-                            'winner_id' => null,
+                            'auction_starts_at' => $startsAtIso,
+                            'auction_ends_at' => $endsAtIso,
+                            'starts_at' => $startsAtIso,
+                            'ends_at' => $endsAtIso,
+                            'leading_bidder_id' => null,
                             'highest_bidder_id' => null,
+                            'winner_id' => null,
                             'winning_bid_id' => null,
                             'highest_bid_id' => null,
                             'bid_count' => 0,
+                            'watch_count' => 0,
                             'total_bids' => 0,
+                            'extended_count' => 0,
                             'extension_count' => 0,
-                            'created_at' => $now,
-                            'updated_at' => $now,
+                            'last_extended_at' => null,
+                            'closed_early_by_seller' => false,
+                            'cancel_reason' => null,
+                            'closed_at' => null,
+                            'created_at' => $nowIso,
+                            'updated_at' => $nowIso,
                         ];
 
                         $newAuctionPayload = array_intersect_key($newAuctionCandidate, array_flip($auctionColumns));
@@ -424,7 +476,7 @@ class DeveloperToolsController extends Controller
 
                 // Clear old bids on all restored auctions so every auction starts cleanly at 0 bids
                 if (!empty($restoredAuctionIds)) {
-                    foreach (['bids', 'auction_bids'] as $bidTable) {
+                    foreach (['auction_bids', 'bids'] as $bidTable) {
                         if (!Schema::hasTable($bidTable)) {
                             continue;
                         }
@@ -447,13 +499,14 @@ class DeveloperToolsController extends Controller
                     'created_auction_products' => $createdAuctionProductsCount,
                     'products_updated' => $updatedProductsCount,
                     'cleared_bids' => $clearedBidsCount,
-                    'ends_at' => $endsAt->toDateTimeString(),
+                    'starts_at' => $startsAtIso,
+                    'ends_at' => $endsAtIso,
                 ],
                 'Khôi phục dữ liệu đấu giá mẫu'
             );
 
             return redirect()->route('admin.dev_tools.index')
-                ->with('success', 'Đã khôi phục toàn bộ phiên đấu giá mẫu về trạng thái đang diễn ra (15 phút). Các sản phẩm Mua ngay hiện có được giữ nguyên.')
+                ->with('success', "Đã khôi phục {$restoredAuctionsCount} phiên đấu giá mẫu về trạng thái Đang diễn ra (30 phút). Các sản phẩm Mua ngay hiện có được giữ nguyên.")
                 ->with('job_result', [
                     'restored_auctions' => $restoredAuctionsCount,
                     'created_auction_products' => $createdAuctionProductsCount,
@@ -634,7 +687,7 @@ class DeveloperToolsController extends Controller
     }
 
     /**
-     * Fast-forward all currently LIVE auctions so they end in 3 minutes for demo purposes.
+     * Fast-forward all currently LIVE/ACTIVE auctions so they end in 3 minutes for demo purposes.
      */
     public function fastForwardAuctions(Request $request): RedirectResponse
     {
@@ -646,16 +699,31 @@ class DeveloperToolsController extends Controller
                     ->with('error', 'Không tìm thấy bảng auctions trong cơ sở dữ liệu.');
             }
 
-            $now = now();
+            $now = now(Auction::AUCTION_TIMEZONE);
+            $nowIso = $now->toIso8601String();
+            $startsAtFallbackIso = $now->copy()->subMinutes(5)->toIso8601String();
             $endsAt = $now->copy()->addMinutes(3);
+            $endsAtIso = $endsAt->toIso8601String();
+
             $auctionColumns = Schema::getColumnListing('auctions');
             $updatedCount = 0;
 
-            DB::transaction(function () use ($now, $endsAt, $auctionColumns, &$updatedCount): void {
+            DB::transaction(function () use (
+                $nowIso,
+                $startsAtFallbackIso,
+                $endsAtIso,
+                $auctionColumns,
+                &$updatedCount
+            ): void {
                 $hasStatus = in_array('status', $auctionColumns, true);
+                $hasDeletedAt = in_array('deleted_at', $auctionColumns, true);
                 $hasProductId = in_array('product_id', $auctionColumns, true);
                 $hasStartingPrice = in_array('starting_price', $auctionColumns, true);
+                $hasCurrentHighestBid = in_array('current_highest_bid', $auctionColumns, true);
                 $hasCurrentPrice = in_array('current_price', $auctionColumns, true);
+                $hasAuctionStartsAt = in_array('auction_starts_at', $auctionColumns, true);
+                $hasAuctionEndsAt = in_array('auction_ends_at', $auctionColumns, true);
+                $hasEndsAt = in_array('ends_at', $auctionColumns, true);
 
                 $selectColumns = ['id'];
                 if ($hasProductId) {
@@ -664,14 +732,29 @@ class DeveloperToolsController extends Controller
                 if ($hasStartingPrice) {
                     $selectColumns[] = 'starting_price';
                 }
+                if ($hasCurrentHighestBid) {
+                    $selectColumns[] = 'current_highest_bid';
+                }
                 if ($hasCurrentPrice) {
                     $selectColumns[] = 'current_price';
+                }
+                if ($hasAuctionStartsAt) {
+                    $selectColumns[] = 'auction_starts_at';
                 }
 
                 $query = DB::table('auctions');
                 if ($hasStatus) {
-                    $query->where('status', 'LIVE');
+                    $query->whereIn('status', ['LIVE', 'ACTIVE']);
                 }
+                if ($hasDeletedAt) {
+                    $query->whereNull('deleted_at');
+                }
+                if ($hasAuctionEndsAt) {
+                    $query->where('auction_ends_at', '>', $nowIso);
+                } elseif ($hasEndsAt) {
+                    $query->where('ends_at', '>', $nowIso);
+                }
+
                 $liveAuctions = $query->get($selectColumns);
 
                 if ($liveAuctions->isEmpty()) {
@@ -696,9 +779,14 @@ class DeveloperToolsController extends Controller
 
                 foreach ($liveAuctions as $auction) {
                     $candidate = [
-                        'ends_at' => $endsAt,
-                        'updated_at' => $now,
+                        'auction_ends_at' => $endsAtIso,
+                        'ends_at' => $endsAtIso,
+                        'updated_at' => $nowIso,
                     ];
+
+                    if ($hasAuctionStartsAt && empty($auction->auction_starts_at)) {
+                        $candidate['auction_starts_at'] = $startsAtFallbackIso;
+                    }
 
                     $resolvedStartingPrice = $hasStartingPrice ? (float) ($auction->starting_price ?? 0) : 0.0;
                     if ($hasStartingPrice && $resolvedStartingPrice <= 0) {
@@ -707,6 +795,13 @@ class DeveloperToolsController extends Controller
                             : 0.0;
                         $resolvedStartingPrice = $productPrice > 0 ? $productPrice : 250000.0;
                         $candidate['starting_price'] = $resolvedStartingPrice;
+                    }
+
+                    if ($hasCurrentHighestBid) {
+                        $currentHighest = (float) ($auction->current_highest_bid ?? 0);
+                        if ($currentHighest <= 0) {
+                            $candidate['current_highest_bid'] = $resolvedStartingPrice > 0 ? $resolvedStartingPrice : 250000.0;
+                        }
                     }
 
                     if ($hasCurrentPrice) {
@@ -731,13 +826,13 @@ class DeveloperToolsController extends Controller
                 [
                     'action_key' => 'FAST_FORWARD_AUCTIONS',
                     'fast_forwarded_auctions' => $updatedCount,
-                    'ends_at' => $endsAt->toDateTimeString(),
+                    'ends_at' => $endsAtIso,
                 ],
                 'Tua nhanh tất cả phiên đấu giá đang diễn ra xuống còn 3 phút'
             );
 
             return redirect()->route('admin.dev_tools.index')
-                ->with('success', 'Đã tua nhanh tất cả phiên đấu giá đang diễn ra xuống còn 3 phút.')
+                ->with('success', "Đã tua nhanh {$updatedCount} phiên đấu giá đang diễn ra xuống còn 3 phút.")
                 ->with('job_result', [
                     'fast_forwarded_auctions' => $updatedCount,
                 ]);
@@ -872,7 +967,10 @@ class DeveloperToolsController extends Controller
                 'listing_type' => $item['listing_type'] ?? 'FIXED_PRICE',
                 'price' => $item['price'],
                 'quantity' => 1,
+                'available_quantity' => 1,
+                'total_quantity' => 1,
                 'stock_quantity' => 1,
+                'is_active' => true,
                 'condition' => $item['condition'],
                 'defect_info' => $item['defect_info'],
                 'status' => $item['status'],
@@ -884,6 +982,7 @@ class DeveloperToolsController extends Controller
                 'image_url' => $sampleImage,
                 'authenticity_committed' => $authenticityCommitted,
                 'submitted_at' => $now,
+                'approved_at' => strtoupper((string) $item['status']) === 'APPROVED' ? $now : null,
                 'created_at' => $now,
                 'updated_at' => $now,
             ];

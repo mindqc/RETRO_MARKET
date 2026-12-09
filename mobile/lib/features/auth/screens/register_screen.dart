@@ -156,7 +156,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Tài khoản hợp nhất Người mua & Người bán (BR-AC-01)',
+                                'Tài khoản hợp nhất Người mua & Người bán',
                                 style: AppTypography.labelMedium.copyWith(
                                   color: AppColors.pineDeep,
                                   fontWeight: FontWeight.w700,

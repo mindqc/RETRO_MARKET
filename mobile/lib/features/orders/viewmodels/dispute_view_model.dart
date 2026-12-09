@@ -36,7 +36,7 @@ class DisputeViewModel extends BaseViewModel<DisputeModel> {
     }
 
     if (attachmentUrls.length > 5) {
-      submitErrorMessage = 'Chỉ được đính kèm tối đa 5 hình ảnh hoặc video bằng chứng (BR-DP-02).';
+      submitErrorMessage = 'Chỉ được đính kèm tối đa 5 hình ảnh hoặc video bằng chứng.';
       notifyListeners();
       return null;
     }

@@ -158,7 +158,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             Text(
               reason.isNotEmpty
                   ? reason
-                  : 'Tài khoản của bạn đã bị khóa do vi phạm tiêu chuẩn cộng đồng (BR-AC-04).',
+                  : 'Tài khoản của bạn đã bị khóa do vi phạm tiêu chuẩn cộng đồng.',
               style: AppTypography.bodyMedium,
             ),
             const SizedBox(height: DesignTokens.spaceMd),

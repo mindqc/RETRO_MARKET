@@ -1025,7 +1025,7 @@ class _EditResubmitListingScreenState
               ),
               validator: (v) {
                 if (v == null || v.trim().length < 5) {
-                  return 'BR-PR-03: Mô tả khuyết điểm là bắt buộc (tối thiểu 5 ký tự).';
+                  return 'Mô tả khuyết điểm là bắt buộc (tối thiểu 5 ký tự).';
                 }
                 return null;
               },

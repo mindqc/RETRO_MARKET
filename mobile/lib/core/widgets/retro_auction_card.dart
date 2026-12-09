@@ -373,7 +373,7 @@ class RetroAuctionCard extends StatelessWidget {
                               ),
                               color: AppColors.pineDeep.withValues(alpha: 0.92),
                               child: Text(
-                                'Phiên đấu của bạn (BR-AC-02)',
+                                'Phiên đấu của bạn',
                                 textAlign: TextAlign.center,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

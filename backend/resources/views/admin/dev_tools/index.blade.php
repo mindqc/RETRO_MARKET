@@ -348,7 +348,7 @@
             </div>
         </div>
 
-        <!-- Thẻ 4: Gia hạn & Mở lại phiên đấu giá mẫu -->
+        <!-- Thẻ 4: Tua nhanh phiên đấu giá mẫu -->
         <div class="bg-white rounded-2xl border p-6 shadow-xs flex flex-col justify-between transition-colors" style="border-color: #FED7AA;">
             <div>
                 <div class="flex items-center justify-between gap-3 mb-4">
@@ -363,40 +363,26 @@
                 </div>
 
                 <h3 class="text-base font-bold text-[#0F172A] mb-2">
-                    Gia hạn &amp; Mở lại phiên đấu giá mẫu
+                    Tua nhanh phiên đấu giá mẫu
                 </h3>
                 <p class="text-xs text-[#64748B] leading-relaxed">
-                    Mở lại các phiên đấu giá đã kết thúc về trạng thái đang diễn ra và gia hạn thêm 2 giờ mà không xóa dữ liệu khác.
+                    Rút ngắn thời gian còn lại của toàn bộ các phiên đấu giá đang diễn ra xuống còn 3 phút để kiểm thử nhanh luồng chốt phiên và thanh toán (giữ nguyên các lượt trả giá hiện tại).
                 </p>
             </div>
 
             <div class="pt-5 mt-6 border-t" style="border-color: #FFEDD5;">
-                <div class="flex flex-wrap gap-2">
-                    <form method="POST" action="{{ route('admin.dev-tools.reopen-auctions') }}" class="flex-1 min-w-[135px]">
-                        @csrf
-                        <button
-                            type="submit"
-                            style="background-color: #EA580C; color: #FFFFFF;"
-                            onmouseover="this.style.backgroundColor='#C2410C'"
-                            onmouseout="this.style.backgroundColor='#EA580C'"
-                            class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                        >
-                            <span>Mở lại phiên đấu giá</span>
-                        </button>
-                    </form>
-                    <form method="POST" action="{{ route('admin.dev-tools.fast-forward-auctions') }}" class="flex-1 min-w-[135px]">
-                        @csrf
-                        <button
-                            type="submit"
-                            style="background-color: #4F46E5; color: #FFFFFF;"
-                            onmouseover="this.style.backgroundColor='#4338CA'"
-                            onmouseout="this.style.backgroundColor='#4F46E5'"
-                            class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                        >
-                            <span>Tua nhanh còn 3 phút</span>
-                        </button>
-                    </form>
-                </div>
+                <form method="POST" action="{{ route('admin.dev-tools.fast-forward-auctions') }}">
+                    @csrf
+                    <button
+                        type="submit"
+                        style="background-color: #4F46E5; color: #FFFFFF;"
+                        onmouseover="this.style.backgroundColor='#4338CA'"
+                        onmouseout="this.style.backgroundColor='#4F46E5'"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                    >
+                        <span>Tua nhanh còn 3 phút</span>
+                    </button>
+                </form>
             </div>
         </div>
     </div>
