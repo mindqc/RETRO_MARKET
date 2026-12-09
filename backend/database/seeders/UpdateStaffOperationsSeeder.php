@@ -129,25 +129,36 @@ class UpdateStaffOperationsSeeder extends Seeder
                 ->delete();
         }
 
+        $now = now();
         $userColumns = Schema::getColumnListing('users');
+        $hashedPassword = Hash::make('12345678');
+
         $candidateAttributes = [
             'display_name' => 'Phạm Công Đoàn',
             'name' => 'Phạm Công Đoàn',
             'full_name' => 'Phạm Công Đoàn',
             'phone' => '0901234504',
-            'password' => Hash::make('12345678'),
-            'role' => UserRole::MODERATOR,
-            'status' => UserStatus::ACTIVE,
-            'email_verified_at' => now(),
+            'password_hash' => $hashedPassword,
+            'password' => $hashedPassword,
+            'role' => UserRole::MODERATOR->value,
+            'status' => UserStatus::ACTIVE->value,
+            'email_verified_at' => $now,
+            'updated_at' => $now,
         ];
 
         $attributes = array_intersect_key($candidateAttributes, array_flip($userColumns));
 
-        User::unguarded(function () use ($attributes): void {
-            User::updateOrCreate(
-                ['email' => 'phamcongdoan@izithrift.vn'],
-                $attributes
-            );
-        });
+        $exists = DB::table('users')
+            ->where('email', 'phamcongdoan@izithrift.vn')
+            ->exists();
+
+        if (! $exists && in_array('created_at', $userColumns, true)) {
+            $attributes['created_at'] = $now;
+        }
+
+        DB::table('users')->updateOrInsert(
+            ['email' => 'phamcongdoan@izithrift.vn'],
+            $attributes
+        );
     }
 }
