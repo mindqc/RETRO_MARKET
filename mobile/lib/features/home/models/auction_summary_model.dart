@@ -50,60 +50,102 @@ class AuctionSummaryModel {
     return diff.inSeconds > 0 && diff.inMinutes <= 10;
   }
 
+  static int _parseInt(dynamic raw, {int defaultValue = 0}) {
+    if (raw == null) return defaultValue;
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    final parsed = num.tryParse(raw.toString().trim());
+    return parsed?.toInt() ?? defaultValue;
+  }
+
+  static double? _parseNullableDouble(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toDouble();
+    final str = raw.toString().trim();
+    if (str.isEmpty) return null;
+    return num.tryParse(str)?.toDouble();
+  }
+
   factory AuctionSummaryModel.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic>? pMap = json['product'] is Map
+        ? Map<String, dynamic>.from(json['product'] as Map)
+        : null;
+
     String? title;
     String? imageUrl;
     String? catName;
     String? cond;
-    if (json['product'] is Map) {
-      final pMap = json['product'] as Map;
-      title = SafeJsonParser.toNullableString(pMap['title']);
-      catName = SafeJsonParser.toNullableString(pMap['category_name']);
+    if (pMap != null) {
+      title = SafeJsonParser.toNullableString(pMap['title'] ?? pMap['name']);
       cond = SafeJsonParser.toNullableString(pMap['condition']);
+      if (pMap['category'] is Map) {
+        catName = SafeJsonParser.toNullableString(
+          (pMap['category'] as Map)['name'],
+        );
+      }
+      catName ??= SafeJsonParser.toNullableString(pMap['category_name']);
       if (pMap['primary_image'] is Map) {
         final imgMap = pMap['primary_image'] as Map;
-        imageUrl = SafeJsonParser.toNullableString(imgMap['image_url']);
-      } else {
-        imageUrl = SafeJsonParser.toNullableString(pMap['primary_image_url']);
+        imageUrl = SafeJsonParser.toNullableString(
+          imgMap['image_url'] ?? imgMap['url'],
+        );
       }
+      imageUrl ??= SafeJsonParser.toNullableString(
+        pMap['primary_image_url'] ?? pMap['image_url'],
+      );
     }
+
     title ??= SafeJsonParser.toStringValue(
-      json['title'],
+      json['product_title'] ?? json['title'],
       defaultValue: 'Phiên đấu giá retro',
     );
-    imageUrl ??= SafeJsonParser.toNullableString(json['primary_image_url']);
+    imageUrl ??= SafeJsonParser.toNullableString(
+      json['primary_image_url'] ?? json['image_url'],
+    );
+    catName ??= SafeJsonParser.toNullableString(json['category_name']);
+    cond ??= SafeJsonParser.toNullableString(json['condition']);
 
     String? sName;
     if (json['seller'] is Map) {
       final sMap = json['seller'] as Map;
-      sName = SafeJsonParser.toNullableString(sMap['display_name']);
+      if (sMap['seller_profile'] is Map) {
+        sName = SafeJsonParser.toNullableString(
+          (sMap['seller_profile'] as Map)['shop_name'],
+        );
+      }
+      sName ??= SafeJsonParser.toNullableString(
+        sMap['shop_name'] ?? sMap['display_name'] ?? sMap['name'],
+      );
     }
+    sName ??= SafeJsonParser.toNullableString(json['seller_display_name']);
 
-    final double? startPrice = SafeJsonParser.toNullableDouble(
-      json['starting_price'],
+    final double? startPrice = _parseNullableDouble(json['starting_price']);
+    final double? rawBid = _parseNullableDouble(
+      json['current_bid'] ??
+          json['current_highest_bid'] ??
+          json['current_price'],
     );
-    final double bid = SafeJsonParser.toDouble(
-      json['current_bid'] ?? json['current_highest_bid'] ?? startPrice,
-      defaultValue: 0.0,
-    );
+    final double bid = (rawBid != null && rawBid > 0)
+        ? rawBid
+        : (startPrice ?? 0.0);
 
     final DateTime? starts = SafeJsonParser.toNullableDateTime(
-      json['auction_starts_at'],
+      json['auction_starts_at'] ?? json['starts_at'],
     );
     final DateTime ends =
         SafeJsonParser.toNullableDateTime(
-          json['auction_ends_at'] ?? json['end_time'],
+          json['auction_ends_at'] ?? json['end_time'] ?? json['ends_at'],
         ) ??
         DateTime.now().add(const Duration(hours: 24));
 
     return AuctionSummaryModel(
-      id: SafeJsonParser.toInt(json['id']),
-      productId: SafeJsonParser.toInt(json['product_id']),
+      id: _parseInt(json['id']),
+      productId: _parseInt(json['product_id'] ?? pMap?['id']),
       title: title,
       currentBid: bid,
       startingPrice: startPrice,
-      bidCount: SafeJsonParser.toInt(json['bid_count'], defaultValue: 0),
-      watchCount: SafeJsonParser.toInt(json['watch_count'], defaultValue: 0),
+      bidCount: _parseInt(json['bid_count'] ?? json['total_bids']),
+      watchCount: _parseInt(json['watch_count']),
       startsAt: starts,
       endsAt: ends,
       primaryImageUrl: imageUrl,
@@ -111,9 +153,8 @@ class AuctionSummaryModel {
         json['status'],
         defaultValue: 'LIVE',
       ),
-      extendedCount: SafeJsonParser.toInt(
-        json['extended_count'],
-        defaultValue: 0,
+      extendedCount: _parseInt(
+        json['extended_count'] ?? json['extension_count'],
       ),
       isOwner: SafeJsonParser.toBool(json['is_owner'], defaultValue: false),
       sellerDisplayName: sName,

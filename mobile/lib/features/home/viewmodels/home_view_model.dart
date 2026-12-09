@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/api_endpoints.dart';
-import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/services/server_time_service.dart';
 import '../../../core/state/base_view_model.dart';
@@ -10,6 +9,8 @@ import '../../../core/utils/product_image_resolver.dart';
 import '../../auctions/repositories/auction_repository.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
+import '../../catalog/models/category_model.dart';
+import '../../catalog/models/product_filter_query.dart';
 import '../../catalog/models/product_summary_model.dart';
 import '../../catalog/repositories/home_catalog_repository.dart';
 import '../models/auction_summary_model.dart';
@@ -115,9 +116,8 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     return false;
   }
 
-  /// Resolves up to [limit] featured products belonging to [seller],
-  /// combining API-embedded products, cached storefront products, current home
-  /// feed items, and matching demo catalog items.
+  /// Resolves up to [limit] real featured products belonging to [seller],
+  /// combining API-embedded products, cached storefront products, and current home feed items.
   List<ProductSummaryModel> featuredProductsForSeller(
     FeaturedSellerModel seller, {
     int limit = 3,
@@ -147,16 +147,6 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
       if (results.length >= limit) break;
       if (_matchesSeller(p, seller)) {
         addCandidate(p);
-      }
-    }
-
-    if (results.length < limit) {
-      final demoProducts = ref.read(retroDemoStoreProvider).demoCatalogProducts;
-      for (final p in demoProducts) {
-        if (results.length >= limit) break;
-        if (_matchesSeller(p, seller)) {
-          addCandidate(p);
-        }
       }
     }
 
@@ -194,7 +184,7 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
         try {
           final response = await repository.dioClient
               .get<Map<String, dynamic>>(ApiEndpoints.sellerDetail(sellerId))
-              .timeout(const Duration(seconds: 4));
+              .timeout(const Duration(seconds: 5));
           final rawData = response.data?['data'];
           final Map<String, dynamic> data;
           if (rawData is Map<String, dynamic>) {
@@ -210,13 +200,17 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
           if (rawProducts is List) {
             for (final item in rawProducts) {
               if (item is Map) {
-                final product = ProductSummaryModel.fromJson(
-                  item is Map<String, dynamic>
-                      ? item
-                      : Map<String, dynamic>.from(item),
-                );
-                if (!product.isSoldOut) {
-                  parsed.add(product);
+                try {
+                  final product = ProductSummaryModel.fromJson(
+                    item is Map<String, dynamic>
+                        ? item
+                        : Map<String, dynamic>.from(item),
+                  );
+                  if (!product.isSoldOut) {
+                    parsed.add(product);
+                  }
+                } catch (_) {
+                  // Skip malformed product item
                 }
               }
             }
@@ -239,15 +233,15 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     }
   }
 
-  /// Loads promotional banners from GET /api/v1/banners with graceful fallback.
+  /// Loads promotional banners from GET /api/v1/banners with isolated try/catch.
   Future<void> _loadBannersWithFallback() async {
     try {
       final fetched = await repository
           .fetchBanners()
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 5));
       if (fetched.isNotEmpty) {
         _banners = List<HomeBannerModel>.unmodifiable(fetched);
-      } else {
+      } else if (_banners.isEmpty) {
         _banners = List<HomeBannerModel>.unmodifiable(fallbackBanners);
       }
     } catch (_) {
@@ -257,8 +251,51 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     }
   }
 
-  /// Fetches real live auctions directly from GET /api/v1/auctions (never demo data).
-  Future<List<AuctionSummaryModel>> _fetchRealLiveAuctions() async {
+  /// Fetches aggregated GET /api/v1/home independently so a failure never crashes other sections.
+  Future<HomeFeedModel?> _fetchHomeEndpointSafely() async {
+    try {
+      return await repository
+          .fetchHomeFeed()
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches real APPROVED FIXED_PRICE products from GET /api/v1/products (synced with Catalog).
+  Future<List<ProductSummaryModel>?> _fetchLatestFixedPriceProductsSafely() async {
+    try {
+      final res = await repository
+          .searchProducts(
+            const ProductFilterQuery(
+              listingType: 'FIXED_PRICE',
+              sort: 'newest',
+              page: 1,
+              perPage: 24,
+            ),
+          )
+          .timeout(const Duration(seconds: 8));
+      return res.items;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches real categories from GET /api/v1/catalog/taxonomy independently.
+  Future<List<CategoryModel>?> _fetchTaxonomyCategoriesSafely() async {
+    try {
+      final taxonomy = await repository
+          .fetchTaxonomy()
+          .timeout(const Duration(seconds: 6));
+      return taxonomy.categories;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches real live auctions directly from GET /api/v1/auctions?tab=live
+  /// using the shared AuctionRepository so Home matches the Auctions tab.
+  Future<List<AuctionSummaryModel>?> _fetchRealLiveAuctionsSafely() async {
     try {
       final currentUserId = ref.read(authViewModelProvider).currentUser?.id;
       final res = await ref
@@ -266,10 +303,10 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
           .fetchHubAuctions(
             tab: 'live',
             page: 1,
-            perPage: 6,
+            perPage: 10,
             currentUserId: currentUserId,
           )
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 8));
       return res.items
           .map(
             (card) => AuctionSummaryModel(
@@ -295,22 +332,8 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
           )
           .toList();
     } catch (_) {
-      return const <AuctionSummaryModel>[];
+      return null;
     }
-  }
-
-  /// Builds a fallback feed for non-auction sections when GET /api/v1/home is unreachable,
-  /// keeping liveAuctions strictly sourced from real API data (never demo auctions).
-  HomeFeedModel _buildDemoFallbackFeed({
-    List<AuctionSummaryModel> realAuctions = const <AuctionSummaryModel>[],
-  }) {
-    final demoStore = ref.read(retroDemoStoreProvider);
-    return HomeFeedModel(
-      categories: RetroDemoMarketplaceStore.fallbackCategories,
-      liveAuctions: realAuctions,
-      featuredSellers: RetroDemoMarketplaceStore.fallbackFeaturedSellers,
-      latestProducts: demoStore.demoCatalogProducts,
-    );
   }
 
   List<AuctionSummaryModel> _filterActiveLiveAuctions(
@@ -322,32 +345,128 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
         .toList();
   }
 
-  /// Fetches aggregated home feed from GET /api/v1/home and banners from GET /api/v1/banners
+  List<AuctionSummaryModel> _mergeUniqueAuctions(
+    List<AuctionSummaryModel> primary,
+    List<AuctionSummaryModel> secondary,
+  ) {
+    final merged = <AuctionSummaryModel>[];
+    final seenIds = <int>{};
+    for (final auction in [...primary, ...secondary]) {
+      if (auction.id > 0 && seenIds.add(auction.id)) {
+        merged.add(auction);
+      }
+    }
+    return merged;
+  }
+
+  List<ProductSummaryModel> _mergeFixedPriceProducts(
+    List<ProductSummaryModel> primary,
+    List<ProductSummaryModel> secondary,
+  ) {
+    final merged = <ProductSummaryModel>[];
+    final seenIds = <int>{};
+    for (final product in [...primary, ...secondary]) {
+      if (product.id <= 0) continue;
+      if (product.listingType.toUpperCase() == 'AUCTION') continue;
+      if (seenIds.add(product.id)) {
+        merged.add(product);
+      }
+    }
+    return merged;
+  }
+
+  /// Derives real seller cards from real backend products if /api/v1/home
+  /// did not return featured_sellers (never fabricates mock shops).
+  List<FeaturedSellerModel> _deriveRealSellersFromProducts(
+    List<ProductSummaryModel> products,
+  ) {
+    final bySellerId = <int, List<ProductSummaryModel>>{};
+    for (final product in products) {
+      final sid = product.sellerId;
+      if (sid == null || sid <= 0) continue;
+      bySellerId.putIfAbsent(sid, () => <ProductSummaryModel>[]).add(product);
+    }
+
+    final sellers = <FeaturedSellerModel>[];
+    bySellerId.forEach((sellerId, sellerProducts) {
+      final sample = sellerProducts.first;
+      sellers.add(
+        FeaturedSellerModel(
+          id: sellerId,
+          userId: sellerId,
+          shopName: sample.displaySellerName,
+          shopSlug: sample.sellerShopSlug ?? '',
+          avatarUrl: sample.sellerAvatarUrl,
+          region: sample.location,
+          activeProductsCount: sellerProducts.length,
+          featuredProducts: sellerProducts.take(3).toList(),
+        ),
+      );
+    });
+    return sellers;
+  }
+
+  /// Loads all Home sections concurrently with isolated try/catch per API source.
+  /// Never falls back to hardcoded mock shops, categories, or products.
+  Future<({HomeFeedModel feed, bool anySucceeded})> _fetchAggregatedHomeData() async {
+    final bannersFuture = _loadBannersWithFallback();
+    final homeFuture = _fetchHomeEndpointSafely();
+    final productsFuture = _fetchLatestFixedPriceProductsSafely();
+    final taxonomyFuture = _fetchTaxonomyCategoriesSafely();
+    final auctionsFuture = _fetchRealLiveAuctionsSafely();
+
+    await bannersFuture;
+    final homeFeed = await homeFuture;
+    final catalogProducts = await productsFuture;
+    final taxonomyCategories = await taxonomyFuture;
+    final hubLiveAuctions = await auctionsFuture;
+
+    final anySucceeded = homeFeed != null ||
+        catalogProducts != null ||
+        taxonomyCategories != null ||
+        hubLiveAuctions != null;
+
+    final categories = (taxonomyCategories != null && taxonomyCategories.isNotEmpty)
+        ? taxonomyCategories
+        : (homeFeed?.categories ?? const <CategoryModel>[]);
+
+    final liveAuctions = _mergeUniqueAuctions(
+      _filterActiveLiveAuctions(hubLiveAuctions ?? const <AuctionSummaryModel>[]),
+      _filterActiveLiveAuctions(homeFeed?.liveAuctions ?? const <AuctionSummaryModel>[]),
+    );
+
+    final latestProducts = _mergeFixedPriceProducts(
+      catalogProducts ?? const <ProductSummaryModel>[],
+      homeFeed?.latestProducts ?? const <ProductSummaryModel>[],
+    );
+
+    final backendSellers = homeFeed?.featuredSellers ?? const <FeaturedSellerModel>[];
+    final featuredSellers = backendSellers.isNotEmpty
+        ? backendSellers
+        : _deriveRealSellersFromProducts(latestProducts);
+
+    return (
+      feed: HomeFeedModel(
+        categories: categories,
+        liveAuctions: liveAuctions,
+        featuredSellers: featuredSellers,
+        latestProducts: latestProducts,
+      ),
+      anySucceeded: anySucceeded,
+    );
+  }
+
+  /// Fetches real Home feed sections independently (categories, live auctions,
+  /// featured sellers, and approved fixed-price products).
   Future<void> loadHomeFeed() async {
     setLoading();
-    final bannersFuture = _loadBannersWithFallback();
-    try {
-      final feed = await repository.fetchHomeFeed();
-      await bannersFuture;
-      final feedLiveAuctions = _filterActiveLiveAuctions(feed.liveAuctions);
-      final realAuctions = feedLiveAuctions.isNotEmpty
-          ? feedLiveAuctions
-          : _filterActiveLiveAuctions(await _fetchRealLiveAuctions());
-      final isFeedEmpty = feed.categories.isEmpty &&
-          realAuctions.isEmpty &&
-          feed.featuredSellers.isEmpty &&
-          feed.latestProducts.isEmpty;
-      if (isFeedEmpty) {
-        setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
-      } else {
-        setSuccess(feed.copyWith(liveAuctions: realAuctions));
-      }
-    } catch (_) {
-      await bannersFuture;
-      final realAuctions = _filterActiveLiveAuctions(
-        await _fetchRealLiveAuctions(),
-      );
-      setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
+    final result = await _fetchAggregatedHomeData();
+    if (result.anySucceeded) {
+      setSuccess(result.feed);
+    } else if (state.data != null) {
+      setSuccess(state.data!);
+    } else {
+      setError('Không thể tải dữ liệu Trang chủ. Vui lòng kiểm tra kết nối và thử lại.');
     }
   }
 
@@ -355,33 +474,13 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   Future<void> refresh() async {
     _sellerPreviewProductsCache.clear();
     _attemptedSellerPreviewIds.clear();
-    final bannersFuture = _loadBannersWithFallback();
-    try {
-      final feed = await repository.fetchHomeFeed();
-      await bannersFuture;
-      final feedLiveAuctions = _filterActiveLiveAuctions(feed.liveAuctions);
-      final realAuctions = feedLiveAuctions.isNotEmpty
-          ? feedLiveAuctions
-          : _filterActiveLiveAuctions(await _fetchRealLiveAuctions());
-      final isFeedEmpty = feed.categories.isEmpty &&
-          realAuctions.isEmpty &&
-          feed.featuredSellers.isEmpty &&
-          feed.latestProducts.isEmpty;
-      setSuccess(
-        isFeedEmpty
-            ? _buildDemoFallbackFeed(realAuctions: realAuctions)
-            : feed.copyWith(liveAuctions: realAuctions),
-      );
-    } catch (e) {
-      await bannersFuture;
-      if (state.data != null) {
-        setSuccess(state.data!);
-      } else {
-        final realAuctions = _filterActiveLiveAuctions(
-          await _fetchRealLiveAuctions(),
-        );
-        setSuccess(_buildDemoFallbackFeed(realAuctions: realAuctions));
-      }
+    final result = await _fetchAggregatedHomeData();
+    if (result.anySucceeded) {
+      setSuccess(result.feed);
+    } else if (state.data != null) {
+      setSuccess(state.data!);
+    } else {
+      setError('Không thể làm mới dữ liệu Trang chủ. Vui lòng thử lại.');
     }
   }
 
@@ -392,24 +491,6 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     if (!authVM.isAuthenticated) {
       _showGuestLoginPrompt(context);
       return false;
-    }
-
-    // Handle demo catalog products cleanly via RetroDemoMarketplaceStore
-    final demoStore = ref.read(retroDemoStoreProvider);
-    final isDemoItem = demoStore.demoCatalogProducts.any((p) => p.id == productId);
-    if (isDemoItem) {
-      demoStore.toggleLocalFavorite(productId);
-      final currentFeed = state.data;
-      if (currentFeed != null) {
-        final idx = currentFeed.latestProducts.indexWhere((p) => p.id == productId);
-        if (idx != -1) {
-          final updated = List<ProductSummaryModel>.from(currentFeed.latestProducts);
-          final orig = updated[idx];
-          updated[idx] = orig.copyWith(isFavorited: demoStore.isProductFavorited(productId));
-          setSuccess(currentFeed.copyWith(latestProducts: updated));
-        }
-      }
-      return true;
     }
 
     final currentFeed = state.data;
@@ -438,9 +519,18 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
 
     try {
       final result = await repository.toggleFavorite(productId);
-      if (result['favorite_count'] != null) {
-        final serverCount = (result['favorite_count'] as num).toInt();
-        final serverFavorited = result['is_favorited'] as bool? ?? nextFavorited;
+      final rawCount = result['favorite_count'];
+      if (rawCount != null) {
+        final serverCount =
+            num.tryParse(rawCount.toString().trim())?.toInt() ?? nextCount;
+        final rawFavorited = result['is_favorited'];
+        final serverFavorited = rawFavorited is bool
+            ? rawFavorited
+            : (rawFavorited?.toString().toLowerCase() == 'true'
+                ? true
+                : (rawFavorited?.toString().toLowerCase() == 'false'
+                    ? false
+                    : nextFavorited));
         final syncedList = List<ProductSummaryModel>.from(
           state.data?.latestProducts ?? const [],
         );

@@ -14,6 +14,7 @@ class FeaturedSellerModel {
   final double ratingAvg;
   final int ratingCount;
   final String? region;
+  final int activeProductsCount;
   final List<ProductSummaryModel> featuredProducts;
 
   const FeaturedSellerModel({
@@ -28,14 +29,31 @@ class FeaturedSellerModel {
     this.ratingAvg = 5.0,
     this.ratingCount = 0,
     this.region,
+    this.activeProductsCount = 0,
     this.featuredProducts = const [],
   });
 
   double get rating => ratingAvg;
-  int get activeListingsCount => completedOrdersCount;
+  int get activeListingsCount =>
+      activeProductsCount > 0 ? activeProductsCount : featuredProducts.length;
   String get name => shopName;
   String get displayName => shopName;
   int get targetSellerId => userId > 0 ? userId : id;
+
+  static int _parseInt(dynamic raw, {int defaultValue = 0}) {
+    if (raw == null) return defaultValue;
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    final parsed = num.tryParse(raw.toString().trim());
+    return parsed?.toInt() ?? defaultValue;
+  }
+
+  static double _parseDouble(dynamic raw, {double defaultValue = 0.0}) {
+    if (raw == null) return defaultValue;
+    if (raw is num) return raw.toDouble();
+    final parsed = num.tryParse(raw.toString().trim());
+    return parsed?.toDouble() ?? defaultValue;
+  }
 
   static Map<String, dynamic>? _asMap(dynamic raw) {
     if (raw is Map<String, dynamic>) return raw;
@@ -102,8 +120,8 @@ class FeaturedSellerModel {
         _humanizeSlug(slug) ??
         'Tiệm đồ si Retro';
 
-    final resolvedId = SafeJsonParser.toInt(json['id']);
-    final resolvedUserId = SafeJsonParser.toInt(
+    final resolvedId = _parseInt(json['id']);
+    final resolvedUserId = _parseInt(
       json['user_id'] ?? userMap?['id'] ?? json['id'],
     );
 
@@ -115,6 +133,7 @@ class FeaturedSellerModel {
       json['region'] ??
           json['city'] ??
           json['district'] ??
+          json['location'] ??
           sellerProfileMap?['city'] ??
           userProfileMap?['city'],
     );
@@ -129,10 +148,22 @@ class FeaturedSellerModel {
       for (final item in rawProducts) {
         final itemMap = _asMap(item);
         if (itemMap != null) {
-          parsedProducts.add(ProductSummaryModel.fromJson(itemMap));
+          try {
+            parsedProducts.add(ProductSummaryModel.fromJson(itemMap));
+          } catch (_) {
+            // Skip malformed nested product without breaking seller card
+          }
         }
       }
     }
+
+    final resolvedActiveProducts = _parseInt(
+      json['active_listings_count'] ??
+          json['products_count'] ??
+          json['active_products_count'] ??
+          sellerProfileMap?['active_listings_count'],
+      defaultValue: parsedProducts.length,
+    );
 
     return FeaturedSellerModel(
       id: resolvedId > 0 ? resolvedId : resolvedUserId,
@@ -140,29 +171,30 @@ class FeaturedSellerModel {
       shopName: resolvedShopName,
       shopSlug: slug,
       bio: resolvedBio,
-      trustScore: SafeJsonParser.toDouble(
+      trustScore: _parseDouble(
         json['trust_score'] ?? sellerProfileMap?['trust_score'],
         defaultValue: 100.0,
       ),
-      completedOrdersCount: SafeJsonParser.toInt(
+      completedOrdersCount: _parseInt(
         json['completed_orders_count'] ??
             sellerProfileMap?['completed_orders_count'],
         defaultValue: 0,
       ),
       avatarUrl: avatar,
-      ratingAvg: SafeJsonParser.toDouble(
+      ratingAvg: _parseDouble(
         json['rating_avg'] ??
             json['average_rating'] ??
             sellerProfileMap?['average_rating'],
         defaultValue: 5.0,
       ),
-      ratingCount: SafeJsonParser.toInt(
+      ratingCount: _parseInt(
         json['rating_count'] ??
             json['review_count'] ??
             sellerProfileMap?['review_count'],
         defaultValue: 0,
       ),
       region: resolvedRegion,
+      activeProductsCount: resolvedActiveProducts,
       featuredProducts: parsedProducts,
     );
   }

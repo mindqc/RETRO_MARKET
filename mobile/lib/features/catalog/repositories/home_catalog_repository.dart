@@ -97,21 +97,17 @@ class HomeCatalogRepository {
 
   HomeCatalogRepository({required this.dioClient});
 
+  Map<String, dynamic> _asStringMap(dynamic raw) {
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return <String, dynamic>{};
+  }
+
   /// Fetches aggregated Home Discovery feed (M-HM-01)
   /// GET /api/v1/home
   Future<HomeFeedModel> fetchHomeFeed() async {
     final response = await dioClient.get<Map<String, dynamic>>(ApiEndpoints.home);
-    final rawData = response.data?['data'];
-
-    final Map<String, dynamic> data;
-    if (rawData is Map<String, dynamic>) {
-      data = rawData;
-    } else if (rawData is Map) {
-      data = Map<String, dynamic>.from(rawData);
-    } else {
-      data = <String, dynamic>{};
-    }
-
+    final data = _asStringMap(response.data?['data']);
     return HomeFeedModel.fromJson(data);
   }
 
@@ -139,10 +135,12 @@ class HomeCatalogRepository {
 
     final banners = <HomeBannerModel>[];
     for (final item in rawList) {
-      if (item is Map<String, dynamic>) {
-        banners.add(HomeBannerModel.fromJson(item));
-      } else if (item is Map) {
-        banners.add(HomeBannerModel.fromJson(Map<String, dynamic>.from(item)));
+      if (item is Map) {
+        try {
+          banners.add(HomeBannerModel.fromJson(_asStringMap(item)));
+        } catch (_) {
+          // Skip malformed banner item
+        }
       }
     }
     banners.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
@@ -153,7 +151,7 @@ class HomeCatalogRepository {
   /// GET /api/v1/catalog/taxonomy
   Future<TaxonomyModel> fetchTaxonomy() async {
     final response = await dioClient.get<Map<String, dynamic>>(ApiEndpoints.taxonomy);
-    final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+    final data = _asStringMap(response.data?['data']);
     return TaxonomyModel.fromJson(data);
   }
 
@@ -163,9 +161,7 @@ class HomeCatalogRepository {
     return dioClient.getPaginated<ProductSummaryModel>(
       ApiEndpoints.products,
       queryParameters: query.toQueryParameters(),
-      fromJsonItem: (item) => ProductSummaryModel.fromJson(
-        item is Map<String, dynamic> ? item : Map<String, dynamic>.from(item as Map),
-      ),
+      fromJsonItem: (item) => ProductSummaryModel.fromJson(_asStringMap(item)),
     );
   }
 
@@ -175,7 +171,7 @@ class HomeCatalogRepository {
     final response = await dioClient.get<Map<String, dynamic>>(
       ApiEndpoints.productDetail(productId),
     );
-    final data = response.data?['data'] as Map<String, dynamic>? ?? {};
+    final data = _asStringMap(response.data?['data']);
     return ProductDetailModel.fromJson(data);
   }
 
@@ -185,7 +181,7 @@ class HomeCatalogRepository {
     final response = await dioClient.post<Map<String, dynamic>>(
       ApiEndpoints.toggleFavorite(productId),
     );
-    return response.data?['data'] as Map<String, dynamic>? ?? {};
+    return _asStringMap(response.data?['data']);
   }
 
   /// Adds a product to the user's cart (M-CR-01 / OF-01)
@@ -198,7 +194,7 @@ class HomeCatalogRepository {
         'quantity': quantity,
       },
     );
-    return response.data?['data'] as Map<String, dynamic>? ?? {};
+    return _asStringMap(response.data?['data']);
   }
 }
 

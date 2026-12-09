@@ -23,7 +23,11 @@ class HomeFeedModel {
     if (json['categories'] is List) {
       for (final item in json['categories'] as List) {
         if (item is Map) {
-          cats.add(CategoryModel.fromJson(Map<String, dynamic>.from(item)));
+          try {
+            cats.add(CategoryModel.fromJson(Map<String, dynamic>.from(item)));
+          } catch (_) {
+            // Skip malformed category item without failing Home feed
+          }
         }
       }
     }
@@ -33,7 +37,13 @@ class HomeFeedModel {
     if (json['live_auctions'] is List) {
       for (final item in json['live_auctions'] as List) {
         if (item is Map) {
-          auctions.add(AuctionSummaryModel.fromJson(Map<String, dynamic>.from(item)));
+          try {
+            auctions.add(
+              AuctionSummaryModel.fromJson(Map<String, dynamic>.from(item)),
+            );
+          } catch (_) {
+            // Skip malformed auction item without failing Home feed
+          }
         }
       }
     }
@@ -43,7 +53,13 @@ class HomeFeedModel {
     if (json['featured_sellers'] is List) {
       for (final item in json['featured_sellers'] as List) {
         if (item is Map) {
-          sellers.add(FeaturedSellerModel.fromJson(Map<String, dynamic>.from(item)));
+          try {
+            sellers.add(
+              FeaturedSellerModel.fromJson(Map<String, dynamic>.from(item)),
+            );
+          } catch (_) {
+            // Skip malformed seller item without failing Home feed
+          }
         }
       }
     }
@@ -53,7 +69,13 @@ class HomeFeedModel {
     if (json['latest_products'] is List) {
       for (final item in json['latest_products'] as List) {
         if (item is Map) {
-          products.add(ProductSummaryModel.fromJson(Map<String, dynamic>.from(item)));
+          try {
+            products.add(
+              ProductSummaryModel.fromJson(Map<String, dynamic>.from(item)),
+            );
+          } catch (_) {
+            // Skip malformed product item without failing Home feed
+          }
         }
       }
     }

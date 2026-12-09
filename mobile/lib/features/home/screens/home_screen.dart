@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -49,6 +48,34 @@ class _HomeCategoryEntry {
   const _HomeCategoryEntry({
     required this.id,
     required this.name,
+  });
+}
+
+class _NearbyShopCardData {
+  final int sellerId;
+  final String shopName;
+  final String district;
+  final String distanceLabel;
+  final String specialtyTag;
+  final String? avatarUrl;
+  final String? coverImageUrl;
+  final String fallbackCoverAsset;
+  final double ratingAvg;
+  final int completedOrdersCount;
+  final int activeItemsCount;
+
+  const _NearbyShopCardData({
+    required this.sellerId,
+    required this.shopName,
+    required this.district,
+    required this.distanceLabel,
+    required this.specialtyTag,
+    this.avatarUrl,
+    this.coverImageUrl,
+    required this.fallbackCoverAsset,
+    required this.ratingAvg,
+    required this.completedOrdersCount,
+    required this.activeItemsCount,
   });
 }
 
@@ -300,7 +327,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final homeVM = ref.watch(homeViewModelProvider);
-    final demoStore = ref.watch(retroDemoStoreProvider);
     final state = homeVM.state;
     final feed = state.data;
 
@@ -324,7 +350,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ref,
               feed ?? const HomeFeedModel(),
               homeVM,
-              demoStore,
             );
           },
         ),
@@ -332,53 +357,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// Builds the carousel auction list strictly from real backend auctions (no demo fallback).
-  List<AuctionSummaryModel> _resolveCarouselAuctions(
-    HomeFeedModel feed,
-    RetroDemoMarketplaceStore demoStore,
-  ) {
+  /// Builds the carousel auction list strictly from real backend LIVE auctions.
+  List<AuctionSummaryModel> _resolveCarouselAuctions(HomeFeedModel feed) {
     return List<AuctionSummaryModel>.from(feed.liveAuctions);
   }
 
-  /// Builds New Arrivals horizontal carousel items (backend first, enriched if sparse).
-  List<ProductSummaryModel> _resolveNewArrivals(
-    HomeFeedModel feed,
-    RetroDemoMarketplaceStore demoStore,
-  ) {
-    final result = <ProductSummaryModel>[...feed.latestProducts];
-    if (result.length < 8) {
-      final existingIds = result.map((p) => p.id).toSet();
-      for (final demo in demoStore.demoCatalogProducts) {
-        if (!existingIds.contains(demo.id)) {
-          result.add(demo);
-        }
-        if (result.length >= 10) break;
-      }
-    }
-    return result.take(10).toList();
+  /// Builds New Arrivals horizontal carousel items strictly from real backend products.
+  List<ProductSummaryModel> _resolveNewArrivals(HomeFeedModel feed) {
+    return feed.latestProducts.take(10).toList();
   }
 
-  /// Builds the full product discovery feed (backend items + 44 diverse demo items).
-  List<ProductSummaryModel> _resolveDiscoveryProducts(
-    HomeFeedModel feed,
-    RetroDemoMarketplaceStore demoStore,
-  ) {
+  /// Builds the product discovery feed strictly from real backend products.
+  List<ProductSummaryModel> _resolveDiscoveryProducts(HomeFeedModel feed) {
     final merged = <ProductSummaryModel>[];
     final seenIds = <int>{};
     for (final item in feed.latestProducts) {
-      if (seenIds.add(item.id)) merged.add(item);
-    }
-    for (final item in demoStore.demoCatalogProducts) {
-      if (seenIds.add(item.id)) merged.add(item);
+      if (item.id > 0 && seenIds.add(item.id)) {
+        merged.add(item);
+      }
     }
     return merged;
   }
 
-  /// Merges live backend featured sellers with curated local nearby thrift shops.
-  List<DemoNearbyShopInfo> _resolveNearbyShops(
+  /// Maps real backend featured sellers to storefront card view models (zero mock shops).
+  List<_NearbyShopCardData> _resolveNearbyShops(
     List<FeaturedSellerModel> backendSellers,
+    HomeViewModel homeVM,
   ) {
-    final result = <DemoNearbyShopInfo>[];
+    final result = <_NearbyShopCardData>[];
     final seenIds = <int>{};
 
     const coverAssets = [
@@ -391,55 +397,50 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ProductImageResolver.assetKnitCardigan,
       ProductImageResolver.assetFilmCamera,
     ];
-    const districts = [
-      'Quận 1, TP.HCM',
-      'Quận 3, TP.HCM',
-      'Bình Thạnh, TP.HCM',
-      'Phú Nhuận, TP.HCM',
-      'Thủ Đức, TP.HCM',
-    ];
 
     for (var i = 0; i < backendSellers.length; i++) {
       final s = backendSellers[i];
-      final targetId = s.userId > 0 ? s.userId : s.id;
-      if (!seenIds.add(targetId)) continue;
+      final targetId = s.targetSellerId;
+      if (targetId <= 0 || !seenIds.add(targetId)) continue;
 
-      final matchingDemos = RetroDemoMarketplaceStore.demoNearbyShops.where(
-        (d) => d.sellerId == targetId || d.shopSlug == s.shopSlug,
-      );
-      final matchingDemo =
-          matchingDemos.isNotEmpty ? matchingDemos.first : null;
-      if (matchingDemo != null) {
-        result.add(matchingDemo);
-      } else {
-        result.add(
-          DemoNearbyShopInfo(
+      final sellerProducts = homeVM.featuredProductsForSeller(s, limit: 3);
+      String? coverUrl;
+      for (final p in sellerProducts) {
+        final candidate = p.primaryThumbnailUrl ?? p.primaryImageUrl;
+        if (candidate != null &&
+            candidate.trim().isNotEmpty &&
+            (candidate.startsWith('http://') ||
+                candidate.startsWith('https://'))) {
+          coverUrl = candidate.trim();
+          break;
+        }
+      }
+
+      final activeCount = s.activeListingsCount > 0
+          ? s.activeListingsCount
+          : sellerProducts.length;
+
+      result.add(
+        _NearbyShopCardData(
+          sellerId: targetId,
+          shopName: s.shopName,
+          district: (s.region != null && s.region!.trim().isNotEmpty)
+              ? s.region!.trim()
+              : 'TP. Hồ Chí Minh',
+          distanceLabel: ProductImageResolver.nearbyDistanceLabel(
             sellerId: targetId,
-            shopName: s.shopName,
-            shopSlug: s.shopSlug,
-            district: districts[i % districts.length],
-            distanceLabel: ProductImageResolver.nearbyDistanceLabel(
-              sellerId: targetId,
-            ),
-            specialtyTag: 'Đồ si tuyển chọn',
-            coverAsset: coverAssets[i % coverAssets.length],
-            bio: s.bio ?? 'Tiệm đồ si tuyển chọn uy tín trên izithrift.',
-            trustScore: s.trustScore,
-            ratingAvg: s.ratingAvg > 0 ? s.ratingAvg : 4.8,
-            completedOrdersCount:
-                s.completedOrdersCount > 0 ? s.completedOrdersCount : 64,
-            followersCount: 180 + (i * 45),
-            activeItemsCount: 18 + (i * 5),
           ),
-        );
-      }
+          specialtyTag: 'Đồ si tuyển chọn',
+          avatarUrl: s.avatarUrl,
+          coverImageUrl: coverUrl,
+          fallbackCoverAsset: coverAssets[i % coverAssets.length],
+          ratingAvg: s.ratingAvg > 0 ? s.ratingAvg : 5.0,
+          completedOrdersCount: s.completedOrdersCount,
+          activeItemsCount: activeCount,
+        ),
+      );
     }
 
-    for (final demoShop in RetroDemoMarketplaceStore.demoNearbyShops) {
-      if (seenIds.add(demoShop.sellerId)) {
-        result.add(demoShop);
-      }
-    }
     return result;
   }
 
@@ -448,12 +449,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetRef ref,
     HomeFeedModel feed,
     HomeViewModel homeVM,
-    RetroDemoMarketplaceStore demoStore,
   ) {
-    final carouselAuctions = _resolveCarouselAuctions(feed, demoStore);
-    final newArrivals = _resolveNewArrivals(feed, demoStore);
-    final nearbyShops = _resolveNearbyShops(feed.featuredSellers);
-    final discoveryProducts = _resolveDiscoveryProducts(feed, demoStore);
+    final carouselAuctions = _resolveCarouselAuctions(feed);
+    final newArrivals = _resolveNewArrivals(feed);
+    final nearbyShops = _resolveNearbyShops(feed.featuredSellers, homeVM);
+    final discoveryProducts = _resolveDiscoveryProducts(feed);
+    final isInitialLoading = homeVM.state.isLoading &&
+        carouselAuctions.isEmpty &&
+        newArrivals.isEmpty &&
+        nearbyShops.isEmpty;
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -527,28 +531,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           _buildHeroBannerCarousel(context, homeVM.banners),
           const SizedBox(height: DesignTokens.spaceLg + 4),
 
-          // ── 4. Featured Auctions ("Đấu giá nổi bật") — Horizontal Carousel
+          // ── 4. Live Auctions ("Đấu giá đang diễn ra") — Horizontal Carousel
           if (carouselAuctions.isNotEmpty) ...[
             _buildAuctionCarouselModule(context, ref, carouselAuctions),
             const SizedBox(height: DesignTokens.spaceLg + 4),
           ],
 
-          // ── 5. New Arrivals ("Hàng mới lên kệ") — Horizontal Carousel ────
-          if (newArrivals.isNotEmpty) ...[
-            _buildNewArrivalsCarouselSection(context, newArrivals, homeVM),
-            const SizedBox(height: DesignTokens.spaceXl),
+          if (isInitialLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: Center(
+                child: CircularProgressIndicator(color: AppColors.pineDeep),
+              ),
+            )
+          else ...[
+            // ── 5. New Arrivals ("Hàng mới lên kệ") — Horizontal Carousel ──
+            if (newArrivals.isNotEmpty) ...[
+              _buildNewArrivalsCarouselSection(context, newArrivals, homeVM),
+              const SizedBox(height: DesignTokens.spaceXl),
+            ],
+
+            // ── 6. Nearby Thrift Shops ("Tiệm đồ si ở gần bạn") — Store Cards
+            if (nearbyShops.isNotEmpty) ...[
+              _buildNearbyThriftShopsSection(context, nearbyShops),
+              const SizedBox(height: DesignTokens.spaceXl),
+            ],
+
+            // ── 7. Discovery Feed ("Bạn có thể đang tìm kiếm") — Paginated Grid
+            if (discoveryProducts.isNotEmpty)
+              _buildSecondhandDiscoveryFeedSection(
+                context,
+                discoveryProducts,
+                homeVM,
+              ),
           ],
-
-          // ── 6. Nearby Thrift Shops ("Tiệm đồ si ở gần bạn") — Store Cards
-          _buildNearbyThriftShopsSection(context, nearbyShops),
-          const SizedBox(height: DesignTokens.spaceXl),
-
-          // ── 7. Discovery Feed ("Bạn có thể đang tìm kiếm") — Paginated Grid
-          _buildSecondhandDiscoveryFeedSection(
-            context,
-            discoveryProducts,
-            homeVM,
-          ),
         ],
       ),
     );
@@ -617,12 +633,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     }
 
-    if (entries.isEmpty) {
-      for (final fallback in RetroDemoMarketplaceStore.fallbackCategories) {
-        appendCategoryModel(fallback);
-      }
-    }
-
     return entries;
   }
 
@@ -633,6 +643,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ) {
     final searchVM = ref.watch(catalogSearchViewModelProvider);
     final categories = _resolveHomeCategories(searchVM, backendCategories);
+    if (categories.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLg),
@@ -1444,7 +1457,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Featured Auctions ("Đấu giá nổi bật") — Distinctive Live Header + Carousel
+  // 4. Live Auctions ("Đấu giá đang diễn ra") — Distinctive Live Header + Carousel
   // ---------------------------------------------------------------------------
   Widget _buildAuctionCarouselModule(
     BuildContext context,
@@ -1484,7 +1497,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            'Đấu giá nổi bật',
+                            'Đấu giá đang diễn ra',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.headingMedium.copyWith(
@@ -1525,7 +1538,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      'Săn món vintage hiếm theo thời gian thực',
+                      '${auctions.length} phiên đang mở — đặt giá theo thời gian thực',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.caption.copyWith(
@@ -1539,23 +1552,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               _buildSectionActionPill(
                 label: 'Xem tất cả',
                 color: AppColors.priceCrimson,
-                onTap: () {
-                  final allowed = requireAuthOrPrompt(
-                    context,
-                    ref,
-                    featureTitle: 'Đăng nhập để tham gia Đấu giá',
-                    description:
-                        'Theo dõi phiên trực tiếp, đặt giá thời gian thực và săn các món đồ vintage hiếm.',
-                    intendedTarget: const PendingNavigationTarget(
-                      route: AppRoutes.auctions,
-                      useGo: true,
-                    ),
-                    icon: Icons.gavel_rounded,
-                  );
-                  if (allowed) {
-                    context.go(AppRoutes.auctions);
-                  }
-                },
+                onTap: () => context.go(AppRoutes.auctions),
               ),
             ],
           ),
@@ -1588,23 +1585,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   extendedCount: auction.extendedCount,
                   isOwner: auction.isOwner,
                   compactCarousel: true,
-                  onTap: () {
-                    final targetPath = AppRoutes.auctionRoomPath(auction.id);
-                    final allowed = requireAuthOrPrompt(
-                      context,
-                      ref,
-                      featureTitle: 'Đăng nhập để vào phòng đấu giá',
-                      description:
-                          'Đặt giá trực tiếp, nhận thông báo vượt giá và giữ quyền mua ngay khi phiên kết thúc.',
-                      intendedTarget: PendingNavigationTarget(
-                        route: targetPath,
-                      ),
-                      icon: Icons.gavel_rounded,
-                    );
-                    if (allowed) {
-                      context.push(targetPath);
-                    }
-                  },
+                  onTap: () => context.push(AppRoutes.auctionRoomPath(auction.id)),
                 ),
               );
             },
@@ -1726,7 +1707,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   // ---------------------------------------------------------------------------
   Widget _buildNearbyThriftShopsSection(
     BuildContext context,
-    List<DemoNearbyShopInfo> shops,
+    List<_NearbyShopCardData> shops,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1807,9 +1788,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildNearbyShopCard(
     BuildContext context,
-    DemoNearbyShopInfo shop,
+    _NearbyShopCardData shop,
     int index,
   ) {
+    final Widget coverWidget = (shop.coverImageUrl != null &&
+            shop.coverImageUrl!.isNotEmpty)
+        ? Image.network(
+            shop.coverImageUrl!,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Image.asset(
+              shop.fallbackCoverAsset,
+              fit: BoxFit.cover,
+            ),
+          )
+        : Image.asset(
+            shop.fallbackCoverAsset,
+            fit: BoxFit.cover,
+          );
+
     return SizedBox(
       width: 220,
       child: Material(
@@ -1837,10 +1833,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.asset(
-                        shop.coverAsset,
-                        fit: BoxFit.cover,
-                      ),
+                      coverWidget,
                       DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
@@ -1930,30 +1923,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             RetroShopAvatar(
                               sellerId: shop.sellerId,
                               shopName: shop.shopName,
+                              avatarUrl: shop.avatarUrl,
                               size: 32,
                               borderColor: Colors.white,
                               borderWidth: 1.8,
                             ),
-                            const SizedBox(width: 7),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.45),
-                                borderRadius: DesignTokens.borderRadiusFull,
-                              ),
-                              child: Text(
-                                '${shop.activeItemsCount} món đang bán',
-                                style: const TextStyle(
-                                  fontFamily: AppTypography.fontBody,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
+                            if (shop.activeItemsCount > 0) ...[
+                              const SizedBox(width: 7),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  borderRadius: DesignTokens.borderRadiusFull,
+                                ),
+                                child: Text(
+                                  '${shop.activeItemsCount} món đang bán',
+                                  style: const TextStyle(
+                                    fontFamily: AppTypography.fontBody,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
