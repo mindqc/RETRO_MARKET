@@ -6,17 +6,39 @@
 @section('content')
 @php
     $currentUser = auth('web')->user();
-    $isAdmin = $currentUser && $currentUser->isAdmin();
+    $isAdmin = isset($isAdmin) ? (bool) $isAdmin : ($currentUser && $currentUser->isAdmin());
+    $canResolveCase = isset($canResolve)
+        ? (bool) $canResolve
+        : ($currentUser && ($currentUser->isAdmin() || $currentUser->isModerator()));
+
     $st = $dispute->status instanceof \App\Enums\DisputeStatus ? $dispute->status : \App\Enums\DisputeStatus::tryFrom($dispute->status);
     $isResolved = ($st === \App\Enums\DisputeStatus::RESOLVED);
-    $statusColor = match($st) {
-        \App\Enums\DisputeStatus::OPEN => 'text-rose-600',
-        \App\Enums\DisputeStatus::NEED_MORE_INFO => 'text-amber-700',
-        \App\Enums\DisputeStatus::RESOLVED => 'text-[#148F68]',
-        default => 'text-[#64748B]',
-    };
+    $verdictCode = strtoupper((string) ($dispute->admin_verdict ?? ''));
+
+    if ($isResolved && in_array($verdictCode, ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND'], true)) {
+        $statusLabel = 'Đã hoàn tiền';
+        $statusColor = 'text-[#148F68]';
+    } elseif ($isResolved && $verdictCode === 'RELEASE_TO_SELLER') {
+        $statusLabel = 'Đã từ chối khiếu nại';
+        $statusColor = 'text-[#475569]';
+    } elseif ($st === \App\Enums\DisputeStatus::NEED_MORE_INFO) {
+        $statusLabel = 'Chờ bổ sung chứng cứ';
+        $statusColor = 'text-amber-700';
+    } elseif ($st === \App\Enums\DisputeStatus::OPEN) {
+        $statusLabel = 'Chờ xử lý';
+        $statusColor = 'text-rose-600';
+    } else {
+        $statusLabel = $st?->label() ?? (string) $dispute->status;
+        $statusColor = 'text-[#64748B]';
+    }
+
     $reasonLabel = match($dispute->reason_category) {
         'ITEM_NOT_AS_DESCRIBED' => 'Hàng không đúng mô tả',
+        'DAMAGED_DEFECTIVE' => 'Sản phẩm bị lỗi / hư hỏng',
+        'MISSING_WRONG_SIZE' => 'Thiếu hàng / sai kích cỡ',
+        'COUNTERFEIT_FAKE' => 'Nghi vấn hàng giả / nhái',
+        'DAMAGED_IN_TRANSIT' => 'Hư hỏng trong quá trình vận chuyển',
+        'ITEM_NOT_RECEIVED' => 'Chưa nhận được hàng',
         'DEFECT_NOT_DISCLOSED' => 'Có lỗi chưa khai báo',
         'COUNTERFEIT_SUSPECTED' => 'Nghi vấn hàng giả',
         'PARCEL_EMPTY_OR_WRONG' => 'Giao sai hoặc thiếu hàng',
@@ -33,6 +55,10 @@
         ?? $orderSummary['product_image']
         ?? $firstItem?->product?->primaryImage?->image_url
         ?? null;
+    if (is_string($productImage) && $productImage !== '' && !preg_match('#^(https?://|/)#i', $productImage)) {
+        $productImage = '/storage/' . ltrim($productImage, '/');
+    }
+
     $rawCondition = $firstItem?->condition_snapshot ?? $firstItem?->product?->condition?->value ?? '';
     $conditionLabel = match(strtoupper((string) $rawCondition)) {
         'BRAND_NEW', 'NEW' => 'Mới nguyên',
@@ -68,13 +94,19 @@
     };
 
     $availableStaff = collect($staffMembers ?? []);
-    $defaultHandlerId = null;
-    if ($currentUser && $availableStaff->contains('id', $currentUser->id)) {
-        $defaultHandlerId = $currentUser->id;
-    } elseif ($resolvedAssignedStaff && $availableStaff->contains('id', $resolvedAssignedStaff->id)) {
-        $defaultHandlerId = $resolvedAssignedStaff->id;
-    } elseif ($availableStaff->isNotEmpty()) {
-        $defaultHandlerId = $availableStaff->first()->id;
+
+    $resolvedVideoUrl = trim((string) ($unboxingVideoUrl ?? $dispute->video_url ?? ''));
+    if ($resolvedVideoUrl === '') {
+        foreach ($dispute->evidences as $ev) {
+            $candidate = trim((string) ($ev->file_url ?? ''));
+            if ($candidate !== '' && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $candidate)) {
+                $resolvedVideoUrl = $candidate;
+                break;
+            }
+        }
+    }
+    if ($resolvedVideoUrl !== '' && !preg_match('#^(https?://|/)#i', $resolvedVideoUrl)) {
+        $resolvedVideoUrl = '/storage/' . ltrim($resolvedVideoUrl, '/');
     }
 @endphp
 
@@ -92,7 +124,7 @@
             <div class="flex flex-wrap items-center gap-3">
                 <h1 class="text-2xl font-bold text-[#0F172A]">Hồ sơ khiếu nại {{ $dispute->dispute_code }}</h1>
                 <span class="text-sm font-semibold {{ $statusColor }}">
-                    &middot; {{ $st?->label() ?? $dispute->status }}
+                    &middot; {{ $statusLabel }}
                 </span>
             </div>
         </div>
@@ -255,12 +287,48 @@
             @endif
         </div>
 
-        <!-- Cột phải: Bằng chứng + Yêu cầu bổ sung (chung 1 card) & Quyết định xử lý -->
+        <!-- Cột phải: Video mở hàng + Bằng chứng & Trao đổi + Quyết định xử lý -->
         <div class="lg:col-span-2 space-y-6">
+            <!-- Khối xem Video mở hàng (HTML5 Video Player) -->
+            <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
+                <div class="px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-sm font-bold text-[#0F172A]">Video mở hàng (Unbox)</h3>
+                        @if($resolvedVideoUrl !== '')
+                            <span class="inline-flex items-center px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-[#148F68]">
+                                Có video bằng chứng
+                            </span>
+                        @endif
+                    </div>
+                    @if($resolvedVideoUrl !== '')
+                        <a href="{{ $resolvedVideoUrl }}"
+                           target="_blank"
+                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#148F68] text-xs font-semibold text-[#0F172A] hover:text-[#148F68] transition-colors">
+                            Mở video ở tab mới
+                        </a>
+                    @endif
+                </div>
+                <div class="p-5">
+                    @if($resolvedVideoUrl !== '')
+                        <video controls
+                               preload="metadata"
+                               playsinline
+                               class="w-full max-h-[440px] rounded-lg bg-black border border-[#E2E8F0]">
+                            <source src="{{ $resolvedVideoUrl }}">
+                            Trình duyệt của bạn không hỗ trợ phát video trực tiếp. Vui lòng nhấn "Mở video ở tab mới" để xem.
+                        </video>
+                    @else
+                        <div class="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B]">
+                            Người mua chưa đính kèm video mở hàng cho khiếu nại này.
+                        </div>
+                    @endif
+                </div>
+            </div>
+
             <!-- Card duy nhất: Bằng chứng & Trao đổi + Yêu cầu bổ sung bằng chứng -->
             <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
                 <div class="px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
-                    <h3 class="text-sm font-bold text-[#0F172A]">Bằng chứng &amp; Trao đổi</h3>
+                    <h3 class="text-sm font-bold text-[#0F172A]">Bằng chứng hình ảnh &amp; Trao đổi</h3>
                     <span class="text-xs text-[#64748B]">{{ $dispute->evidences->count() }} mục</span>
                 </div>
 
@@ -285,7 +353,11 @@
                                 },
                             };
 
-                            $evidenceUrl = $evidence->file_url ?? $evidence->image_url ?? $evidence->media_url ?? null;
+                            $evidenceUrl = trim((string) ($evidence->file_url ?? $evidence->image_url ?? $evidence->media_url ?? ''));
+                            if ($evidenceUrl !== '' && !preg_match('#^(https?://|/)#i', $evidenceUrl)) {
+                                $evidenceUrl = '/storage/' . ltrim($evidenceUrl, '/');
+                            }
+                            $isVideoEvidence = $evidenceUrl !== '' && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $evidenceUrl);
                             $uploaderName = $evidence->uploader?->display_name ?? $evidence->uploader?->full_name ?? 'Chưa rõ';
                         @endphp
 
@@ -300,44 +372,66 @@
                                 </span>
                             </div>
 
-                            <p class="text-[#0F172A] leading-relaxed whitespace-pre-line">
-                                {{ $evidence->message_note }}
-                            </p>
+                            @if(filled($evidence->message_note))
+                                <p class="text-[#0F172A] leading-relaxed whitespace-pre-line">
+                                    {{ $evidence->message_note }}
+                                </p>
+                            @endif
 
-                            @if($evidenceUrl)
-                                <div class="pt-1 flex flex-col sm:flex-row sm:items-end gap-3">
-                                    <button type="button"
-                                            class="open-evidence-lightbox group relative block w-44 h-32 rounded-lg overflow-hidden border border-[#E2E8F0] bg-white shrink-0 cursor-zoom-in focus:outline-hidden focus:ring-2 focus:ring-[#148F68]"
-                                            data-image="{{ $evidenceUrl }}"
-                                            data-caption="{{ $roleLabel }} - {{ $uploaderName }}">
-                                        <img src="{{ $evidenceUrl }}"
-                                             alt="Ảnh bằng chứng {{ $roleLabel }}"
-                                             class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
-                                        <span class="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded bg-slate-900/70 text-white text-[10px] font-medium">
-                                            Xem ảnh lớn
-                                        </span>
-                                    </button>
-
-                                    <div class="flex items-center gap-2">
-                                        <a href="{{ $evidenceUrl }}"
-                                           download
-                                           target="_blank"
-                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#148F68] text-xs font-semibold text-[#0F172A] hover:text-[#148F68] transition-colors">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
-                                            </svg>
-                                            Tải ảnh xuống
-                                        </a>
+                            @if($evidenceUrl !== '')
+                                @if($isVideoEvidence)
+                                    <div class="pt-1 space-y-2">
+                                        <video controls
+                                               preload="metadata"
+                                               playsinline
+                                               class="w-full max-w-lg max-h-64 rounded-lg bg-black border border-[#E2E8F0]">
+                                            <source src="{{ $evidenceUrl }}">
+                                            Trình duyệt không hỗ trợ phát video.
+                                        </video>
+                                        <div>
+                                            <a href="{{ $evidenceUrl }}"
+                                               download
+                                               target="_blank"
+                                               class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#148F68] text-xs font-semibold text-[#0F172A] hover:text-[#148F68] transition-colors">
+                                                Tải video xuống
+                                            </a>
+                                        </div>
                                     </div>
-                                </div>
+                                @else
+                                    <div class="pt-1 flex flex-col sm:flex-row sm:items-end gap-3">
+                                        <button type="button"
+                                                class="open-evidence-lightbox group relative block w-44 h-32 rounded-lg overflow-hidden border border-[#E2E8F0] bg-white shrink-0 cursor-zoom-in focus:outline-hidden focus:ring-2 focus:ring-[#148F68]"
+                                                data-image="{{ $evidenceUrl }}"
+                                                data-caption="{{ $roleLabel }} - {{ $uploaderName }}">
+                                            <img src="{{ $evidenceUrl }}"
+                                                 alt="Ảnh bằng chứng {{ $roleLabel }}"
+                                                 class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
+                                            <span class="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded bg-slate-900/70 text-white text-[10px] font-medium">
+                                                Xem ảnh lớn
+                                            </span>
+                                        </button>
+
+                                        <div class="flex items-center gap-2">
+                                            <a href="{{ $evidenceUrl }}"
+                                               download
+                                               target="_blank"
+                                               class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-[#148F68] text-xs font-semibold text-[#0F172A] hover:text-[#148F68] transition-colors">
+                                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                                                </svg>
+                                                Tải ảnh xuống
+                                            </a>
+                                        </div>
+                                    </div>
+                                @endif
                             @endif
                         </div>
                     @empty
-                        <p class="text-sm text-[#64748B] py-6 text-center">Chưa có bằng chứng nào được gửi lên.</p>
+                        <p class="text-sm text-[#64748B] py-6 text-center">Chưa có ảnh bằng chứng hoặc trao đổi bổ sung.</p>
                     @endforelse
                 </div>
 
-                <!-- Phần dưới: Khung yêu cầu bổ sung bằng chứng (ngăn cách bằng đường kẻ mảnh) -->
+                <!-- Phần dưới: Khung yêu cầu bổ sung bằng chứng -->
                 @if(!$isResolved)
                     <div class="border-t border-[#E2E8F0] bg-[#F8FAFC]/60 p-5 space-y-3">
                         <h4 class="text-sm font-bold text-[#0F172A]">Yêu cầu bổ sung bằng chứng</h4>
@@ -359,88 +453,48 @@
                 @endif
             </div>
 
-            <!-- Quyết định xử lý tiền tạm giữ -->
+            <!-- Khối xử lý khiếu nại (Admin & Moderator) -->
             @if(!$isResolved)
-                @if($isAdmin)
+                @if($canResolveCase)
                     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-                        <div class="px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
-                            <h3 class="font-bold text-sm text-[#0F172A]">Quyết định xử lý tiền tạm giữ</h3>
-                            <span class="text-xs font-medium text-[#64748B]">Chỉ quản trị viên</span>
+                        <div class="px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-2">
+                            <h3 class="font-bold text-sm text-[#0F172A]">Xử lý yêu cầu Trả hàng / Hoàn tiền</h3>
+                            <span class="text-xs font-medium text-[#64748B]">Admin &amp; Moderator</span>
                         </div>
 
                         <form method="POST" action="{{ route('admin.disputes.verdict', $dispute->id) }}" class="p-5 space-y-4 text-sm">
                             @csrf
 
-                            <!-- Chọn nhân viên thực hiện xử lý -->
                             <div>
-                                <label for="handled_by_staff_id" class="block text-xs font-semibold text-[#0F172A] mb-1.5">
-                                    Nhân viên thực hiện xử lý
+                                <label for="admin_note" class="block text-xs font-semibold text-[#0F172A] mb-1.5">
+                                    Ghi chú xử lý / Kết luận của nhân viên <span class="text-rose-600">*</span>
                                 </label>
-                                <select name="handled_by_staff_id"
-                                        id="handled_by_staff_id"
-                                        class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                                    @forelse($availableStaff as $staff)
-                                        <option value="{{ $staff->id }}" {{ (string) $defaultHandlerId === (string) $staff->id ? 'selected' : '' }}>
-                                            {{ $staff->display_name ?? $staff->full_name }} &middot; {{ $staff->email }}
-                                        </option>
-                                    @empty
-                                        <option value="{{ $currentUser?->id }}">
-                                            {{ $currentUser?->display_name ?? $currentUser?->full_name ?? 'Quản trị viên' }}
-                                        </option>
-                                    @endforelse
-                                </select>
+                                <textarea name="admin_note"
+                                          id="admin_note"
+                                          rows="4"
+                                          required
+                                          minlength="5"
+                                          placeholder="Ghi rõ căn cứ xác minh qua video mở hàng / ảnh khuyết điểm để thông báo cho người mua và người bán..."
+                                          class="w-full p-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">{{ old('admin_note') }}</textarea>
+                                @error('admin_note')
+                                    <p class="mt-1 text-xs font-medium text-rose-600">{{ $message }}</p>
+                                @enderror
                             </div>
 
-                            <div>
-                                <label class="block text-xs font-semibold text-[#0F172A] mb-2">Chọn phương án xử lý <span class="text-rose-600">*</span></label>
-                                <div class="space-y-2.5">
-                                    <label class="flex items-start gap-3 p-3.5 rounded-lg border border-[#E2E8F0] hover:bg-[#F8FAFC] cursor-pointer">
-                                        <input type="radio" name="verdict" value="APPROVE_BUYER_REFUND" class="mt-0.5 text-[#148F68] focus:ring-[#148F68]" required checked>
-                                        <div>
-                                            <strong class="text-xs text-rose-700 block">Hoàn tiền 100% cho người mua</strong>
-                                            <span class="text-xs text-[#64748B]">
-                                                Hoàn toàn bộ số tiền đơn hàng cho người mua và hủy đơn.
-                                            </span>
-                                        </div>
-                                    </label>
-
-                                    <label class="flex items-start gap-3 p-3.5 rounded-lg border border-[#E2E8F0] hover:bg-[#F8FAFC] cursor-pointer">
-                                        <input type="radio" name="verdict" value="RELEASE_TO_SELLER" class="mt-0.5 text-[#148F68] focus:ring-[#148F68]">
-                                        <div>
-                                            <strong class="text-xs text-[#148F68] block">Bác bỏ khiếu nại và giải ngân cho người bán</strong>
-                                            <span class="text-xs text-[#64748B]">
-                                                Chuyển toàn bộ tiền hàng vào ví người bán và hoàn tất đơn.
-                                            </span>
-                                        </div>
-                                    </label>
-
-                                    <label class="flex items-start gap-3 p-3.5 rounded-lg border border-[#E2E8F0] hover:bg-[#F8FAFC] cursor-pointer">
-                                        <input type="radio" name="verdict" value="PARTIAL_REFUND" class="mt-0.5 text-[#148F68] focus:ring-[#148F68]">
-                                        <div class="flex-1">
-                                            <strong class="text-xs text-[#0F172A] block">Hoàn tiền một phần cho người mua</strong>
-                                            <span class="text-xs text-[#64748B] block mb-2">
-                                                Hoàn một phần cho người mua, phần tiền hàng còn lại giải ngân cho người bán.
-                                            </span>
-                                            <div>
-                                                <label class="block text-xs font-medium text-[#64748B] mb-1">Số tiền hoàn cho người mua</label>
-                                                <input type="number" name="partial_refund_to_buyer" step="1000" min="1000"
-                                                       placeholder="Ví dụ: 100000"
-                                                       class="w-full max-w-xs p-2 border border-[#E2E8F0] rounded-lg text-sm font-mono text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                                            </div>
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label class="block text-xs font-semibold text-[#0F172A] mb-1.5">Lý do quyết định <span class="text-rose-600">*</span></label>
-                                <textarea name="resolution_note" rows="3" required placeholder="Ghi rõ căn cứ xử lý để lưu lại cho hai bên..."
-                                          class="w-full p-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"></textarea>
-                            </div>
-
-                            <div class="flex justify-end pt-1">
-                                <button type="submit" class="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer">
-                                    Xác nhận quyết định
+                            <div class="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                                <button type="submit"
+                                        name="verdict"
+                                        value="APPROVE_BUYER_REFUND"
+                                        onclick="return confirm('Xác nhận CHẤP NHẬN Trả hàng / Hoàn tiền cho người mua? Hệ thống sẽ cập nhật đơn sang Đã hoàn tiền và gửi thông báo cho hai bên.');"
+                                        class="flex-1 px-5 py-3 text-xs font-bold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer text-center">
+                                    Chấp nhận Trả hàng / Hoàn tiền
+                                </button>
+                                <button type="submit"
+                                        name="verdict"
+                                        value="RELEASE_TO_SELLER"
+                                        onclick="return confirm('Xác nhận TỪ CHỐI khiếu nại? Đơn hàng sẽ giữ nguyên trạng thái hoàn tất cho người bán và gửi thông báo cho hai bên.');"
+                                        class="flex-1 px-5 py-3 text-xs font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer text-center">
+                                    Từ chối khiếu nại
                                 </button>
                             </div>
                         </form>
@@ -449,47 +503,53 @@
                     <div class="bg-white p-5 rounded-xl border border-[#E2E8F0] text-xs text-[#64748B] space-y-1">
                         <strong class="text-[#0F172A] block text-sm">Quyền hạn xử lý</strong>
                         <p>
-                            Bạn có thể kiểm tra bằng chứng và yêu cầu hai bên bổ sung thông tin. Quyết định hoàn tiền hoặc giải ngân do quản trị viên thực hiện.
+                            Tài khoản hiện tại chỉ có quyền xem bằng chứng và gửi yêu cầu bổ sung thông tin.
                         </p>
                     </div>
                 @endif
             @else
-                <div class="bg-emerald-50 rounded-xl border border-emerald-200 p-5 text-xs space-y-3">
-                    <div class="flex items-center justify-between border-b border-emerald-200 pb-3">
-                        <h3 class="font-bold text-sm text-[#0F7655]">Khiếu nại đã được giải quyết</h3>
+                @php
+                    $isRefundApproved = in_array($verdictCode, ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND'], true);
+                    $boxTheme = $isRefundApproved
+                        ? 'bg-emerald-50 border-emerald-200'
+                        : 'bg-slate-50 border-[#CBD5E1]';
+                    $dividerTheme = $isRefundApproved ? 'border-emerald-200' : 'border-[#CBD5E1]';
+                    $titleTheme = $isRefundApproved ? 'text-[#0F7655]' : 'text-[#0F172A]';
+                    $verdictLabel = match($verdictCode) {
+                        'APPROVE_BUYER_REFUND' => 'Đã chấp nhận Trả hàng / Hoàn tiền cho người mua',
+                        'RELEASE_TO_SELLER' => 'Đã từ chối khiếu nại (Giữ nguyên đơn cho người bán)',
+                        'PARTIAL_REFUND' => 'Hoàn tiền một phần cho người mua',
+                        default => $dispute->admin_verdict ?? 'Đã xử lý',
+                    };
+                @endphp
+                <div class="{{ $boxTheme }} rounded-xl border p-5 text-xs space-y-3">
+                    <div class="flex items-center justify-between border-b {{ $dividerTheme }} pb-3">
+                        <h3 class="font-bold text-sm {{ $titleTheme }}">Khiếu nại đã được xử lý</h3>
                         <span class="font-mono text-[#64748B] tabular-nums">
                             {{ $dispute->resolved_at ? $dispute->resolved_at->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i') : '—' }}
                         </span>
                     </div>
 
-                    @php
-                        $verdictLabel = match($dispute->admin_verdict) {
-                            'APPROVE_BUYER_REFUND' => 'Hoàn tiền 100% cho người mua',
-                            'RELEASE_TO_SELLER' => 'Giải ngân cho người bán',
-                            'PARTIAL_REFUND' => 'Hoàn tiền một phần',
-                            default => $dispute->admin_verdict,
-                        };
-                    @endphp
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <span class="text-[#64748B] block">Quyết định xử lý</span>
-                            <p class="font-bold text-[#0F7655] text-sm mt-0.5">{{ $verdictLabel }}</p>
-                            @if($dispute->admin_verdict === 'PARTIAL_REFUND')
+                            <span class="text-[#64748B] block">Kết quả xử lý</span>
+                            <p class="font-bold {{ $titleTheme }} text-sm mt-0.5">{{ $verdictLabel }}</p>
+                            @if($verdictCode === 'PARTIAL_REFUND')
                                 <p class="text-xs text-[#0F172A] font-mono tabular-nums mt-0.5">
                                     Hoàn người mua: {{ number_format((float) $dispute->partial_refund_to_buyer, 0, ',', '.') }} đ
                                 </p>
                             @endif
                         </div>
                         <div>
-                            <span class="text-[#64748B] block">Người xử lý</span>
-                            <p class="font-bold text-[#0F172A] mt-0.5">{{ $dispute->resolvedByAdmin?->display_name ?? $dispute->resolvedByAdmin?->full_name ?? 'Quản trị viên' }}</p>
+                            <span class="text-[#64748B] block">Nhân viên xử lý</span>
+                            <p class="font-bold text-[#0F172A] mt-0.5">{{ $dispute->resolvedByAdmin?->display_name ?? $dispute->resolvedByAdmin?->full_name ?? 'Nhân viên hỗ trợ' }}</p>
                             <p class="text-[#64748B]">{{ $dispute->resolvedByAdmin?->email ?? '' }}</p>
                         </div>
                     </div>
 
-                    <div class="pt-3 border-t border-emerald-200">
-                        <span class="text-[#64748B] block mb-1.5">Ghi chú xử lý</span>
-                        <p class="text-[#0F172A] bg-white p-3.5 rounded-lg border border-emerald-200 leading-relaxed">
+                    <div class="pt-3 border-t {{ $dividerTheme }}">
+                        <span class="text-[#64748B] block mb-1.5">Ghi chú xử lý / Kết luận</span>
+                        <p class="text-[#0F172A] bg-white p-3.5 rounded-lg border {{ $dividerTheme }} leading-relaxed whitespace-pre-line">
                             {{ $dispute->resolution_note ?? 'Không có ghi chú.' }}
                         </p>
                     </div>

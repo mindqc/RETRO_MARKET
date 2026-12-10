@@ -1,4 +1,5 @@
 import '../../../core/utils/safe_json_parser.dart';
+import 'dispute_model.dart';
 import 'order_item_snapshot_model.dart';
 import 'shipment_model.dart';
 
@@ -64,6 +65,7 @@ class OrderModel {
   // Relational Collections
   final List<OrderItemSnapshotModel> items;
   final ShipmentModel? shipment;
+  final DisputeModel? dispute;
   final int trackingStep;
   final String? nextTrackingLabel;
   final List<ShipmentTimelineEventModel> trackingEvents;
@@ -114,6 +116,7 @@ class OrderModel {
     this.canReview = false,
     this.items = const [],
     this.shipment,
+    this.dispute,
     this.trackingStep = 0,
     this.nextTrackingLabel,
     this.trackingEvents = const [],
@@ -133,7 +136,15 @@ class OrderModel {
       orderStatus == 'REFUND_PENDING' ||
       paymentStatus == 'REFUND_PENDING' ||
       escrowStatus == 'REFUND_PENDING';
-  bool get isDisputed => disputeStatus != 'NONE' && disputeStatus != 'RESOLVED';
+  bool get hasDispute =>
+      dispute != null ||
+      (activeDisputeId != null && activeDisputeId! > 0) ||
+      (disputeStatus != 'NONE' && disputeStatus.isNotEmpty);
+  bool get isDisputed =>
+      (disputeStatus != 'NONE' &&
+          disputeStatus.isNotEmpty &&
+          disputeStatus != 'RESOLVED') ||
+      (dispute != null && !dispute!.isResolved);
 
   // Source & Pre-Cancellation Payment Getters
   bool get isCod => paymentMethod?.toUpperCase() == 'COD';
@@ -159,13 +170,14 @@ class OrderModel {
   bool get canSellerRespondCancel => isPreparing && cancellationRequested;
 
   // Completion & Dispute Capabilities
-  bool get canBuyerConfirmDelivery => isDelivered && !isDisputed;
-  bool get canBuyerOpenDispute =>
-      (isShipped || isDelivered) &&
-      (disputeStatus == 'NONE' || disputeStatus.isEmpty);
+  bool get canBuyerConfirmDelivery => isDelivered && !hasDispute;
+  bool get canBuyerOpenDispute => isCompleted && !hasDispute;
 
   OrderModel copyWith({
     String? orderStatus,
+    String? disputeStatus,
+    int? activeDisputeId,
+    DisputeModel? dispute,
     bool? canReview,
   }) {
     return OrderModel(
@@ -185,7 +197,7 @@ class OrderModel {
       orderStatus: orderStatus ?? this.orderStatus,
       paymentStatus: paymentStatus,
       escrowStatus: escrowStatus,
-      disputeStatus: disputeStatus,
+      disputeStatus: disputeStatus ?? this.disputeStatus,
       itemSubtotal: itemSubtotal,
       shippingFee: shippingFee,
       buyerProtectionFee: buyerProtectionFee,
@@ -210,10 +222,11 @@ class OrderModel {
       orderSource: orderSource,
       paymentMethod: paymentMethod,
       shippingMethod: shippingMethod,
-      activeDisputeId: activeDisputeId,
+      activeDisputeId: activeDisputeId ?? this.activeDisputeId,
       canReview: canReview ?? this.canReview,
       items: items,
       shipment: shipment,
+      dispute: dispute ?? this.dispute,
       trackingStep: trackingStep,
       nextTrackingLabel: nextTrackingLabel,
       trackingEvents: trackingEvents,
@@ -496,7 +509,9 @@ class OrderModel {
       paymentMethod: parsedPaymentMethod,
       shippingMethod: SafeJsonParser.toNullableString(json['shipping_method']),
       activeDisputeId: SafeJsonParser.toNullableInt(
-        json['active_dispute_id'] ?? json['dispute_id'],
+        json['active_dispute_id'] ??
+            json['dispute_id'] ??
+            (json['dispute'] is Map ? (json['dispute'] as Map)['id'] : null),
       ),
       canReview: SafeJsonParser.toBool(
         json['can_review'],
@@ -504,6 +519,13 @@ class OrderModel {
       ),
       items: itemsList,
       shipment: shipmentObj,
+      dispute: json['dispute'] is Map<String, dynamic>
+          ? DisputeModel.fromJson(json['dispute'] as Map<String, dynamic>)
+          : (json['dispute'] is Map
+              ? DisputeModel.fromJson(
+                  Map<String, dynamic>.from(json['dispute'] as Map),
+                )
+              : null),
       trackingStep: parsedTrackingStep,
       nextTrackingLabel: parsedNextTrackingLabel,
       trackingEvents: effectiveTrackingEvents,

@@ -88,7 +88,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   ];
 
   String _auctionDurationLabel(Duration duration) {
-    if (duration == const Duration(minutes: 15)) return '15 phút (Demo)';
+    if (duration == const Duration(minutes: 15)) return '15 phút';
     if (duration == const Duration(hours: 1)) return '1 giờ';
     if (duration == const Duration(hours: 24)) return '24 giờ';
     if (duration == const Duration(days: 3)) return '3 ngày';

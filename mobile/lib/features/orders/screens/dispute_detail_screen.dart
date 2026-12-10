@@ -1,11 +1,14 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/state_feedback_views.dart';
@@ -347,7 +350,24 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
     );
   }
 
+  Future<void> _openMediaUrl(String rawUrl) async {
+    final normalized = ProductImageResolver.normalizeImageUrl(rawUrl) ?? rawUrl;
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return;
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.priceCrimson,
+          content: Text('Không thể mở tệp đính kèm.'),
+        ),
+      );
+    }
+  }
+
   Widget _buildBuyerInitialClaimCard(DisputeModel dispute) {
+    final String? videoUrl = dispute.normalizedVideoUrl;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -396,6 +416,85 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
               height: 1.5,
             ),
           ),
+          if (videoUrl != null && videoUrl.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            InkWell(
+              borderRadius: DesignTokens.borderRadiusMd,
+              onTap: () => _openMediaUrl(videoUrl),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.verifiedLeafBg,
+                  borderRadius: DesignTokens.borderRadiusMd,
+                  border: Border.all(
+                    color: AppColors.verifiedLeaf.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: AppColors.pineDeep,
+                        borderRadius: DesignTokens.borderRadiusSm,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Video mở hàng (unbox) đã gửi',
+                            style: AppTypography.labelStrong.copyWith(
+                              fontSize: 13,
+                              color: AppColors.pineDeep,
+                            ),
+                          ),
+                          Text(
+                            videoUrl.split('/').last,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.pineDeep,
+                        borderRadius: DesignTokens.borderRadiusFull,
+                      ),
+                      child: const Text(
+                        'Xem video',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -480,20 +579,74 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: evidence.attachmentUrls.map((url) {
-                return Container(
-                  width: 62,
-                  height: 62,
-                  decoration: BoxDecoration(
+              children: evidence.attachmentUrls.map((rawUrl) {
+                final normalized =
+                    ProductImageResolver.normalizeImageUrl(rawUrl) ?? rawUrl;
+                final isVideo = DisputeModel.isVideoPath(normalized);
+
+                if (isVideo) {
+                  return InkWell(
                     borderRadius: DesignTokens.borderRadiusMd,
-                    border: Border.all(color: AppColors.borderWarm),
-                    color: AppColors.surfaceWarm,
-                  ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.image_outlined,
-                      size: 22,
-                      color: AppColors.pineDeep,
+                    onTap: () => _openMediaUrl(normalized),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: DesignTokens.borderRadiusMd,
+                        border: Border.all(
+                          color: AppColors.verifiedLeaf.withValues(alpha: 0.35),
+                        ),
+                        color: AppColors.verifiedLeafBg,
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.play_circle_filled_rounded,
+                            size: 18,
+                            color: AppColors.pineDeep,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Xem video đính kèm',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.pineDeep,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                return InkWell(
+                  borderRadius: DesignTokens.borderRadiusMd,
+                  onTap: () => _openMediaUrl(normalized),
+                  child: ClipRRect(
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    child: Container(
+                      width: 66,
+                      height: 66,
+                      decoration: BoxDecoration(
+                        borderRadius: DesignTokens.borderRadiusMd,
+                        border: Border.all(color: AppColors.borderWarm),
+                        color: AppColors.surfaceWarm,
+                      ),
+                      child: CachedNetworkImage(
+                        imageUrl: normalized,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, _, _) => const Center(
+                          child: Icon(
+                            Icons.image_outlined,
+                            size: 22,
+                            color: AppColors.pineDeep,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 );

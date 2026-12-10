@@ -98,10 +98,17 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
         .then((_) => _refreshOnReturn());
   }
 
-  void _openShipmentTracking(OrderModel order) {
-    context
-        .push(AppRoutes.shipmentTrackingPath(order.id), extra: order)
-        .then((_) => _refreshOnReturn());
+  Future<void> _openReturnRefundRequest(OrderModel order) async {
+    final result = await context.push(
+      AppRoutes.openDisputePath(order.id),
+      extra: order,
+    );
+    if (!mounted) return;
+    if (result != null) {
+      await ref.read(buyerOrderViewModelProvider).loadPurchases(refresh: true);
+    } else {
+      _refreshOnReturn();
+    }
   }
 
   void _openPaymentQr(OrderModel order) {
@@ -414,15 +421,19 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
                 _buildCancellationNotice(),
               ],
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                decoration: const BoxDecoration(
-                  border: Border.symmetric(
-                    horizontal: BorderSide(color: AppColors.borderSubtle),
+              InkWell(
+                borderRadius: DesignTokens.borderRadiusMd,
+                onTap: () => _openOrderDetail(order),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  decoration: const BoxDecoration(
+                    border: Border.symmetric(
+                      horizontal: BorderSide(color: AppColors.borderSubtle),
+                    ),
                   ),
-                ),
-                child: Column(
-                  children: order.items.map(_buildItemRow).toList(),
+                  child: Column(
+                    children: order.items.map(_buildItemRow).toList(),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -435,6 +446,9 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
   }
 
   Widget _buildOrderHeader(OrderModel order) {
+    final String badgeStatus =
+        order.isDisputed ? 'DISPUTED' : order.orderStatus;
+
     return Row(
       children: [
         Container(
@@ -483,7 +497,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
           ),
         ),
         const SizedBox(width: 8),
-        StatusPillBadge(status: order.orderStatus, isCompact: true),
+        StatusPillBadge(status: badgeStatus, isCompact: true),
       ],
     );
   }
@@ -656,7 +670,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
           ],
         ),
         const SizedBox(height: 12),
-        if (order.isDelivered && !order.isDisputed) ...[
+        if (order.isDelivered && !order.hasDispute) ...[
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -672,18 +686,57 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  Icons.info_outline_rounded,
-                  size: 15,
+                  Icons.videocam_outlined,
+                  size: 16,
                   color: AppColors.pineDeep,
                 ),
-                SizedBox(width: 6),
+                SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    'Đơn hàng sẽ tự động hoàn thành sau 3 ngày nếu không có khiếu nại',
+                    'Vui lòng quay video mở hàng để đảm bảo quyền lợi khi cần khiếu nại Trả hàng / Hoàn tiền.',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: AppColors.pineDeep,
                       fontWeight: FontWeight.w600,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (order.hasDispute) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: AppColors.priceCrimsonSoft,
+              borderRadius: DesignTokens.borderRadiusMd,
+              border: Border.all(color: AppColors.priceCrimsonBorder),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.assignment_return_outlined,
+                  size: 15,
+                  color: AppColors.priceCrimson,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    order.dispute != null
+                        ? 'Khiếu nại: ${order.dispute!.reasonCategoryLabel} • ${order.dispute!.statusLabel}'
+                        : 'Đơn hàng đang trong quá trình xử lý khiếu nại Trả hàng / Hoàn tiền.',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.priceCrimson,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
                     ),
                   ),
                 ),
@@ -700,6 +753,26 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
   }
 
   Widget _buildContextualButtons(OrderModel order, BuyerOrderViewModel vm) {
+    if (order.hasDispute) {
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          ElevatedButton.icon(
+            key: Key('btn_view_dispute_order_${order.id}'),
+            style: _disputeActionStyle(),
+            onPressed: () => _openOrderDetail(order),
+            icon: const Icon(Icons.gavel_rounded, size: 15),
+            label: const Text(
+              'Xem khiếu nại',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      );
+    }
+
     if (order.isPendingPayment) {
       return Wrap(
         alignment: WrapAlignment.end,
@@ -750,52 +823,53 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
         spacing: 8,
         runSpacing: 8,
         children: [
-          OutlinedButton(
-            style: _outlinedActionStyle(),
-            onPressed: () => _openShipmentTracking(order),
-            child: const Text('Vận đơn'),
-          ),
-          if (!order.isDisputed)
-            ElevatedButton.icon(
-              key: Key('btn_confirm_received_order_${order.id}'),
-              style: _pineActionStyle(),
-              onPressed: (isConfirming || vm.isActionLoading)
-                  ? null
-                  : () => _handleConfirmReceived(order, vm),
-              icon: isConfirming
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.check_circle_outline_rounded, size: 16),
-              label: Text(
-                isConfirming ? 'Đang xác nhận...' : 'Xác nhận đã nhận được hàng',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
+          ElevatedButton.icon(
+            key: Key('btn_confirm_received_order_${order.id}'),
+            style: _pineActionStyle(),
+            onPressed: (isConfirming || vm.isActionLoading)
+                ? null
+                : () => _handleConfirmReceived(order, vm),
+            icon: isConfirming
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.check_circle_outline_rounded, size: 16),
+            label: Text(
+              isConfirming ? 'Đang xác nhận...' : 'Xác nhận đã nhận được hàng',
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
+          ),
         ],
       );
     }
 
     if (order.isShipping) {
-      return Wrap(
-        alignment: WrapAlignment.end,
-        spacing: 8,
-        runSpacing: 8,
+      return Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          OutlinedButton(
-            style: _outlinedActionStyle(),
-            onPressed: () => _openShipmentTracking(order),
-            child: const Text('Vận đơn'),
+          Icon(
+            Icons.local_shipping_outlined,
+            size: 14,
+            color: AppColors.pineDeep.withValues(alpha: 0.8),
           ),
-          OutlinedButton(
-            style: _outlinedActionStyle(),
-            onPressed: () => _openOrderDetail(order),
-            child: const Text('Chi tiết'),
+          const SizedBox(width: 5),
+          Text(
+            'Chạm vào sản phẩm để xem hành trình vận đơn',
+            style: AppTypography.caption.copyWith(
+              color: AppColors.pineDeep,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(width: 2),
+          const Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: AppColors.pineDeep,
           ),
         ],
       );
@@ -843,9 +917,10 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
         runSpacing: 8,
         children: [
           OutlinedButton(
-            style: _outlinedActionStyle(),
-            onPressed: () => _openOrderDetail(order),
-            child: const Text('Xem chi tiết'),
+            key: Key('btn_return_refund_order_${order.id}'),
+            style: _outlinedReturnStyle(),
+            onPressed: () => _openReturnRefundRequest(order),
+            child: const Text('Trả hàng / Hoàn tiền'),
           ),
           if (order.canReview)
             ElevatedButton.icon(
@@ -876,6 +951,32 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       minimumSize: const Size(0, 38),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+    );
+  }
+
+  ButtonStyle _outlinedReturnStyle() {
+    return OutlinedButton.styleFrom(
+      foregroundColor: AppColors.textCharcoal,
+      side: const BorderSide(color: AppColors.borderWarm, width: 1.2),
+      backgroundColor: AppColors.surfaceWarm,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+      minimumSize: const Size(0, 38),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      shape: const StadiumBorder(),
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+    );
+  }
+
+  ButtonStyle _disputeActionStyle() {
+    return ElevatedButton.styleFrom(
+      backgroundColor: AppColors.priceCrimson,
+      foregroundColor: AppColors.textLight,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+      minimumSize: const Size(0, 38),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      elevation: 0,
       shape: const StadiumBorder(),
       textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
     );

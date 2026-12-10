@@ -61,7 +61,7 @@ class BuyerOrderController extends Controller
                 'buyer.profile',
                 'payments',
                 'shipment',
-                'dispute',
+                'dispute.evidences',
                 'review',
             ])
             ->latest('id');
@@ -191,7 +191,7 @@ class BuyerOrderController extends Controller
             'buyer.profile',
             'payments',
             'shipment',
-            'dispute',
+            'dispute.evidences',
             'review',
         ])->findOrFail($id);
 

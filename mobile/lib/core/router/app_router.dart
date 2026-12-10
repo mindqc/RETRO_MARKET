@@ -40,7 +40,7 @@ import '../../features/orders/screens/purchase_order_detail_screen.dart';
 import '../../features/orders/screens/shipment_tracking_screen.dart';
 import '../../features/orders/screens/seller_orders_screen.dart';
 import '../../features/orders/screens/seller_order_detail_screen.dart';
-import '../../features/orders/screens/open_dispute_screen.dart';
+import '../../features/orders/screens/return_refund_request_screen.dart';
 import '../../features/orders/screens/dispute_detail_screen.dart';
 import '../../features/orders/screens/submit_counter_evidence_screen.dart';
 import '../../features/auctions/screens/scheduled_auction_hub_screen.dart';
@@ -442,7 +442,10 @@ class AppRouter {
         path: AppRoutes.openDispute,
         builder: (context, state) {
           final id = int.tryParse(state.pathParameters['id'] ?? '0') ?? 0;
-          return OpenDisputeScreen(orderId: id);
+          final order = state.extra is OrderModel
+              ? state.extra as OrderModel
+              : null;
+          return ReturnRefundRequestScreen(orderId: id, initialOrder: order);
         },
       ),
       GoRoute(

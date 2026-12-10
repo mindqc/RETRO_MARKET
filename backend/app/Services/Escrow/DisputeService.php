@@ -42,9 +42,14 @@ class DisputeService
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
      */
-    public function openDispute(User $buyer, Order $order, array $data, array $uploadedFiles = []): Dispute
-    {
-        return DB::transaction(function () use ($buyer, $order, $data, $uploadedFiles) {
+    public function openDispute(
+        User $buyer,
+        Order $order,
+        array $data,
+        array $uploadedFiles = [],
+        ?UploadedFile $videoFile = null
+    ): Dispute {
+        return DB::transaction(function () use ($buyer, $order, $data, $uploadedFiles, $videoFile) {
             /** @var Order $lockedOrder */
             $lockedOrder = Order::with('shipment')->where('id', $order->id)->lockForUpdate()->firstOrFail();
 
@@ -79,9 +84,12 @@ class DisputeService
                 ? $lockedOrder->dispute_status->value
                 : (string) $lockedOrder->dispute_status;
 
-            // Rule DEC-03 & BR-DP-01: Dispute only allowed when order is SHIPPED or DELIVERED, escrow is HELD, and no active dispute
-            if (!in_array($orderStatus, ['SHIPPED', 'DELIVERED']) || $escrowStatus !== 'HELD' || $disputeStatus !== 'NONE') {
-                throw new InvalidStateTransitionException('Chỉ có thể khiếu nại khi đơn hàng đang giao (SHIPPED) hoặc đã giao (DELIVERED), tiền đang tạm giữ và chưa có khiếu nại nào (DEC-03).');
+            if ($disputeStatus !== 'NONE' || Dispute::where('order_id', $lockedOrder->id)->exists()) {
+                throw new InvalidStateTransitionException('Đơn hàng này đã có yêu cầu trả hàng / khiếu nại trước đó.');
+            }
+
+            if (! in_array($orderStatus, ['COMPLETED', 'DELIVERED', 'SHIPPED', 'SHIPPING'], true)) {
+                throw new InvalidStateTransitionException('Chỉ có thể gửi yêu cầu Trả hàng / Hoàn tiền cho đơn hàng đã giao hoặc đã hoàn thành.');
             }
 
             $disputeCode = 'DSP-' . date('Y') . '-' . strtoupper(Str::random(6));
@@ -94,8 +102,8 @@ class DisputeService
                 'buyer_id' => $buyer->id,
                 'seller_id' => $lockedOrder->seller_id,
                 'opened_at_order_status' => $orderStatus,
-                'reason_category' => trim($data['reason_category'] ?? 'ITEM_NOT_AS_DESCRIBED'),
-                'buyer_description' => trim($data['description'] ?? ''),
+                'reason_category' => trim((string) ($data['reason_category'] ?? 'ITEM_NOT_AS_DESCRIBED')),
+                'buyer_description' => trim((string) ($data['description'] ?? '')),
                 'status' => DisputeStatus::OPEN,
             ]);
 
@@ -104,62 +112,107 @@ class DisputeService
                 $dispute->save();
             }
 
-            // Save evidences if files were uploaded or URLs provided
             $hasFiles = false;
-            if (!empty($uploadedFiles)) {
+            $storedVideoUrl = null;
+            $descriptionNote = trim((string) ($data['description'] ?? ''));
+
+            // Store primary unboxing video on disk public (storage/app/public/disputes/{id}/...)
+            if ($videoFile instanceof UploadedFile) {
+                $videoExt = strtolower($videoFile->getClientOriginalExtension());
+                if (! in_array($videoExt, ['mp4', 'mov', 'webm', 'm4v'], true)) {
+                    $videoExt = 'mp4';
+                }
+                $videoFileName = 'unbox_' . Str::random(12) . '.' . $videoExt;
+                $videoPath = $videoFile->storeAs("disputes/{$dispute->id}", $videoFileName, 'public');
+                $storedVideoUrl = Storage::url($videoPath);
+
+                DisputeEvidence::create([
+                    'dispute_id' => $dispute->id,
+                    'uploader_id' => $buyer->id,
+                    'uploader_role' => 'BUYER',
+                    'evidence_type' => 'BUYER_PROOF',
+                    'file_url' => $storedVideoUrl,
+                    'message_note' => 'Video mở hàng (unbox) đính kèm khiếu nại.',
+                ]);
+                $hasFiles = true;
+            }
+
+            // Store optional defect images or additional evidence files
+            if (! empty($uploadedFiles)) {
                 foreach ($uploadedFiles as $file) {
                     if ($file instanceof UploadedFile) {
-                        $path = $file->store("disputes/{$dispute->id}", 'public');
+                        $ext = strtolower($file->getClientOriginalExtension());
+                        $safeExt = $ext !== '' ? $ext : ($file->guessExtension() ?: 'jpg');
+                        $fileName = 'proof_' . Str::random(12) . '.' . $safeExt;
+                        $path = $file->storeAs("disputes/{$dispute->id}", $fileName, 'public');
+                        $fileUrl = Storage::url($path);
+
+                        if ($storedVideoUrl === null && in_array($safeExt, ['mp4', 'mov', 'webm', 'm4v'], true)) {
+                            $storedVideoUrl = $fileUrl;
+                        }
+
                         DisputeEvidence::create([
                             'dispute_id' => $dispute->id,
                             'uploader_id' => $buyer->id,
                             'uploader_role' => 'BUYER',
                             'evidence_type' => 'BUYER_PROOF',
-                            'file_url' => Storage::url($path),
-                            'message_note' => trim($data['description'] ?? ''),
+                            'file_url' => $fileUrl,
+                            'message_note' => $descriptionNote,
                         ]);
                         $hasFiles = true;
                     }
                 }
             }
 
-            if (!empty($data['file_urls']) && is_array($data['file_urls'])) {
+            if (! empty($data['file_urls']) && is_array($data['file_urls'])) {
                 foreach ($data['file_urls'] as $url) {
+                    $cleanUrl = trim((string) $url);
+                    if ($cleanUrl === '') {
+                        continue;
+                    }
                     DisputeEvidence::create([
                         'dispute_id' => $dispute->id,
                         'uploader_id' => $buyer->id,
                         'uploader_role' => 'BUYER',
                         'evidence_type' => 'BUYER_PROOF',
-                        'file_url' => trim($url),
-                        'message_note' => trim($data['description'] ?? ''),
+                        'file_url' => $cleanUrl,
+                        'message_note' => $descriptionNote,
                     ]);
                     $hasFiles = true;
                 }
             }
 
-            if (!$hasFiles) {
+            if ($storedVideoUrl !== null && Schema::hasColumn('disputes', 'video_url')) {
+                $dispute->video_url = $storedVideoUrl;
+                $dispute->save();
+            }
+
+            if (! $hasFiles) {
                 DisputeEvidence::create([
                     'dispute_id' => $dispute->id,
                     'uploader_id' => $buyer->id,
                     'uploader_role' => 'BUYER',
                     'evidence_type' => 'BUYER_PROOF',
                     'file_url' => null,
-                    'message_note' => trim($data['description'] ?? ''),
+                    'message_note' => $descriptionNote,
                 ]);
             }
 
-            // Freeze Escrow Release (BR-DP-02 / DEC-03)
-            $lockedOrder->update([
+            // Update order dispute status & freeze escrow if still HELD
+            $orderUpdates = [
                 'dispute_status' => DisputeStatus::OPEN,
-                'escrow_frozen_at' => now(),
-            ]);
+            ];
+            if ($escrowStatus === 'HELD') {
+                $orderUpdates['escrow_frozen_at'] = now();
+            }
+            $lockedOrder->update($orderUpdates);
 
             // Send notification to Seller
             Notification::create([
                 'user_id' => $lockedOrder->seller_id,
                 'type' => 'DISPUTE_OPENED',
-                'title' => 'Đơn hàng có khiếu nại mới',
-                'body' => "Người mua đã mở khiếu nại cho đơn hàng #{$lockedOrder->order_code}. Tiền trung gian đã được tạm khóa để xác minh.",
+                'title' => 'Đơn hàng có yêu cầu Trả hàng / Hoàn tiền mới',
+                'body' => "Người mua đã gửi yêu cầu trả hàng / khiếu nại cho đơn hàng #{$lockedOrder->order_code}. Vui lòng kiểm tra và phản hồi.",
                 'target_type' => 'disputes',
                 'target_id' => $dispute->id,
                 'deep_link_route' => "/seller/disputes/{$dispute->id}",
@@ -264,15 +317,15 @@ class DisputeService
         ?float $partialRefundToBuyer = null,
         string $resolutionNote = ''
     ): Dispute {
-        // PERM-CM-09: Financial dispute resolution strictly restricted to Admin role
-        if (!$admin->isAdmin()) {
-            throw new RolePermissionDeniedException('Chỉ có quản trị viên tối cao (Admin) mới có thẩm quyền ra phán quyết khiếu nại tài chính (PERM-CM-09).');
+        // Allow both Admin and Moderator to resolve Return/Refund disputes
+        if (! $admin->isAdmin() && ! $admin->isModerator()) {
+            throw new RolePermissionDeniedException('Chỉ Quản trị viên (Admin) hoặc Nhân viên kiểm duyệt (Moderator) mới có thẩm quyền xử lý khiếu nại.');
         }
 
         $validVerdicts = ['APPROVE_BUYER_REFUND', 'RELEASE_TO_SELLER', 'PARTIAL_REFUND'];
-        if (!in_array($verdict, $validVerdicts, true)) {
+        if (! in_array($verdict, $validVerdicts, true)) {
             throw ValidationException::withMessages([
-                'verdict' => 'Phán quyết không hợp lệ. Phải là một trong: ' . implode(', ', $validVerdicts),
+                'verdict' => 'Quyết định xử lý không hợp lệ. Phải là một trong: ' . implode(', ', $validVerdicts),
             ]);
         }
 
@@ -283,8 +336,8 @@ class DisputeService
             /** @var Order $lockedOrder */
             $lockedOrder = Order::where('id', $lockedDispute->order_id)->lockForUpdate()->firstOrFail();
 
-            /** @var SellerProfile $sellerProfile */
-            $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->firstOrFail();
+            /** @var SellerProfile|null $sellerProfile */
+            $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
 
             $disputeStatus = $lockedDispute->status instanceof DisputeStatus
                 ? $lockedDispute->status->value
@@ -294,8 +347,8 @@ class DisputeService
                 ? $lockedOrder->escrow_status->value
                 : (string) $lockedOrder->escrow_status;
 
-            if ($disputeStatus === 'RESOLVED' || $escrowStatus !== 'HELD') {
-                throw new InvalidStateTransitionException('Khiếu nại đã giải quyết xong hoặc tiền Escrow không còn ở trạng thái HELD.');
+            if ($disputeStatus === 'RESOLVED') {
+                throw new InvalidStateTransitionException('Khiếu nại này đã được giải quyết trước đó.');
             }
 
             $cleanNote = trim($resolutionNote);
@@ -303,9 +356,10 @@ class DisputeService
                 ->where('status', PaymentStatus::PAID)
                 ->first();
 
-            // 1. Phán quyết 1: APPROVE_BUYER_REFUND (DEC-07)
+            $actorRoleTag = $admin->isAdmin() ? 'ADMIN' : 'MODERATOR';
+
+            // 1. Quyết định 1: APPROVE_BUYER_REFUND (Chấp nhận Trả hàng / Hoàn tiền 100%)
             if ($verdict === 'APPROVE_BUYER_REFUND') {
-                // Record FULL_REFUND in escrow_transactions
                 EscrowTransaction::create([
                     'transaction_code' => 'ESC-REF-' . strtoupper(Str::random(10)),
                     'order_id' => $lockedOrder->id,
@@ -320,56 +374,80 @@ class DisputeService
                     'buyer_refunded_amount' => $lockedOrder->total_amount,
                     'platform_fee_retained' => 0.00,
                     'triggered_by_user_id' => $admin->id,
-                    'note' => $cleanNote ?: 'Admin phê duyệt hoàn tiền 100% cho người mua theo phán quyết khiếu nại (DEC-07).',
+                    'note' => $cleanNote ?: 'Chấp nhận Trả hàng / Hoàn tiền 100% cho người mua theo kết luận khiếu nại.',
                 ]);
 
-                // Update seller profile (deduct escrow held balance and increment dispute lost count)
-                $sellerProfile->update([
-                    'escrow_held_balance' => max(0.00, round((float) $sellerProfile->escrow_held_balance - (float) $lockedOrder->item_subtotal, 2)),
-                    'dispute_lost_count' => (int) $sellerProfile->dispute_lost_count + 1,
-                ]);
+                if ($sellerProfile) {
+                    $profileUpdates = [
+                        'dispute_lost_count' => (int) $sellerProfile->dispute_lost_count + 1,
+                    ];
+                    if ($escrowStatus === 'HELD') {
+                        $profileUpdates['escrow_held_balance'] = max(
+                            0.00,
+                            round((float) $sellerProfile->escrow_held_balance - (float) $lockedOrder->item_subtotal, 2)
+                        );
+                    } elseif ($escrowStatus === 'RELEASED') {
+                        $profileUpdates['wallet_balance'] = max(
+                            0.00,
+                            round((float) $sellerProfile->wallet_balance - (float) $lockedOrder->item_subtotal, 2)
+                        );
+                    }
+                    $sellerProfile->update($profileUpdates);
+                }
 
-                // Update Order status
                 $lockedOrder->update([
-                    'order_status' => OrderStatus::CANCELLED,
+                    'order_status' => OrderStatus::REFUNDED,
                     'payment_status' => PaymentStatus::REFUNDED,
                     'escrow_status' => EscrowStatus::REFUNDED,
                     'dispute_status' => DisputeStatus::RESOLVED,
-                    'cancelled_by_role' => 'ADMIN',
-                    'cancel_reason' => $cleanNote,
-                    'cancelled_at' => now(),
-                ]);
-            }
-
-            // 2. Phán quyết 2: RELEASE_TO_SELLER (DEC-04)
-            if ($verdict === 'RELEASE_TO_SELLER') {
-                $lockedOrder->update([
                     'escrow_frozen_at' => null,
-                    'dispute_status' => DisputeStatus::RESOLVED,
+                    'cancelled_by_role' => $actorRoleTag,
+                    'cancel_reason' => $cleanNote,
+                    'cancelled_at' => $lockedOrder->cancelled_at ?? now(),
                 ]);
-
-                // Delegate to EscrowReleaseService with fromAdminDisputeVerdict = true
-                $this->escrowReleaseService->releaseOrderEscrowToSeller(
-                    $lockedOrder,
-                    $admin,
-                    $cleanNote ?: 'Admin bác bỏ khiếu nại và giải ngân tiền cho người bán (DEC-04).',
-                    true
-                );
             }
 
-            // 3. Phán quyết 3: PARTIAL_REFUND (BR-FN-06)
+            // 2. Quyết định 2: RELEASE_TO_SELLER (Từ chối khiếu nại — giữ nguyên đơn hoàn tất cho người bán)
+            if ($verdict === 'RELEASE_TO_SELLER') {
+                if ($escrowStatus === 'HELD') {
+                    $lockedOrder->update([
+                        'escrow_frozen_at' => null,
+                        'dispute_status' => DisputeStatus::RESOLVED,
+                    ]);
+
+                    $this->escrowReleaseService->releaseOrderEscrowToSeller(
+                        $lockedOrder,
+                        $admin,
+                        $cleanNote ?: 'Từ chối khiếu nại và giải ngân tiền cho người bán.',
+                        true
+                    );
+                } else {
+                    // Order was already COMPLETED (escrow already RELEASED or COD) — keep completed for seller
+                    $lockedOrder->update([
+                        'order_status' => OrderStatus::COMPLETED,
+                        'escrow_frozen_at' => null,
+                        'dispute_status' => DisputeStatus::RESOLVED,
+                        'completed_at' => $lockedOrder->completed_at ?? now(),
+                    ]);
+                }
+            }
+
+            // 3. Quyết định 3: PARTIAL_REFUND (Hoàn tiền một phần)
             if ($verdict === 'PARTIAL_REFUND') {
+                if ($escrowStatus !== 'HELD' || ! $sellerProfile) {
+                    throw new InvalidStateTransitionException('Hoàn tiền một phần chỉ áp dụng khi tiền Escrow đang tạm giữ (HELD).');
+                }
+
                 $itemSubtotal = (float) $lockedOrder->item_subtotal;
                 if ($partialRefundToBuyer === null || $partialRefundToBuyer <= 0 || $partialRefundToBuyer >= $itemSubtotal) {
                     throw ValidationException::withMessages([
-                        'partial_refund_to_buyer' => 'Số tiền hoàn một phần phải lớn hơn 0 và nhỏ hơn tổng tiền hàng ' . number_format($itemSubtotal, 0, ',', '.') . 'đ (BR-FN-06).',
+                        'partial_refund_to_buyer' => 'Số tiền hoàn một phần phải lớn hơn 0 và nhỏ hơn tổng tiền hàng ' . number_format($itemSubtotal, 0, ',', '.') . 'đ.',
                     ]);
                 }
 
                 $refundAmount = round((float) $partialRefundToBuyer, 2);
                 $sellerReleased = round($itemSubtotal - $refundAmount, 2);
 
-                // Create PARTIAL_REFUND escrow transaction
                 $escrowTx = EscrowTransaction::create([
                     'transaction_code' => 'ESC-PART-' . strtoupper(Str::random(10)),
                     'order_id' => $lockedOrder->id,
@@ -384,10 +462,9 @@ class DisputeService
                     'buyer_refunded_amount' => $refundAmount,
                     'platform_fee_retained' => $lockedOrder->buyer_protection_fee,
                     'triggered_by_user_id' => $admin->id,
-                    'note' => $cleanNote ?: 'Admin phân xử hoàn tiền một phần (BR-FN-06).',
+                    'note' => $cleanNote ?: 'Phân xử hoàn tiền một phần.',
                 ]);
 
-                // Credit remaining item subtotal to seller wallet
                 $balanceBefore = (float) $sellerProfile->wallet_balance;
                 $balanceAfter = round($balanceBefore + $sellerReleased, 2);
 
@@ -413,7 +490,7 @@ class DisputeService
                     'order_status' => OrderStatus::COMPLETED,
                     'escrow_status' => EscrowStatus::PARTIALLY_REFUNDED,
                     'dispute_status' => DisputeStatus::RESOLVED,
-                    'completed_at' => now(),
+                    'completed_at' => $lockedOrder->completed_at ?? now(),
                 ]);
             }
 
@@ -442,26 +519,47 @@ class DisputeService
                 ]
             );
 
-            // Notify Buyer & Seller
+            // Build human-friendly Vietnamese notifications for Buyer & Seller
+            [$buyerTitle, $buyerBody, $sellerTitle, $sellerBody] = match ($verdict) {
+                'APPROVE_BUYER_REFUND' => [
+                    'Yêu cầu Trả hàng / Hoàn tiền đã được chấp nhận',
+                    "Yêu cầu Trả hàng / Hoàn tiền cho đơn hàng #{$lockedOrder->order_code} đã được chấp nhận hoàn tiền. Kết luận: {$cleanNote}",
+                    'Khiếu nại đơn hàng đã được chấp nhận hoàn tiền',
+                    "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được chấp nhận hoàn tiền cho người mua. Kết luận: {$cleanNote}",
+                ],
+                'RELEASE_TO_SELLER' => [
+                    'Yêu cầu Trả hàng / Hoàn tiền đã bị từ chối',
+                    "Yêu cầu khiếu nại cho đơn hàng #{$lockedOrder->order_code} đã bị từ chối và đơn hàng giữ nguyên trạng thái hoàn tất. Kết luận: {$cleanNote}",
+                    'Khiếu nại đơn hàng đã bị từ chối',
+                    "Khiếu nại của người mua cho đơn hàng #{$lockedOrder->order_code} đã bị từ chối. Đơn hàng được giữ nguyên trạng thái hoàn tất cho shop. Kết luận: {$cleanNote}",
+                ],
+                default => [
+                    'Khiếu nại đã có kết quả xử lý',
+                    "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được giải quyết (hoàn một phần). Kết luận: {$cleanNote}",
+                    'Khiếu nại đã có kết quả xử lý',
+                    "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được giải quyết (hoàn một phần). Kết luận: {$cleanNote}",
+                ],
+            };
+
             Notification::create([
                 'user_id' => $lockedOrder->buyer_id,
                 'type' => 'DISPUTE_RESOLVED',
-                'title' => 'Khiếu nại đã có phán quyết từ Admin',
-                'body' => "Khiếu nại cho đơn hàng #{$lockedOrder->order_code} đã được Admin phân xử: {$verdict}.",
+                'title' => $buyerTitle,
+                'body' => $buyerBody,
                 'target_type' => 'disputes',
                 'target_id' => $lockedDispute->id,
-                'deep_link_route' => "/buyer/disputes/{$lockedDispute->id}",
+                'deep_link_route' => "/buyer/orders/{$lockedOrder->id}",
                 'is_read' => false,
             ]);
 
             Notification::create([
                 'user_id' => $lockedOrder->seller_id,
                 'type' => 'DISPUTE_RESOLVED',
-                'title' => 'Khiếu nại đã có phán quyết từ Admin',
-                'body' => "Khiếu nại cho đơn hàng #{$lockedOrder->order_code} đã được Admin phân xử: {$verdict}.",
+                'title' => $sellerTitle,
+                'body' => $sellerBody,
                 'target_type' => 'disputes',
                 'target_id' => $lockedDispute->id,
-                'deep_link_route' => "/seller/disputes/{$lockedDispute->id}",
+                'deep_link_route' => "/seller/orders/{$lockedOrder->id}",
                 'is_read' => false,
             ]);
 

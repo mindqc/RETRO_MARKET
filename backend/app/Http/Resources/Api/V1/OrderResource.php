@@ -123,6 +123,48 @@ class OrderResource extends JsonResource
             'active_dispute_id' => $this->whenLoaded('dispute', function () {
                 return $this->dispute?->id;
             }),
+            'dispute' => $this->whenLoaded('dispute', function () use ($appTz) {
+                if (! $this->dispute) {
+                    return null;
+                }
+
+                $d = $this->dispute;
+                $videoUrl = trim((string) ($d->video_url ?? ''));
+                if ($videoUrl === '' && $d->relationLoaded('evidences')) {
+                    foreach ($d->evidences as $ev) {
+                        $u = trim((string) ($ev->file_url ?? ''));
+                        if ($u !== '' && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $u)) {
+                            $videoUrl = $u;
+                            break;
+                        }
+                    }
+                }
+
+                return [
+                    'id' => $d->id,
+                    'dispute_code' => $d->dispute_code,
+                    'order_id' => $d->order_id,
+                    'buyer_id' => $d->buyer_id,
+                    'seller_id' => $d->seller_id,
+                    'status' => $d->status instanceof \App\Enums\DisputeStatus
+                        ? $d->status->value
+                        : (string) $d->status,
+                    'reason' => $d->reason_category,
+                    'reason_category' => $d->reason_category,
+                    'description' => $d->buyer_description,
+                    'buyer_description' => $d->buyer_description,
+                    'video_url' => $videoUrl !== '' ? $videoUrl : null,
+                    'evidence_video_url' => $videoUrl !== '' ? $videoUrl : null,
+                    'admin_verdict' => $d->admin_verdict,
+                    'admin_note' => $d->resolution_note,
+                    'resolution_note' => $d->resolution_note,
+                    'created_at' => $d->created_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'resolved_at' => $d->resolved_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'evidences' => $d->relationLoaded('evidences')
+                        ? DisputeEvidenceResource::collection($d->evidences)
+                        : [],
+                ];
+            }),
             'has_review' => $this->whenLoaded('review', function () {
                 return $this->review !== null;
             }),

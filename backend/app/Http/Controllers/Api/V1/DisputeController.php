@@ -100,21 +100,31 @@ class DisputeController extends Controller
             }
         }
 
+        $videoFile = $request->file('video') ?? $request->file('evidence_video');
+
         $uploadedFiles = $request->file('files', []);
-        if (!is_array($uploadedFiles)) {
-            $uploadedFiles = [$uploadedFiles];
+        if (! is_array($uploadedFiles)) {
+            $uploadedFiles = $uploadedFiles ? [$uploadedFiles] : [];
         }
+
+        $uploadedImages = $request->file('images', []);
+        if (! is_array($uploadedImages)) {
+            $uploadedImages = $uploadedImages ? [$uploadedImages] : [];
+        }
+
+        $allExtraFiles = array_values(array_filter(array_merge($uploadedFiles, $uploadedImages)));
 
         $dispute = $this->disputeService->openDispute(
             $request->user(),
             $order,
             $request->validated(),
-            $uploadedFiles
+            $allExtraFiles,
+            $videoFile
         );
 
         return ApiResponse::created(
             new DisputeResource($dispute),
-            'Mở khiếu nại đơn hàng thành công. Tiền trung gian đã được tạm khóa để bảo vệ hai bên.'
+            'Gửi yêu cầu Trả hàng / Hoàn tiền thành công. Yêu cầu khiếu nại của bạn đang được xử lý.'
         );
     }
 

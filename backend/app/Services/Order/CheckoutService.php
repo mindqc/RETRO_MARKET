@@ -195,7 +195,7 @@ class CheckoutService
         $itemsToCheckout = [];
         if ($source === 'AUCTION') {
             $auctionId = (int) ($payload['auction_id'] ?? 0);
-            $auction = Auction::with(['product.primaryImage', 'product.seller.profile', 'product.seller.sellerProfile'])
+            $auction = Auction::with(['product.primaryImage', 'product.images', 'product.seller.profile', 'product.seller.sellerProfile'])
                 ->findOrFail($auctionId);
 
             if ((int) $auction->seller_id === (int) $buyer->id) {
@@ -224,7 +224,7 @@ class CheckoutService
             $productId = (int) ($payload['product_id'] ?? 0);
             $qty = max(1, (int) ($payload['quantity'] ?? 1));
 
-            $product = Product::with(['primaryImage', 'seller.profile', 'seller.sellerProfile'])->findOrFail($productId);
+            $product = Product::with(['primaryImage', 'images', 'seller.profile', 'seller.sellerProfile'])->findOrFail($productId);
 
             if ($product->seller_id === $buyer->id) {
                 throw new SelfTransactionForbiddenException('Bạn không thể mua sản phẩm do chính mình đăng bán');
@@ -255,7 +255,7 @@ class CheckoutService
             // Source is CART
             $cart = Cart::firstOrCreate(['user_id' => $buyer->id]);
             $cartQuery = CartItem::where('cart_id', $cart->id)
-                ->with(['product.primaryImage', 'product.seller.profile', 'product.seller.sellerProfile']);
+                ->with(['product.primaryImage', 'product.images', 'product.seller.profile', 'product.seller.sellerProfile']);
 
             if (! empty($payload['cart_item_ids']) && is_array($payload['cart_item_ids'])) {
                 $positiveIds = array_values(array_filter(array_map('intval', $payload['cart_item_ids']), static fn (int $id): bool => $id > 0));
@@ -335,6 +335,9 @@ class CheckoutService
                 $itemSubtotal = round($itemSubtotal + $lineTotal, 2);
                 $totalItemsCount += $qty;
 
+                $resolvedImageUrl = $p->primaryImage?->image_url
+                    ?? $p->images?->sortBy('sort_order')->first()?->image_url;
+
                 $formattedItems[] = [
                     'product_id' => $p->id,
                     'product_code' => $p->product_code,
@@ -343,7 +346,9 @@ class CheckoutService
                     'unit_price' => $unitPrice,
                     'quantity' => $qty,
                     'line_total' => $lineTotal,
-                    'primary_image_url' => $p->primaryImage?->image_url,
+                    'primary_image_url' => $resolvedImageUrl,
+                    'product_image' => $resolvedImageUrl,
+                    'thumbnail' => $resolvedImageUrl,
                 ];
             }
 

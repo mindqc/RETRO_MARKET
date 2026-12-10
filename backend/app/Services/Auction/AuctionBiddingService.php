@@ -136,7 +136,19 @@ class AuctionBiddingService
                 ]);
             }
 
-            $freshAuction = $auction->fresh(['leadingBidder.profile', 'session']);
+            $freshAuction = $auction->fresh([
+                'product.images',
+                'product.primaryImage',
+                'product.category',
+                'product.brand',
+                'product.seller.profile',
+                'product.seller.sellerProfile',
+                'seller.profile',
+                'seller.sellerProfile',
+                'leadingBidder.profile',
+                'winner.profile',
+                'session',
+            ]);
             $bid->load('bidder.profile');
 
             return [

@@ -43,6 +43,30 @@ class DisputeManagementController extends Controller
     }
 
     /**
+     * Determine whether the authenticated actor holds the Moderator role.
+     */
+    protected function isModeratorUser(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        $roleValue = $user->role instanceof \BackedEnum
+            ? strtolower((string) $user->role->value)
+            : strtolower((string) $user->role);
+
+        return $user->isModerator() || $roleValue === 'moderator';
+    }
+
+    /**
+     * Determine whether the authenticated actor can access & resolve disputes (Admin or Moderator).
+     */
+    protected function canHandleDisputes(?User $user): bool
+    {
+        return $this->isAdminUser($user) || $this->isModeratorUser($user);
+    }
+
+    /**
      * Resolve the staff assignee column name present on the disputes table.
      */
     protected function resolveAssigneeColumn(): string
@@ -73,11 +97,11 @@ class DisputeManagementController extends Controller
     }
 
     /**
-     * Ensure non-Admin staff can only view or handle disputes assigned to themselves.
+     * Allow both Admin and Moderator full access to all disputes; restrict other support roles to assigned cases.
      */
     protected function ensureStaffCanAccessDispute(?User $actor, Dispute $dispute): void
     {
-        if ($this->isAdminUser($actor)) {
+        if ($this->canHandleDisputes($actor)) {
             return;
         }
 
@@ -109,11 +133,12 @@ class DisputeManagementController extends Controller
         /** @var \App\Models\User|null $actor */
         $actor = Auth::guard('web')->user() ?? $request->user();
         $isAdmin = $this->isAdminUser($actor);
+        $canViewAll = $this->canHandleDisputes($actor);
         $assigneeColumn = $this->resolveAssigneeColumn();
 
-        $baseQuery = static function () use ($isAdmin, $assigneeColumn, $actor) {
+        $baseQuery = static function () use ($canViewAll, $assigneeColumn, $actor) {
             $q = Dispute::query();
-            if (! $isAdmin) {
+            if (! $canViewAll) {
                 $q->where($assigneeColumn, $actor?->id ?? -1);
             }
 
@@ -121,7 +146,7 @@ class DisputeManagementController extends Controller
         };
 
         $query = $baseQuery()
-            ->with(['order', 'buyer.profile', 'seller.sellerProfile', 'assignedSupport', 'resolvedByAdmin']);
+            ->with(['order', 'buyer.profile', 'seller.sellerProfile', 'assignedSupport', 'resolvedByAdmin', 'evidences']);
 
         // Search: dispute_code, order_code, buyer, seller
         if ($search = trim((string) $request->input('search', ''))) {
@@ -133,9 +158,19 @@ class DisputeManagementController extends Controller
             });
         }
 
-        // Status Filter
-        if ($status = trim((string) $request->input('status', ''))) {
-            $query->where('status', $status);
+        // Status Filter (supports PENDING, REFUNDED, REJECTED as well as raw OPEN, NEED_MORE_INFO, RESOLVED)
+        if ($status = strtoupper(trim((string) $request->input('status', '')))) {
+            if ($status === 'PENDING') {
+                $query->whereIn('status', [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value]);
+            } elseif ($status === 'REFUNDED') {
+                $query->where('status', DisputeStatus::RESOLVED->value)
+                    ->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND']);
+            } elseif ($status === 'REJECTED') {
+                $query->where('status', DisputeStatus::RESOLVED->value)
+                    ->where('admin_verdict', 'RELEASE_TO_SELLER');
+            } else {
+                $query->where('status', $status);
+            }
         }
 
         // Reason Category Filter
@@ -153,8 +188,8 @@ class DisputeManagementController extends Controller
             }
         }
 
-        // Summary Statistics (scoped to actor's assigned cases if not Admin)
-        if ($isAdmin) {
+        // Summary Statistics
+        if ($canViewAll) {
             $frozenAmount = (float) Order::where('dispute_status', '!=', DisputeStatus::NONE)
                 ->where('escrow_status', EscrowStatus::HELD)
                 ->sum('item_subtotal');
@@ -176,16 +211,19 @@ class DisputeManagementController extends Controller
 
         $stats = [
             'total' => $baseQuery()->count(),
+            'pending' => $baseQuery()->whereIn('status', [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value])->count(),
             'open' => $baseQuery()->where('status', DisputeStatus::OPEN)->count(),
             'need_more_info' => $baseQuery()->where('status', DisputeStatus::NEED_MORE_INFO)->count(),
+            'refunded' => $baseQuery()->where('status', DisputeStatus::RESOLVED->value)->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND'])->count(),
+            'rejected' => $baseQuery()->where('status', DisputeStatus::RESOLVED->value)->where('admin_verdict', 'RELEASE_TO_SELLER')->count(),
             'resolved' => $baseQuery()->where('status', DisputeStatus::RESOLVED)->count(),
             'frozen_amount' => $frozenAmount,
         ];
 
-        $disputes = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $disputes = $query->orderByDesc('created_at')->orderByDesc('id')->paginate(15)->withQueryString();
         $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
 
-        return view('admin.disputes.index', compact('disputes', 'stats', 'isAdmin', 'staffMembers'));
+        return view('admin.disputes.index', compact('disputes', 'stats', 'isAdmin', 'canViewAll', 'staffMembers'));
     }
 
     /**
@@ -259,14 +297,32 @@ class DisputeManagementController extends Controller
         }
 
         $isAdmin = $this->isAdminUser($actor);
+        $canResolve = $this->canHandleDisputes($actor);
         $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
+
+        // Resolve primary unboxing video URL (normalized to public /storage/... path)
+        $unboxingVideoUrl = trim((string) ($dispute->video_url ?? ''));
+        if ($unboxingVideoUrl === '') {
+            foreach ($dispute->evidences as $ev) {
+                $candidate = trim((string) ($ev->file_url ?? ''));
+                if ($candidate !== '' && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $candidate)) {
+                    $unboxingVideoUrl = $candidate;
+                    break;
+                }
+            }
+        }
+        if ($unboxingVideoUrl !== '' && ! preg_match('#^(https?://|/)#i', $unboxingVideoUrl)) {
+            $unboxingVideoUrl = '/storage/' . ltrim($unboxingVideoUrl, '/');
+        }
 
         return view('admin.disputes.show', compact(
             'dispute',
             'orderSummary',
             'assignedStaff',
             'staffMembers',
-            'isAdmin'
+            'isAdmin',
+            'canResolve',
+            'unboxingVideoUrl'
         ));
     }
 
@@ -408,8 +464,7 @@ class DisputeManagementController extends Controller
     }
 
     /**
-     * Supreme Administrator executes financial verdict (PERM-CM-09 / DEC-07 / BR-FN-06).
-     * Strictly restricted to role=admin (Separation of Duties DEC-08-03).
+     * Admin or Moderator executes Return/Refund verdict (Chấp nhận hoàn tiền / Từ chối khiếu nại).
      */
     public function verdict(Request $request, int $id): RedirectResponse
     {
@@ -419,26 +474,29 @@ class DisputeManagementController extends Controller
 
         $this->ensureStaffCanAccessDispute($actor, $dispute);
 
-        // Enforce strict Separation of Duties at controller entrypoint
-        if (! $this->isAdminUser($actor)) {
-            abort(403, 'Chỉ có quản trị viên tối cao (Admin) mới có thẩm quyền ra phán quyết khiếu nại tài chính (PERM-CM-09 / DEC-08-03).');
+        if (! $this->canHandleDisputes($actor)) {
+            abort(403, 'Chỉ Quản trị viên (Admin) hoặc Nhân viên kiểm duyệt (Moderator) mới có quyền xử lý khiếu nại.');
         }
+
+        // Accept both admin_note and resolution_note inputs seamlessly
+        $rawNote = trim((string) ($request->input('admin_note') ?? $request->input('resolution_note') ?? ''));
+        $request->merge(['admin_note' => $rawNote]);
 
         $validated = $request->validate([
             'verdict' => 'required|string|in:APPROVE_BUYER_REFUND,RELEASE_TO_SELLER,PARTIAL_REFUND',
             'partial_refund_to_buyer' => 'nullable|numeric|min:1',
-            'resolution_note' => 'required|string|min:5|max:1000',
+            'admin_note' => 'required|string|min:5|max:2000',
         ], [
-            'verdict.required' => 'Vui lòng chọn phán quyết tài chính.',
-            'verdict.in' => 'Phán quyết tài chính không hợp lệ.',
-            'resolution_note.required' => 'Vui lòng nhập ghi chú phán quyết của Quản trị viên.',
-            'resolution_note.min' => 'Ghi chú phán quyết phải có ít nhất 5 ký tự.',
+            'verdict.required' => 'Vui lòng chọn quyết định xử lý khiếu nại.',
+            'verdict.in' => 'Quyết định xử lý khiếu nại không hợp lệ.',
+            'admin_note.required' => 'Vui lòng nhập ghi chú xử lý / kết luận của nhân viên.',
+            'admin_note.min' => 'Ghi chú xử lý phải có ít nhất 5 ký tự.',
         ]);
 
         $previousStatus = $dispute->status instanceof \BackedEnum
             ? (string) $dispute->status->value
             : (string) $dispute->status;
-        $resolutionNote = trim($validated['resolution_note']);
+        $resolutionNote = trim($validated['admin_note']);
         $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
         try {
@@ -467,8 +525,8 @@ class DisputeManagementController extends Controller
 
             if (! $auditLogged) {
                 $verdictLabel = match ($validated['verdict']) {
-                    'APPROVE_BUYER_REFUND' => 'Hoàn tiền cho người mua',
-                    'RELEASE_TO_SELLER' => 'Giải ngân cho người bán',
+                    'APPROVE_BUYER_REFUND' => 'Chấp nhận Trả hàng / Hoàn tiền cho người mua',
+                    'RELEASE_TO_SELLER' => 'Từ chối khiếu nại (Giữ nguyên đơn cho người bán)',
                     'PARTIAL_REFUND' => 'Hoàn tiền một phần',
                     default => $validated['verdict'],
                 };
@@ -493,8 +551,14 @@ class DisputeManagementController extends Controller
                 );
             }
 
+            $successMessage = match ($validated['verdict']) {
+                'APPROVE_BUYER_REFUND' => 'Đã chấp nhận Trả hàng / Hoàn tiền và gửi thông báo cho hai bên.',
+                'RELEASE_TO_SELLER' => 'Đã từ chối khiếu nại, giữ nguyên trạng thái hoàn tất đơn và gửi thông báo cho hai bên.',
+                default => 'Đã thực thi quyết định xử lý khiếu nại thành công.',
+            };
+
             return redirect()->route('admin.disputes.show', $dispute->id)
-                ->with('success', 'Phán quyết tài chính đã được thực thi thành công theo chuẩn DEC-07.');
+                ->with('success', $successMessage);
         } catch (\Exception $e) {
             return redirect()->back()
                 ->with('error', $e->getMessage())

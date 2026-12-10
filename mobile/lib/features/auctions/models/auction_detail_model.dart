@@ -3,6 +3,8 @@ import 'auction_bid_item_model.dart';
 
 /// Full detail model for the Live Bidding Room (M-AC-03)
 class AuctionDetailModel {
+  static const String fallbackProductTitle = 'Sản phẩm đấu giá retro';
+
   final int id;
   final String auctionCode;
   final int productId;
@@ -345,7 +347,7 @@ class AuctionDetailModel {
     );
 
     // Product info
-    String pTitle = 'Sản phẩm đấu giá retro';
+    String pTitle = fallbackProductTitle;
     String? pSlug;
     String? pDesc;
     String? primImg;
@@ -596,9 +598,24 @@ class AuctionDetailModel {
     double? finalPrice,
     double? minimumNextBid,
     int? bidCount,
+    int? watchCount,
     DateTime? auctionEndsAt,
     int? extendedCount,
     DateTime? lastExtendedAt,
+    DateTime? serverTime,
+    String? productTitle,
+    String? productSlug,
+    String? productDescription,
+    String? primaryImageUrl,
+    List<String>? productImages,
+    String? categoryName,
+    String? condition,
+    bool? authenticityGuarantee,
+    String? sellerDisplayName,
+    String? sellerAvatarUrl,
+    String? sellerShopSlug,
+    double? sellerTrustScore,
+    bool? isOwner,
     bool? isWatching,
     bool? isLeading,
     bool? isOutbid,
@@ -618,6 +635,13 @@ class AuctionDetailModel {
     DateTime? fetchedAt,
     String? userParticipation,
   }) {
+    final resolvedWatchCount = watchCount ??
+        (isWatching != null
+            ? (isWatching
+                  ? this.watchCount + 1
+                  : (this.watchCount > 0 ? this.watchCount - 1 : 0))
+            : this.watchCount);
+
     return AuctionDetailModel(
       id: id,
       auctionCode: auctionCode,
@@ -633,11 +657,7 @@ class AuctionDetailModel {
       reservePriceMet: reservePriceMet ?? this.reservePriceMet,
       reservePrice: reservePrice,
       bidCount: bidCount ?? this.bidCount,
-      watchCount: isWatching != null
-          ? (isWatching
-                ? watchCount + 1
-                : (watchCount > 0 ? watchCount - 1 : 0))
-          : watchCount,
+      watchCount: resolvedWatchCount,
       status: status ?? this.status,
       auctionStartsAt: auctionStartsAt,
       auctionEndsAt: auctionEndsAt ?? this.auctionEndsAt,
@@ -645,19 +665,20 @@ class AuctionDetailModel {
       lastExtendedAt: lastExtendedAt ?? this.lastExtendedAt,
       closedEarlyBySeller: closedEarlyBySeller,
       closedAt: closedAt,
-      serverTime: serverTime,
-      productTitle: productTitle,
-      productSlug: productSlug,
-      productDescription: productDescription,
-      primaryImageUrl: primaryImageUrl,
-      productImages: productImages,
-      categoryName: categoryName,
-      condition: condition,
-      authenticityGuarantee: authenticityGuarantee,
-      sellerDisplayName: sellerDisplayName,
-      sellerAvatarUrl: sellerAvatarUrl,
-      sellerShopSlug: sellerShopSlug,
-      sellerTrustScore: sellerTrustScore,
+      serverTime: serverTime ?? this.serverTime,
+      productTitle: productTitle ?? this.productTitle,
+      productSlug: productSlug ?? this.productSlug,
+      productDescription: productDescription ?? this.productDescription,
+      primaryImageUrl: primaryImageUrl ?? this.primaryImageUrl,
+      productImages: productImages ?? this.productImages,
+      categoryName: categoryName ?? this.categoryName,
+      condition: condition ?? this.condition,
+      authenticityGuarantee:
+          authenticityGuarantee ?? this.authenticityGuarantee,
+      sellerDisplayName: sellerDisplayName ?? this.sellerDisplayName,
+      sellerAvatarUrl: sellerAvatarUrl ?? this.sellerAvatarUrl,
+      sellerShopSlug: sellerShopSlug ?? this.sellerShopSlug,
+      sellerTrustScore: sellerTrustScore ?? this.sellerTrustScore,
       leadingBidderId: leadingBidderId ?? this.leadingBidderId,
       leadingBidderName: leadingBidderName ?? this.leadingBidderName,
       leadingBidderAvatarUrl:
@@ -674,7 +695,7 @@ class AuctionDetailModel {
       fetchedAt: fetchedAt ?? this.fetchedAt,
       myBidStatus: myBidStatus,
       userParticipation: userParticipation ?? this.userParticipation,
-      isOwner: isOwner,
+      isOwner: isOwner ?? this.isOwner,
       isWatching: isWatching ?? this.isWatching,
       isLeading: isLeading ?? this.isLeading,
       isOutbid: isOutbid ?? this.isOutbid,

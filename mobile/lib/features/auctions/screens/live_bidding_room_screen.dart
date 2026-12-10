@@ -2822,18 +2822,25 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                               const Icon(
                                 Icons.gavel_rounded,
                                 color: Colors.white,
+                                size: 19,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                selectedQuickBidAmount != null
-                                    ? 'Đặt giá • ${VndFormatter.format(selectedQuickBidAmount)}'
-                                    : '🔨 ĐẶT GIÁ THẦU NGAY',
-                                style: AppTypography.bodyMedium.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                              Flexible(
+                                child: Text(
+                                  (selectedQuickBidAmount ??
+                                              auction.minimumNextBid) >
+                                          0
+                                      ? 'TRẢ GIÁ NGAY • ${VndFormatter.format(selectedQuickBidAmount ?? auction.minimumNextBid)}'
+                                      : 'TRẢ GIÁ NGAY',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.bodyMedium.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],

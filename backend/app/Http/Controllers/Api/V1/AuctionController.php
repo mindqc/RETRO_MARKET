@@ -237,9 +237,21 @@ class AuctionController extends Controller
             $request->input('bid_amount')
         );
 
+        $auction = $result['auction'];
+        $auction->loadMissing([
+            'product.images',
+            'product.primaryImage',
+            'product.category',
+            'product.brand',
+            'seller.profile',
+            'seller.sellerProfile',
+            'leadingBidder.profile',
+            'session',
+        ]);
+
         return ApiResponse::success(
             [
-                'auction' => new AuctionDetailResource($result['auction']),
+                'auction' => new AuctionDetailResource($auction),
                 'bid' => new AuctionBidResource($result['bid']),
                 'triggered_anti_sniping' => $result['triggered_anti_sniping'],
                 'extended' => $result['extended'],

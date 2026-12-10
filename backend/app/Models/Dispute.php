@@ -22,6 +22,7 @@ class Dispute extends Model
         'opened_at_order_status',
         'reason_category',
         'buyer_description',
+        'video_url',
         'seller_response',
         'assigned_support_id',
         'status',

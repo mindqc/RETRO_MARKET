@@ -1,3 +1,4 @@
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/safe_json_parser.dart';
 
 /// Represents a single item inside the grouped shopping cart (M-CR-01).
@@ -159,6 +160,51 @@ class CartItemModel {
     final bool effectiveIsSelected =
         effectiveIsAvailable ? rawIsSelected : false;
 
+    String? extractImageFromMap(Map<String, dynamic>? map) {
+      if (map == null) return null;
+      final direct = SafeJsonParser.toNullableString(
+        map['primary_image_url'] ??
+            map['product_image'] ??
+            map['thumbnail'] ??
+            map['image_url'] ??
+            map['primary_image_snapshot'],
+      );
+      if (direct != null && direct.trim().isNotEmpty) {
+        return direct.trim();
+      }
+      final rawPrimary = map['primary_image'];
+      if (rawPrimary is Map) {
+        final fromPrimary = SafeJsonParser.toNullableString(
+          rawPrimary['image_url'] ?? rawPrimary['url'],
+        );
+        if (fromPrimary != null && fromPrimary.trim().isNotEmpty) {
+          return fromPrimary.trim();
+        }
+      } else if (rawPrimary is String && rawPrimary.trim().isNotEmpty) {
+        return rawPrimary.trim();
+      }
+      final rawImages = map['images'];
+      if (rawImages is List && rawImages.isNotEmpty) {
+        final first = rawImages.first;
+        if (first is Map) {
+          final fromFirst = SafeJsonParser.toNullableString(
+            first['image_url'] ?? first['url'],
+          );
+          if (fromFirst != null && fromFirst.trim().isNotEmpty) {
+            return fromFirst.trim();
+          }
+        } else if (first is String && first.trim().isNotEmpty) {
+          return first.trim();
+        }
+      }
+      return null;
+    }
+
+    final rawImageUrl =
+        extractImageFromMap(json) ?? extractImageFromMap(nestedProduct);
+    final normalizedImageUrl =
+        ProductImageResolver.normalizeImageUrl(rawImageUrl) ?? rawImageUrl;
+
     return CartItemModel(
       id: SafeJsonParser.toInt(json['id'] ?? json['cart_item_id']),
       productId: SafeJsonParser.toInt(json['product_id']),
@@ -171,9 +217,7 @@ class CartItemModel {
         defaultValue: 'Sản phẩm vintage',
       ),
       slug: SafeJsonParser.toNullableString(json['slug']),
-      primaryImageUrl: SafeJsonParser.toNullableString(
-        json['primary_image_url'] ?? json['image_url'],
-      ),
+      primaryImageUrl: normalizedImageUrl,
       condition: SafeJsonParser.toStringValue(
         json['condition'],
         defaultValue: 'GOOD',

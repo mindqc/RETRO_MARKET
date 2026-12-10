@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/router/app_routes.dart';
 import '../../../core/services/server_time_service.dart';
@@ -19,6 +20,7 @@ import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../../cart/viewmodels/cart_view_model.dart';
+import '../models/dispute_model.dart';
 import '../models/order_model.dart';
 import '../utils/inventory_refresh_helper.dart';
 import '../utils/order_rebuy_helper.dart';
@@ -261,6 +263,33 @@ class _PurchaseOrderDetailScreenState
     }
   }
 
+  Future<void> _openReturnRefundRequest(OrderModel order) async {
+    final result = await context.push(
+      AppRoutes.openDisputePath(order.id),
+      extra: order,
+    );
+    if (!mounted) return;
+    if (result != null) {
+      final vm = ref.read(buyerOrderViewModelProvider);
+      await vm.loadOrderDetail(order.id);
+      unawaited(vm.loadPurchases(refresh: true));
+    }
+  }
+
+  Future<void> _launchExternalMedia(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.priceCrimson,
+          content: Text('Không thể mở liên kết tệp đính kèm.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(buyerOrderViewModelProvider);
@@ -320,12 +349,17 @@ class _PurchaseOrderDetailScreenState
       children: [
         _buildOrderHero(order),
         const SizedBox(height: DesignTokens.spaceMd),
+        if (order.hasDispute) ...[
+          _buildBuyerDisputeInfoCard(order),
+          const SizedBox(height: DesignTokens.spaceMd),
+        ],
         _buildShipmentTimeline(order),
         const SizedBox(height: DesignTokens.spaceMd),
         _buildFourStateMachinesCard(order),
         const SizedBox(height: DesignTokens.spaceMd),
         if (order.cancellationRequested) _buildCancellationAlertBox(order, vm),
-        if (order.isDelivered) _buildAutoCompleteTimerBox(order),
+        if (order.isDelivered && !order.hasDispute)
+          _buildAutoCompleteTimerBox(order),
         _buildAddressSnapshotCard(order),
         const SizedBox(height: DesignTokens.spaceMd),
         _buildItemsSnapshotCard(order),
@@ -345,6 +379,9 @@ class _PurchaseOrderDetailScreenState
   }
 
   Widget _buildOrderHero(OrderModel order) {
+    final String badgeStatus =
+        order.isDisputed ? 'DISPUTED' : order.orderStatus;
+
     return RetroPineSpotlightContainer(
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
       child: Column(
@@ -392,10 +429,308 @@ class _PurchaseOrderDetailScreenState
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
+              StatusPillBadge(status: badgeStatus, isCompact: true),
             ],
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildBuyerDisputeInfoCard(OrderModel order) {
+    final DisputeModel? dispute = order.dispute;
+    final String statusCode = dispute?.status ?? order.disputeStatus;
+    final String? videoUrl = dispute?.normalizedVideoUrl;
+    final List<String> photoUrls = dispute?.evidenceImageUrls ?? const [];
+    final int? targetDisputeId = dispute?.id ?? order.activeDisputeId;
+
+    return Container(
+      padding: const EdgeInsets.all(DesignTokens.spaceMd),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusLg,
+        border: Border.all(color: AppColors.priceCrimsonBorder, width: 1.3),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.priceCrimsonSoft,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.priceCrimsonBorder),
+                ),
+                child: const Icon(
+                  Icons.assignment_return_outlined,
+                  color: AppColors.priceCrimson,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Thông tin khiếu nại của bạn',
+                      style: AppTypography.headingSmall.copyWith(
+                        fontSize: 15,
+                        color: AppColors.priceCrimson,
+                      ),
+                    ),
+                    if (dispute != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Mã hồ sơ: ${dispute.disputeCode}'
+                        '${dispute.createdAt != null ? ' • ${_formatTimestamp(dispute.createdAt!)}' : ''}',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              StatusPillBadge(status: statusCode, isCompact: true),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: AppColors.borderSubtle),
+          const SizedBox(height: 12),
+          if (dispute != null) ...[
+            _disputeDetailField('Lý do khiếu nại', dispute.reasonCategoryLabel),
+            const SizedBox(height: 10),
+            _disputeDetailField('Mô tả chi tiết', dispute.description),
+            if (videoUrl != null && videoUrl.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Video mở hàng đã gửi',
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              InkWell(
+                borderRadius: DesignTokens.borderRadiusMd,
+                onTap: () => _launchExternalMedia(videoUrl),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.verifiedLeafBg,
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    border: Border.all(
+                      color: AppColors.verifiedLeaf.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: AppColors.pineDeep,
+                          borderRadius: DesignTokens.borderRadiusSm,
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Video mở hàng (unbox)',
+                              style: AppTypography.labelStrong.copyWith(
+                                fontSize: 13,
+                                color: AppColors.pineDeep,
+                              ),
+                            ),
+                            Text(
+                              videoUrl.split('/').last,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.pineDeep,
+                          borderRadius: DesignTokens.borderRadiusFull,
+                        ),
+                        child: const Text(
+                          'Xem video',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            if (photoUrls.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Ảnh chụp bằng chứng đính kèm (${photoUrls.length})',
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.textMuted,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: photoUrls.map((photoUrl) {
+                  return InkWell(
+                    borderRadius: DesignTokens.borderRadiusMd,
+                    onTap: () => _launchExternalMedia(photoUrl),
+                    child: ClipRRect(
+                      borderRadius: DesignTokens.borderRadiusMd,
+                      child: Container(
+                        width: 66,
+                        height: 66,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceWarm,
+                          border: Border.all(color: AppColors.borderWarm),
+                          borderRadius: DesignTokens.borderRadiusMd,
+                        ),
+                        child: CachedNetworkImage(
+                          imageUrl: photoUrl,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, _, _) => const Center(
+                            child: Icon(
+                              Icons.image_outlined,
+                              size: 22,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+            if (dispute.adminResolutionNote != null &&
+                dispute.adminResolutionNote!.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.creamBadgeSoft,
+                  borderRadius: DesignTokens.borderRadiusMd,
+                  border: Border.all(color: AppColors.creamBadgeBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Phản hồi từ Quản trị viên',
+                      style: AppTypography.caption.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.creamBadgeText,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      dispute.adminResolutionNote!,
+                      style: AppTypography.bodySmall.copyWith(
+                        color: AppColors.textCharcoal,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ] else ...[
+            Text(
+              'Yêu cầu Trả hàng / Hoàn tiền của bạn đã được tiếp nhận và đang được đội ngũ hỗ trợ xem xét.',
+              style: AppTypography.bodySmall.copyWith(
+                color: AppColors.textCharcoal,
+                height: 1.45,
+              ),
+            ),
+          ],
+          if (targetDisputeId != null && targetDisputeId > 0) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => context.push(
+                  AppRoutes.disputeDetailPath(targetDisputeId),
+                  extra: dispute,
+                ),
+                icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                label: const Text(
+                  'Xem hồ sơ đối chất chi tiết',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.pineDeep,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _disputeDetailField(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: AppTypography.caption.copyWith(
+            color: AppColors.textMuted,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: AppTypography.bodySmall.copyWith(
+            color: AppColors.textCharcoal,
+            fontWeight: FontWeight.w600,
+            height: 1.45,
+          ),
+        ),
+      ],
     );
   }
 
@@ -699,10 +1034,11 @@ class _PurchaseOrderDetailScreenState
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Đơn hàng sẽ tự động hoàn thành sau 3 ngày nếu không có khiếu nại',
+                  'Vui lòng quay video mở hàng để đảm bảo quyền lợi khi cần khiếu nại Trả hàng / Hoàn tiền.',
                   style: TextStyle(
                     fontSize: 12,
                     color: AppColors.pineBanner,
+                    height: 1.35,
                   ),
                 ),
                 if (order.autoCompleteAt != null) ...[
@@ -1029,16 +1365,16 @@ class _PurchaseOrderDetailScreenState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(
-                    Icons.info_outline_rounded,
-                    size: 14,
-                    color: AppColors.textMuted,
+                    Icons.videocam_outlined,
+                    size: 15,
+                    color: AppColors.pineDeep,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Đơn hàng sẽ tự động hoàn thành sau 3 ngày nếu không có khiếu nại',
+                      'Vui lòng quay video mở hàng để đảm bảo quyền lợi khi cần khiếu nại Trả hàng / Hoàn tiền.',
                       style: AppTypography.caption.copyWith(
-                        color: AppColors.textMuted,
+                        color: AppColors.pineDeep,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1081,7 +1417,6 @@ class _PurchaseOrderDetailScreenState
                     ? null
                     : () => _handleConfirmReceived(order, vm),
               ),
-              if (canRequestReturnOrDispute) const SizedBox(height: 8),
             ],
             Wrap(
               alignment: WrapAlignment.end,
@@ -1104,32 +1439,43 @@ class _PurchaseOrderDetailScreenState
                     ),
                   ),
                 if (canRequestReturnOrDispute)
-                  OutlinedButton.icon(
+                  OutlinedButton(
                     key: const Key('btn_open_dispute_cta'),
-                    icon: const Icon(Icons.report_problem_outlined, size: 16),
-                    label: const Text('Yêu cầu trả hàng / Hoàn tiền'),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.statusWarning,
-                      side: const BorderSide(color: AppColors.statusWarning),
+                      foregroundColor: AppColors.textCharcoal,
+                      backgroundColor: AppColors.surfaceWarm,
+                      side: const BorderSide(
+                        color: AppColors.borderWarm,
+                        width: 1.2,
+                      ),
                       shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 11,
+                      ),
                     ),
-                    onPressed: () =>
-                        context.push(AppRoutes.openDisputePath(order.id)),
+                    onPressed: () => _openReturnRefundRequest(order),
+                    child: const Text(
+                      'Trả hàng / Hoàn tiền',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 if (order.activeDisputeId != null)
                   ElevatedButton.icon(
                     icon: const Icon(Icons.gavel_rounded, size: 16),
                     label: const Text('Xem hồ sơ khiếu nại'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.statusWarning,
+                      backgroundColor: AppColors.priceCrimson,
                       foregroundColor: AppColors.textLight,
+                      elevation: 0,
                       shape: const StadiumBorder(),
                     ),
                     onPressed: () => context.push(
                       AppRoutes.disputeDetailPath(order.activeDisputeId!),
+                      extra: order.dispute,
                     ),
                   ),
-                if (order.isCompleted && order.canReview)
+                if (order.isCompleted && order.canReview && !order.hasDispute)
                   ElevatedButton.icon(
                     key: const Key('btn_review_order_cta'),
                     icon: const Icon(Icons.star_rounded, size: 18),

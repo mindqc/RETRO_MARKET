@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/api_endpoints.dart';
@@ -7,6 +10,19 @@ import '../../../core/utils/safe_json_parser.dart';
 import '../models/dispute_evidence_model.dart';
 import '../models/dispute_model.dart';
 import '../models/order_model.dart';
+
+/// Platform-safe (Flutter Web & Mobile) in-memory upload descriptor for dispute media.
+class DisputeUploadFile {
+  final Uint8List bytes;
+  final String fileName;
+
+  const DisputeUploadFile({
+    required this.bytes,
+    required this.fileName,
+  });
+
+  int get sizeInBytes => bytes.lengthInBytes;
+}
 
 /// Unified Repository managing Buyer Purchases, Seller Fulfillment, and Dispute Resolution (P7-09).
 class OrderFulfillmentRepository {
@@ -341,21 +357,70 @@ class OrderFulfillmentRepository {
     return DisputeModel.fromJson(data);
   }
 
-  /// Opens dispute against order, immediately freezing escrow funds (DEC-03 / BR-DP-02 / M-DP-01).
+  /// Opens a return/refund dispute against an order with mandatory unboxing video and optional defect photos.
   /// POST /api/v1/orders/{id}/disputes
   Future<DisputeModel> openDispute(
     int orderId, {
     required String reasonCategory,
     required String description,
+    DisputeUploadFile? videoFile,
+    List<DisputeUploadFile> imageFiles = const [],
     List<String> attachmentUrls = const [],
   }) async {
-    final response = await dioClient.post<Map<String, dynamic>>(
-      ApiEndpoints.openDispute(orderId),
-      data: {
+    final bool useMultipart = videoFile != null || imageFiles.isNotEmpty;
+
+    final dynamic payload;
+    if (useMultipart) {
+      final formData = FormData();
+      formData.fields.add(MapEntry('reason_category', reasonCategory));
+      formData.fields.add(MapEntry('description', description));
+
+      if (videoFile != null) {
+        formData.files.add(
+          MapEntry(
+            'video',
+            MultipartFile.fromBytes(
+              videoFile.bytes,
+              filename: videoFile.fileName,
+            ),
+          ),
+        );
+      }
+
+      for (final img in imageFiles) {
+        formData.files.add(
+          MapEntry(
+            'images[]',
+            MultipartFile.fromBytes(
+              img.bytes,
+              filename: img.fileName,
+            ),
+          ),
+        );
+      }
+
+      for (final url in attachmentUrls) {
+        formData.fields.add(MapEntry('file_urls[]', url));
+      }
+
+      payload = formData;
+    } else {
+      payload = {
         'reason_category': reasonCategory,
         'description': description,
-        if (attachmentUrls.isNotEmpty) 'evidences': attachmentUrls,
-      },
+        if (attachmentUrls.isNotEmpty) 'file_urls': attachmentUrls,
+      };
+    }
+
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.openDispute(orderId),
+      data: payload,
+      options: useMultipart
+          ? Options(
+              sendTimeout: const Duration(minutes: 2),
+              receiveTimeout: const Duration(minutes: 2),
+            )
+          : null,
     );
     final data = _extractDataMap(response.data);
     return DisputeModel.fromJson(data);

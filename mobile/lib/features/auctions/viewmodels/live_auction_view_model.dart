@@ -9,6 +9,7 @@ import '../../../core/services/server_time_service.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../../engagement/viewmodels/notification_view_model.dart';
+import '../models/auction_bid_item_model.dart';
 import '../models/auction_detail_model.dart';
 import '../models/outbid_conflict_state_model.dart';
 import '../repositories/auction_repository.dart';
@@ -76,6 +77,128 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     if (!force && _hasNotifiedSettlement) return;
     _hasNotifiedSettlement = true;
     onAuctionSettled?.call();
+  }
+
+  /// Preserves previously loaded product title, images, seller info, and bid history
+  /// if a bid/settle/poll response returns a partial Auction payload.
+  AuctionDetailModel _mergePreservingProductInfo(
+    AuctionDetailModel? previous,
+    AuctionDetailModel incoming, {
+    AuctionBidItemModel? newBid,
+    bool autoWatched = false,
+  }) {
+    List<AuctionBidItemModel> resolveBids(List<AuctionBidItemModel> baseBids) {
+      if (incoming.recentBids.isNotEmpty) {
+        return incoming.recentBids;
+      }
+      if (newBid != null && newBid.bidAmount > 0) {
+        final filtered = baseBids
+            .where((b) => newBid.id <= 0 || b.id != newBid.id)
+            .toList();
+        return [newBid, ...filtered];
+      }
+      return baseBids;
+    }
+
+    if (previous == null) {
+      return incoming.copyWith(
+        recentBids: resolveBids(incoming.recentBids),
+        watchCount: incoming.watchCount,
+        isWatching: autoWatched ? true : incoming.isWatching,
+      );
+    }
+
+    final incomingTitle = incoming.productTitle.trim();
+    final previousTitle = previous.productTitle.trim();
+    final incomingHasRealTitle =
+        incomingTitle.isNotEmpty &&
+        incomingTitle != AuctionDetailModel.fallbackProductTitle;
+    final previousHasRealTitle =
+        previousTitle.isNotEmpty &&
+        previousTitle != AuctionDetailModel.fallbackProductTitle;
+
+    final resolvedTitle = incomingHasRealTitle
+        ? incomingTitle
+        : (previousHasRealTitle ? previousTitle : incoming.productTitle);
+
+    final resolvedPrimaryImage =
+        (incoming.primaryImageUrl != null &&
+                incoming.primaryImageUrl!.trim().isNotEmpty)
+            ? incoming.primaryImageUrl
+            : previous.primaryImageUrl;
+
+    final resolvedImages = incoming.productImages.isNotEmpty
+        ? incoming.productImages
+        : previous.productImages;
+
+    final resolvedSlug =
+        (incoming.productSlug != null &&
+                incoming.productSlug!.trim().isNotEmpty)
+            ? incoming.productSlug
+            : previous.productSlug;
+
+    final resolvedDescription =
+        (incoming.productDescription != null &&
+                incoming.productDescription!.trim().isNotEmpty)
+            ? incoming.productDescription
+            : previous.productDescription;
+
+    final resolvedCategory =
+        (incoming.categoryName != null &&
+                incoming.categoryName!.trim().isNotEmpty)
+            ? incoming.categoryName
+            : previous.categoryName;
+
+    final resolvedCondition =
+        (incoming.condition != null && incoming.condition!.trim().isNotEmpty)
+            ? incoming.condition
+            : previous.condition;
+
+    final resolvedSellerName =
+        (incoming.sellerDisplayName != null &&
+                incoming.sellerDisplayName!.trim().isNotEmpty)
+            ? incoming.sellerDisplayName
+            : previous.sellerDisplayName;
+
+    final resolvedSellerAvatar =
+        (incoming.sellerAvatarUrl != null &&
+                incoming.sellerAvatarUrl!.trim().isNotEmpty)
+            ? incoming.sellerAvatarUrl
+            : previous.sellerAvatarUrl;
+
+    final resolvedSellerSlug =
+        (incoming.sellerShopSlug != null &&
+                incoming.sellerShopSlug!.trim().isNotEmpty)
+            ? incoming.sellerShopSlug
+            : previous.sellerShopSlug;
+
+    final resolvedWatchCount = incoming.watchCount > 0
+        ? incoming.watchCount
+        : previous.watchCount;
+
+    return incoming.copyWith(
+      productTitle: resolvedTitle,
+      productSlug: resolvedSlug,
+      productDescription: resolvedDescription,
+      primaryImageUrl: resolvedPrimaryImage,
+      productImages: resolvedImages,
+      categoryName: resolvedCategory,
+      condition: resolvedCondition,
+      authenticityGuarantee:
+          incoming.authenticityGuarantee || previous.authenticityGuarantee,
+      sellerDisplayName: resolvedSellerName,
+      sellerAvatarUrl: resolvedSellerAvatar,
+      sellerShopSlug: resolvedSellerSlug,
+      sellerTrustScore: incoming.sellerDisplayName != null
+          ? incoming.sellerTrustScore
+          : previous.sellerTrustScore,
+      watchCount: resolvedWatchCount,
+      isWatching: autoWatched
+          ? true
+          : (incoming.isWatching || previous.isWatching),
+      isOwner: incoming.isOwner || previous.isOwner,
+      recentBids: resolveBids(previous.recentBids),
+    );
   }
 
   void _startPolling() {
@@ -227,8 +350,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         _antiSnipingNotificationVersion++;
       }
 
-      _auction = updated;
-      setSuccess(updated);
+      final merged = _mergePreservingProductInfo(previous, updated);
+      _auction = merged;
+      setSuccess(merged);
 
       if (updated.isCompleted) {
         _isSettlingAfterExpiry = false;
@@ -300,8 +424,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         _antiSnipingNotificationVersion++;
       }
 
-      _auction = updated;
-      setSuccess(updated);
+      final merged = _mergePreservingProductInfo(previous, updated);
+      _auction = merged;
+      setSuccess(merged);
 
       // If auction finished, stop polling, refresh notifications, and clear settling indicator
       if (updated.isCompleted) {
@@ -328,13 +453,23 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
     notifyListeners();
 
     try {
-      final previousEndsAt = _auction?.auctionEndsAt;
+      final previousAuction = _auction;
+      final previousEndsAt = previousAuction?.auctionEndsAt;
       final result = await repository.placeBid(
         auctionId,
         bidAmount,
         currentUserId: currentUserId,
       );
-      final updatedAuction = result['auction'] as AuctionDetailModel;
+      final rawUpdatedAuction = result['auction'] as AuctionDetailModel;
+      final placedBid = result['bid'] is AuctionBidItemModel
+          ? result['bid'] as AuctionBidItemModel
+          : null;
+      final updatedAuction = _mergePreservingProductInfo(
+        previousAuction,
+        rawUpdatedAuction,
+        newBid: placedBid,
+        autoWatched: true,
+      );
       final triggeredAntiSniping =
           (result['triggered_anti_sniping'] as bool? ?? false) ||
           (result['extended'] as bool? ?? false);
@@ -442,8 +577,9 @@ class LiveAuctionViewModel extends BaseViewModel<AuctionDetailModel> {
         auctionId,
         currentUserId: currentUserId,
       );
-      _auction = res;
-      setSuccess(res);
+      final merged = _mergePreservingProductInfo(_auction, res);
+      _auction = merged;
+      setSuccess(merged);
       stopPolling();
       if (res.isCompleted) {
         _notifyAuctionSettled();
