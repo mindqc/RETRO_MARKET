@@ -29,6 +29,8 @@ class SellerProductFormViewModel
   int quantity = 1;
   String condition =
       'GOOD'; // NEW_WITH_TAGS, LIKE_NEW, GOOD, FAIR, VINTAGE_WORN
+  int conditionPercent = 85;
+  String? color;
   String defectInfo = '';
   String location = 'Quận 1, TP. Hồ Chí Minh';
   String shippingNote = 'Giao hàng toàn quốc • Cho kiểm tra trước khi nhận';
@@ -81,6 +83,8 @@ class SellerProductFormViewModel
     price = 0.0;
     quantity = 1;
     condition = 'GOOD';
+    conditionPercent = defaultPercentForCondition('GOOD');
+    color = null;
     defectInfo = '';
     location = 'Quận 1, TP. Hồ Chí Minh';
     shippingNote = 'Giao hàng toàn quốc • Cho kiểm tra trước khi nhận';
@@ -120,6 +124,9 @@ class SellerProductFormViewModel
     price = product.price;
     quantity = product.listingType == 'AUCTION' ? 1 : product.availableQuantity;
     condition = product.condition;
+    conditionPercent =
+        product.conditionPercent ?? defaultPercentForCondition(product.condition);
+    color = product.color;
     defectInfo = product.defectInfo ?? '';
     imageUrls = product.imageUrls.isNotEmpty
         ? List<String>.from(product.imageUrls)
@@ -163,8 +170,42 @@ class SellerProductFormViewModel
     notifyListeners();
   }
 
-  void setCondition(String cond) {
+  static int defaultPercentForCondition(String cond) {
+    switch (cond.toUpperCase()) {
+      case 'NEW_WITH_TAGS':
+        return 100;
+      case 'LIKE_NEW':
+        return 95;
+      case 'GOOD':
+        return 85;
+      case 'FAIR':
+        return 70;
+      case 'VINTAGE_WORN':
+        return 60;
+      default:
+        return 85;
+    }
+  }
+
+  void setCondition(String cond, {int? percent}) {
     condition = cond.toUpperCase();
+    conditionPercent = percent ?? defaultPercentForCondition(condition);
+    notifyListeners();
+  }
+
+  void setConditionPercent(int percent) {
+    conditionPercent = percent.clamp(1, 100);
+    notifyListeners();
+  }
+
+  void setQuantity(int value) {
+    quantity = listingType == 'AUCTION' ? 1 : (value < 1 ? 1 : value);
+    notifyListeners();
+  }
+
+  void setColor(String? value) {
+    final trimmed = value?.trim();
+    color = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
     notifyListeners();
   }
 
@@ -328,6 +369,8 @@ class SellerProductFormViewModel
       price: listingType == 'AUCTION' ? (startingPrice ?? price) : price,
       availableQuantity: listingType == 'AUCTION' ? 1 : quantity,
       condition: condition,
+      conditionPercent: conditionPercent,
+      color: color?.trim(),
       defectInfo: resolvedDefectInfo,
       imageUrls: validImageUrls,
       imageFiles: imageFiles,

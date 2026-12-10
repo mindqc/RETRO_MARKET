@@ -23,34 +23,20 @@ class SellerHubScreen extends ConsumerStatefulWidget {
   ConsumerState<SellerHubScreen> createState() => _SellerHubScreenState();
 }
 
-class _SellerHubScreenState extends ConsumerState<SellerHubScreen>
-    with WidgetsBindingObserver {
+class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(sellerHubViewModelProvider).loadDashboard();
     });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
-      ref.read(sellerHubViewModelProvider).refresh();
-    }
   }
 
   Future<void> _navigateAndRefresh(String route) async {
     await context.push(route);
     if (mounted) {
-      await ref.read(sellerHubViewModelProvider).refresh();
+      await ref.read(sellerHubViewModelProvider).refresh(force: true);
     }
   }
 
@@ -94,7 +80,8 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen>
       body: SafeArea(
         child: RefreshIndicator(
           color: AppColors.ctaTerracotta,
-          onRefresh: () => ref.read(sellerHubViewModelProvider).refresh(),
+          onRefresh: () =>
+              ref.read(sellerHubViewModelProvider).refresh(force: true),
           child: vm.state.when(
             initial: () => const Center(
               child: CircularProgressIndicator(color: AppColors.pineDeep),
@@ -104,16 +91,18 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen>
             ),
             error: (msg, err) => RetroErrorRetryView(
               errorMessage: msg,
-              onRetry: () =>
-                  ref.read(sellerHubViewModelProvider).loadDashboard(),
+              onRetry: () => ref
+                  .read(sellerHubViewModelProvider)
+                  .loadDashboard(force: true),
             ),
             empty: (msg) => RetroEmptyStateView(
               title: 'Chưa có thông tin',
               message: msg ?? 'Không có thông tin bảng điều khiển.',
               icon: Icons.storefront_outlined,
               actionLabel: 'Tải lại',
-              onAction: () =>
-                  ref.read(sellerHubViewModelProvider).loadDashboard(),
+              onAction: () => ref
+                  .read(sellerHubViewModelProvider)
+                  .loadDashboard(force: true),
             ),
             success: (data) => _buildHubContent(
               data,

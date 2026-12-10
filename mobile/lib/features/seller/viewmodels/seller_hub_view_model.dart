@@ -10,22 +10,38 @@ class SellerHubViewModel extends BaseViewModel<SellerDashboardModel> {
 
   SellerWalletOverviewModel? _walletOverview;
   bool _isLoadingWallet = false;
+  bool _isLoadingDashboard = false;
+  bool _hasLoadedOnce = false;
+  DateTime? _lastRefreshAt;
 
   SellerHubViewModel({required this.repository});
 
   SellerWalletOverviewModel? get walletOverview => _walletOverview;
   bool get isLoadingWallet => _isLoadingWallet;
+  bool get isLoadingDashboard => _isLoadingDashboard;
+  bool get hasLoadedOnce => _hasLoadedOnce;
 
   /// Loads dashboard metrics from GET /api/v1/seller/dashboard
-  Future<void> loadDashboard() async {
-    await runCatching(
-      () => repository.fetchDashboard(),
-      emptyMessage: 'Không có thông tin bảng điều khiển.',
-    );
+  Future<void> loadDashboard({bool force = false}) async {
+    if (_isLoadingDashboard) return;
+    if (!force && _hasLoadedOnce) return;
+
+    _isLoadingDashboard = true;
+    try {
+      await runCatching(
+        () => repository.fetchDashboard(),
+        emptyMessage: 'Không có thông tin bảng điều khiển.',
+      );
+      _hasLoadedOnce = true;
+      _lastRefreshAt = DateTime.now();
+    } finally {
+      _isLoadingDashboard = false;
+    }
   }
 
   /// Loads wallet balance and transaction ledger (M-SL-08)
   Future<void> loadWalletLedger({int page = 1}) async {
+    if (_isLoadingWallet) return;
     _isLoadingWallet = true;
     notifyListeners();
 
@@ -41,14 +57,30 @@ class SellerHubViewModel extends BaseViewModel<SellerDashboardModel> {
   }
 
   /// Pull to refresh dashboard & wallet overview
-  Future<void> refresh() async {
+  Future<void> refresh({bool force = false}) async {
+    if (_isLoadingDashboard) return;
+    if (!force &&
+        _lastRefreshAt != null &&
+        DateTime.now().difference(_lastRefreshAt!) <
+            const Duration(seconds: 3)) {
+      return;
+    }
+
+    if (state.data == null) {
+      await loadDashboard(force: true);
+      return;
+    }
+
+    _isLoadingDashboard = true;
     try {
       final res = await repository.fetchDashboard();
+      _hasLoadedOnce = true;
+      _lastRefreshAt = DateTime.now();
       setSuccess(res);
-    } catch (e) {
-      if (state.data == null) {
-        await loadDashboard();
-      }
+    } catch (_) {
+      // Keep existing dashboard data on refresh failure without triggering a retry loop.
+    } finally {
+      _isLoadingDashboard = false;
     }
   }
 }
@@ -64,7 +96,7 @@ final sellerHubViewModelProvider =
 
   ref.listen<int>(sellerHubRefreshTickProvider, (previous, next) {
     if (previous != null && previous != next) {
-      vm.refresh();
+      vm.refresh(force: true);
     }
   });
 

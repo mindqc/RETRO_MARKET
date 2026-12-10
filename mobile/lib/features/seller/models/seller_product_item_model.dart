@@ -10,6 +10,8 @@ class SellerProductItemModel {
   final double price;
   final String listingType;
   final String condition;
+  final int? conditionPercent;
+  final String? color;
   final String? defectInfo;
   final String? description;
   final String status;
@@ -39,6 +41,8 @@ class SellerProductItemModel {
     required this.price,
     required this.listingType,
     required this.condition,
+    this.conditionPercent,
+    this.color,
     this.defectInfo,
     this.description,
     required this.status,
@@ -166,6 +170,8 @@ class SellerProductItemModel {
         json['condition'],
         defaultValue: 'GOOD',
       ),
+      conditionPercent: SafeJsonParser.toNullableInt(json['condition_percent']),
+      color: SafeJsonParser.toNullableString(json['color']),
       defectInfo: SafeJsonParser.toNullableString(json['defect_info']),
       description: SafeJsonParser.toNullableString(json['description']),
       status: rawStatus,
@@ -209,6 +215,8 @@ class SellerProductItemModel {
       price: price,
       listingType: listingType,
       condition: condition,
+      conditionPercent: conditionPercent,
+      color: color,
       defectInfo: defectInfo,
       description: description,
       status: status ?? this.status,

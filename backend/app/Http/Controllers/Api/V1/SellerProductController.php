@@ -113,6 +113,24 @@ class SellerProductController extends Controller
         if (! array_key_exists('brand_name', $validated) && $request->filled('brand_name')) {
             $validated['brand_name'] = trim((string) $request->input('brand_name'));
         }
+        if (! array_key_exists('condition_percent', $validated) && $request->filled('condition_percent')) {
+            $rawPercent = $request->input('condition_percent');
+            if (is_numeric($rawPercent)) {
+                $validated['condition_percent'] = max(1, min(100, (int) $rawPercent));
+            }
+        }
+        if (! array_key_exists('color', $validated) && $request->has('color')) {
+            $trimmedColor = trim((string) $request->input('color'));
+            $validated['color'] = $trimmedColor === '' ? null : mb_substr($trimmedColor, 0, 60);
+        }
+        if (
+            ! array_key_exists('total_quantity', $validated)
+            && ! array_key_exists('quantity', $validated)
+            && ! array_key_exists('stock', $validated)
+            && $request->filled('stock')
+        ) {
+            $validated['stock'] = max(1, (int) $request->input('stock'));
+        }
         $imageFiles = $this->normalizeUploadedFiles($request->file('images', []));
         $labelImageFile = $request->file('label_image')
             ?? ($request->hasFile('label_image_url') ? $request->file('label_image_url') : null);
@@ -121,11 +139,11 @@ class SellerProductController extends Controller
 
         if ($labelImageFile !== null) {
             $storedPath = $labelImageFile->store('products/verification', 'public');
-            $validated['label_image_url'] = '/storage/' . ltrim($storedPath, '/');
+            $validated['label_image_url'] = '/api/v1/media/' . ltrim($storedPath, '/');
         }
         if ($verificationImageFile !== null) {
             $storedPath = $verificationImageFile->store('products/verification', 'public');
-            $validated['verification_image_url'] = '/storage/' . ltrim($storedPath, '/');
+            $validated['verification_image_url'] = '/api/v1/media/' . ltrim($storedPath, '/');
         }
 
         if ($this->isSubmittingForPendingReview($request, $validated, $product)) {

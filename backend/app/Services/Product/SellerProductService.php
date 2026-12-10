@@ -269,7 +269,13 @@ class SellerProductService
             $isAuction = ($data['listing_type'] ?? 'FIXED_PRICE') === 'AUCTION';
 
             // Enforce BR-PR-01: Auction listings are strictly single quantity (1)
-            $totalQuantity = $isAuction ? 1 : (int) ($data['total_quantity'] ?? 1);
+            $requestedQuantity = $data['total_quantity']
+                ?? $data['quantity']
+                ?? $data['stock']
+                ?? $data['stock_quantity']
+                ?? $data['available_quantity']
+                ?? 1;
+            $totalQuantity = $isAuction ? 1 : max(1, (int) $requestedQuantity);
             $availableQuantity = $totalQuantity;
 
             // Determine initial status: PENDING_REVIEW or DRAFT
@@ -284,6 +290,13 @@ class SellerProductService
             $slug = $baseSlug . '-' . strtolower(Str::random(5));
 
             $resolvedBrandId = $this->resolveBrandId($data);
+
+            $conditionPercent = isset($data['condition_percent']) && is_numeric($data['condition_percent'])
+                ? max(1, min(100, (int) $data['condition_percent']))
+                : null;
+            $color = is_string($data['color'] ?? null)
+                ? (trim($data['color']) !== '' ? mb_substr(trim($data['color']), 0, 60) : null)
+                : null;
 
             $labelImageUrl = is_string($data['label_image_url'] ?? null)
                 ? (trim($data['label_image_url']) ?: null)
@@ -302,6 +315,8 @@ class SellerProductService
                 'slug' => $slug,
                 'description' => trim($data['description'] ?? '') ?: 'Mô tả chi tiết sản phẩm vintage.',
                 'condition' => $data['condition'],
+                'condition_percent' => $conditionPercent,
+                'color' => $color,
                 'defect_info' => trim($data['defect_info']),
                 'listing_type' => $data['listing_type'],
                 'price' => (float) $data['price'],
@@ -318,12 +333,12 @@ class SellerProductService
             $verificationDirty = false;
             if ($labelImage instanceof UploadedFile) {
                 $labelPath = $labelImage->store("products/{$product->id}/label", 'public');
-                $product->label_image_url = Storage::disk('public')->url($labelPath);
+                $product->label_image_url = '/api/v1/media/' . ltrim($labelPath, '/');
                 $verificationDirty = true;
             }
             if ($verificationImage instanceof UploadedFile) {
                 $verificationPath = $verificationImage->store("products/{$product->id}/verification", 'public');
-                $product->verification_image_url = Storage::disk('public')->url($verificationPath);
+                $product->verification_image_url = '/api/v1/media/' . ltrim($verificationPath, '/');
                 $verificationDirty = true;
             }
             if ($verificationDirty) {
@@ -465,6 +480,15 @@ class SellerProductService
             if (isset($data['condition'])) {
                 $product->condition = $data['condition'];
             }
+            if (array_key_exists('condition_percent', $data)) {
+                $product->condition_percent = is_numeric($data['condition_percent'])
+                    ? max(1, min(100, (int) $data['condition_percent']))
+                    : null;
+            }
+            if (array_key_exists('color', $data)) {
+                $trimmedColor = is_string($data['color']) ? trim($data['color']) : '';
+                $product->color = $trimmedColor !== '' ? mb_substr($trimmedColor, 0, 60) : null;
+            }
             if (isset($data['defect_info'])) {
                 $product->defect_info = trim($data['defect_info']);
             }
@@ -476,6 +500,7 @@ class SellerProductService
                 ?? $data['stock_quantity']
                 ?? $data['available_quantity']
                 ?? $data['quantity']
+                ?? $data['stock']
                 ?? null;
 
             if ($product->listing_type === 'AUCTION') {
@@ -657,7 +682,7 @@ class SellerProductService
         foreach ($uploadedImages as $index => $file) {
             if ($file instanceof UploadedFile) {
                 $path = $file->store("products/{$product->id}", 'public');
-                $url = Storage::disk('public')->url($path);
+                $url = '/api/v1/media/' . ltrim($path, '/');
 
                 ProductImage::create([
                     'product_id' => $product->id,

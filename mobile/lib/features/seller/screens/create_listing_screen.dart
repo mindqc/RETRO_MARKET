@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -52,6 +53,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   late TextEditingController _descriptionController;
   late TextEditingController _priceController;
   late TextEditingController _quantityController;
+  late TextEditingController _colorController;
   late TextEditingController _defectController;
   late TextEditingController _brandController;
   late TextEditingController _streetAddressController;
@@ -78,11 +80,25 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   ];
 
   static const List<_ConditionOption> _conditions = [
-    _ConditionOption('NEW_WITH_TAGS', 'Mới còn tag (100%)'),
-    _ConditionOption('LIKE_NEW', 'Như mới (95%)'),
-    _ConditionOption('GOOD', 'Tốt (85%)'),
-    _ConditionOption('FAIR', 'Khá (70%)'),
-    _ConditionOption('VINTAGE_WORN', 'Dấu ấn vintage (60%)'),
+    _ConditionOption('NEW_WITH_TAGS', 'Mới còn tag (100%)', 100),
+    _ConditionOption('LIKE_NEW', 'Như mới (95%)', 95),
+    _ConditionOption('GOOD', 'Tốt (85%)', 85),
+    _ConditionOption('FAIR', 'Khá (70%)', 70),
+    _ConditionOption('VINTAGE_WORN', 'Dấu ấn vintage (60%)', 60),
+  ];
+
+  static const List<_ColorOption> _commonColors = [
+    _ColorOption('Đen', Color(0xFF1E293B)),
+    _ColorOption('Trắng', Color(0xFFFFFFFF), hasBorder: true),
+    _ColorOption('Be', Color(0xFFE5D5BE)),
+    _ColorOption('Nâu', Color(0xFF7C4D2B)),
+    _ColorOption('Xanh Navy', Color(0xFF1E3A5F)),
+    _ColorOption('Đỏ', Color(0xFFB91C1C)),
+    _ColorOption('Xám', Color(0xFF94A3B8)),
+    _ColorOption('Xanh rêu', Color(0xFF3F6212)),
+    _ColorOption('Kem', Color(0xFFF5EFE0), hasBorder: true),
+    _ColorOption('Vàng', Color(0xFFCA8A04)),
+    _ColorOption('Hồng', Color(0xFFEC4899)),
   ];
 
   String _auctionDurationLabel(Duration duration) {
@@ -248,9 +264,19 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     vm.title = _titleController.text.trim();
     vm.description = _descriptionController.text.trim();
     _syncBrandFromText(vm, _brandController.text);
+    vm.setColor(_colorController.text);
     vm.defectInfo = _defectController.text.trim();
     vm.setLocation(_composeLocationString());
     vm.setShippingNote(_defaultShippingCarrier);
+  }
+
+  void _updateFixedQuantity(SellerProductFormViewModel vm, int nextQuantity) {
+    final safeQty = nextQuantity < 1 ? 1 : nextQuantity;
+    _quantityController.value = TextEditingValue(
+      text: '$safeQty',
+      selection: TextSelection.collapsed(offset: '$safeQty'.length),
+    );
+    vm.setQuantity(safeQty);
   }
 
   List<CategoryModel> _flattenCategories(List<CategoryModel> categories) {
@@ -690,6 +716,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
         _startPriceController.text.trim().isNotEmpty ||
         _defectController.text.trim().isNotEmpty ||
         _brandController.text.trim().isNotEmpty ||
+        _colorController.text.trim().isNotEmpty ||
         _quantityController.text.trim() != _defaultQuantity ||
         _bidIncrementController.text.trim() != _defaultBidIncrement ||
         _selectedProvince != null ||
@@ -824,6 +851,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     _descriptionController = TextEditingController();
     _priceController = TextEditingController();
     _quantityController = TextEditingController(text: _defaultQuantity);
+    _colorController = TextEditingController();
     _defectController = TextEditingController();
     _brandController = TextEditingController();
     _streetAddressController = TextEditingController();
@@ -857,6 +885,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     _descriptionController.dispose();
     _priceController.dispose();
     _quantityController.dispose();
+    _colorController.dispose();
     _defectController.dispose();
     _brandController.dispose();
     _streetAddressController.dispose();
@@ -2101,49 +2130,103 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
             child: const SizedBox.shrink(),
           ),
           if (!isAuction) ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: _buildLabeledField(
-                    label: 'Giá bán (VNĐ) *',
-                    child: TextFormField(
-                      controller: _priceController,
-                      keyboardType: TextInputType.number,
-                      decoration: _editorialInputDecoration(
-                        hintText: 'VD: 350000',
+            _buildLabeledField(
+              label: 'Giá bán (VNĐ) *',
+              child: TextFormField(
+                controller: _priceController,
+                keyboardType: TextInputType.number,
+                decoration: _editorialInputDecoration(
+                  hintText: 'VD: 350000',
+                ),
+                validator: (v) {
+                  final p = double.tryParse(v ?? '');
+                  if (p == null || p <= 0) return 'Giá phải > 0';
+                  return null;
+                },
+                onChanged: (v) => vm.price = double.tryParse(v) ?? 0.0,
+              ),
+            ),
+            const SizedBox(height: 14),
+            _buildLabeledField(
+              label: 'Số lượng *',
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 46,
+                    height: 48,
+                    child: OutlinedButton(
+                      key: const Key('btn_decrement_quantity'),
+                      onPressed: vm.quantity > 1
+                          ? () => _updateFixedQuantity(vm, vm.quantity - 1)
+                          : null,
+                      style: OutlinedButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        foregroundColor: _textPrimary,
+                        disabledForegroundColor: const Color(0xFF94A3B8),
+                        backgroundColor: _pageBackground,
+                        side: const BorderSide(color: _inputBorder),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
-                      validator: (v) {
-                        final p = double.tryParse(v ?? '');
-                        if (p == null || p <= 0) return 'Giá phải > 0';
-                        return null;
-                      },
-                      onChanged: (v) => vm.price = double.tryParse(v) ?? 0.0,
+                      child: const Icon(Icons.remove_rounded, size: 20),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 1,
-                  child: _buildLabeledField(
-                    label: 'Số lượng *',
+                  const SizedBox(width: 8),
+                  Expanded(
                     child: TextFormField(
+                      key: const Key('input_quantity'),
                       controller: _quantityController,
+                      textAlign: TextAlign.center,
                       keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       decoration: _editorialInputDecoration(
                         hintText: '1',
                       ),
                       validator: (v) {
-                        final q = int.tryParse(v ?? '');
-                        if (q == null || q < 1) return '>= 1';
+                        final q = int.tryParse((v ?? '').trim());
+                        if (q == null || q < 1) {
+                          return 'Số lượng phải là số nguyên >= 1';
+                        }
                         return null;
                       },
-                      onChanged: (v) => vm.quantity = int.tryParse(v) ?? 1,
+                      onChanged: (v) {
+                        final parsed = int.tryParse(v.trim());
+                        if (parsed != null && parsed >= 1) {
+                          vm.setQuantity(parsed);
+                        } else {
+                          vm.quantity = 0;
+                        }
+                      },
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 46,
+                    height: 48,
+                    child: OutlinedButton(
+                      key: const Key('btn_increment_quantity'),
+                      onPressed: () => _updateFixedQuantity(
+                        vm,
+                        (int.tryParse(_quantityController.text.trim()) ??
+                                vm.quantity) +
+                            1,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        foregroundColor: activeColor,
+                        backgroundColor: activeLightBg,
+                        side: BorderSide(color: _activeSoftBorder),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Icon(Icons.add_rounded, size: 20),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ] else ...[
             Row(
@@ -2193,30 +2276,79 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    Icons.info_outline,
-                    size: 16,
-                    color: activeColor,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                const Expanded(
-                  child: Text(
-                    'Sản phẩm đấu giá là món đồ độc bản, hệ thống mặc định số lượng là 1.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: _textSecondary,
-                      height: 1.35,
+            const SizedBox(height: 14),
+            _buildLabeledField(
+              label: 'Số lượng',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: _cardBorder),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.lock_outline_rounded,
+                          size: 18,
+                          color: _textSecondary,
+                        ),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '1',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: _textPrimary,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'Cố định',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 6),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.info_outline,
+                          size: 15,
+                          color: activeColor,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'Sản phẩm đấu giá có số lượng là 1',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: _textSecondary,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 14),
             Column(
@@ -2264,6 +2396,105 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
               ],
             ),
           ],
+          const SizedBox(height: 14),
+
+          // Color selector (quick chips + custom free-text input)
+          _buildLabeledField(
+            label: 'Màu sắc',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextFormField(
+                  key: const Key('input_color'),
+                  controller: _colorController,
+                  maxLength: 60,
+                  buildCounter: (
+                    _, {
+                    required currentLength,
+                    required isFocused,
+                    required maxLength,
+                  }) =>
+                      null,
+                  decoration: _editorialInputDecoration(
+                    hintText: 'Chọn màu nhanh bên dưới hoặc tự nhập màu khác...',
+                    prefixIcon: const Icon(Icons.palette_outlined, size: 20),
+                    suffixIcon: _colorController.text.trim().isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Xóa màu',
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: _textSecondary,
+                            ),
+                            onPressed: () {
+                              _colorController.clear();
+                              vm.setColor(null);
+                            },
+                          )
+                        : null,
+                  ),
+                  onChanged: (v) => vm.setColor(v),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _commonColors.map((option) {
+                    final currentNormalized =
+                        VnLocationService.normalizeVietnamese(
+                      _colorController.text.trim(),
+                    );
+                    final optionNormalized =
+                        VnLocationService.normalizeVietnamese(option.name);
+                    final isSelected = currentNormalized.isNotEmpty &&
+                        currentNormalized == optionNormalized;
+                    return ChoiceChip(
+                      avatar: Container(
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: option.swatch,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: option.hasBorder
+                                ? _inputBorder
+                                : Colors.black.withValues(alpha: 0.12),
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                      label: Text(option.name),
+                      selected: isSelected,
+                      showCheckmark: false,
+                      selectedColor: activeLightBg,
+                      backgroundColor: _pageBackground,
+                      side: BorderSide(
+                        color: isSelected ? activeColor : _inputBorder,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      labelStyle: TextStyle(
+                        color: isSelected ? activeDarkText : _textSecondary,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w500,
+                        fontSize: 12.5,
+                      ),
+                      onSelected: (selected) {
+                        if (selected) {
+                          _colorController.text = option.name;
+                          vm.setColor(option.name);
+                        } else {
+                          _colorController.clear();
+                          vm.setColor(null);
+                        }
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -2321,7 +2552,9 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                   fontSize: 12.5,
                 ),
                 onSelected: (selected) {
-                  if (selected) vm.setCondition(cond.key);
+                  if (selected) {
+                    vm.setCondition(cond.key, percent: cond.percent);
+                  }
                 },
               );
             }).toList(),
@@ -3375,9 +3608,16 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     vm.title = _titleController.text.trim();
     vm.description = _descriptionController.text.trim();
     _syncBrandFromText(vm, _brandController.text);
+    vm.setColor(_colorController.text);
     vm.defectInfo = _defectController.text.trim();
     vm.setLocation(_composeLocationString());
     vm.setShippingNote(_defaultShippingCarrier);
+    final selectedConditionOption = _conditions
+        .where((c) => c.key == vm.condition)
+        .firstOrNull;
+    if (selectedConditionOption != null) {
+      vm.conditionPercent = selectedConditionOption.percent;
+    }
     if (vm.listingType == 'AUCTION') {
       final startPrice =
           double.tryParse(_startPriceController.text.trim()) ?? 0.0;
@@ -3392,7 +3632,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       vm.auctionEndsAt = now.add(duration);
     } else {
       vm.price = double.tryParse(_priceController.text.trim()) ?? 0.0;
-      vm.quantity = int.tryParse(_quantityController.text.trim()) ?? 1;
+      vm.quantity = int.tryParse(_quantityController.text.trim()) ?? 0;
     }
 
     // Always run Form validation for BOTH "Lưu bản nháp" and "Gửi phê duyệt ngay"
@@ -3542,8 +3782,17 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
 class _ConditionOption {
   final String key;
   final String label;
+  final int percent;
 
-  const _ConditionOption(this.key, this.label);
+  const _ConditionOption(this.key, this.label, this.percent);
+}
+
+class _ColorOption {
+  final String name;
+  final Color swatch;
+  final bool hasBorder;
+
+  const _ColorOption(this.name, this.swatch, {this.hasBorder = false});
 }
 
 class _OrderedPhotoEntry {

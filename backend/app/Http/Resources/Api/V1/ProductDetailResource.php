@@ -34,6 +34,8 @@ class ProductDetailResource extends JsonResource
             'slug' => $this->slug,
             'description' => $this->description,
             'condition' => $this->condition?->value ?? (string) $this->condition,
+            'condition_percent' => $this->condition_percent !== null ? (int) $this->condition_percent : null,
+            'color' => $this->color,
             'defect_info' => $this->defect_info,
             'listing_type' => $this->listing_type,
             'is_auction' => $isAuction,

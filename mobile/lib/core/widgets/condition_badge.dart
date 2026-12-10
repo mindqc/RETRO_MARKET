@@ -8,17 +8,22 @@ import '../theme/design_tokens.dart';
 /// Maps standard DB codes: NEW_WITH_TAGS, LIKE_NEW, GOOD, FAIR, VINTAGE_WORN
 class ConditionBadge extends StatelessWidget {
   final String condition;
+  final int? conditionPercent;
   final bool isCompact;
 
   const ConditionBadge({
     super.key,
     required this.condition,
+    this.conditionPercent,
     this.isCompact = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final styleConfig = _resolveConditionConfig(condition);
+    final styleConfig = _resolveConditionConfig(
+      condition,
+      conditionPercent: conditionPercent,
+    );
 
     return Container(
       padding: EdgeInsets.symmetric(
@@ -43,42 +48,52 @@ class ConditionBadge extends StatelessWidget {
     );
   }
 
-  static _ConditionConfig _resolveConditionConfig(String rawCondition) {
+  static _ConditionConfig _resolveConditionConfig(
+    String rawCondition, {
+    int? conditionPercent,
+  }) {
+    final validPercent =
+        (conditionPercent != null && conditionPercent >= 1 && conditionPercent <= 100)
+            ? conditionPercent
+            : null;
+
     switch (rawCondition.toUpperCase()) {
       case 'NEW_WITH_TAGS':
-        return const _ConditionConfig(
-          label: 'Mới còn tag',
+        return _ConditionConfig(
+          label: validPercent != null
+              ? 'Mới còn tag ($validPercent%)'
+              : 'Mới còn tag (100%)',
           backgroundColor: AppColors.primaryForestGreenLight,
           textColor: AppColors.pineDeep,
-          borderColor: Color(0xFFBBD6C2),
+          borderColor: const Color(0xFFBBD6C2),
         );
       case 'LIKE_NEW':
-        return const _ConditionConfig(
-          label: 'Như mới (99%)',
+        return _ConditionConfig(
+          label: 'Như mới (${validPercent ?? 95}%)',
           backgroundColor: AppColors.creamBadgeBg,
           textColor: AppColors.creamBadgeText,
           borderColor: AppColors.creamBadgeBorder,
         );
       case 'GOOD':
-        return const _ConditionConfig(
-          label: 'Tốt (90%)',
+        return _ConditionConfig(
+          label: 'Tốt (${validPercent ?? 85}%)',
           backgroundColor: AppColors.creamBadgeSoft,
           textColor: AppColors.creamBadgeText,
           borderColor: AppColors.creamBadgeBorder,
         );
       case 'FAIR':
-        return const _ConditionConfig(
-          label: 'Khá (80%)',
-          backgroundColor: Color(0xFFF9E6DC),
+        return _ConditionConfig(
+          label: 'Khá (${validPercent ?? 70}%)',
+          backgroundColor: const Color(0xFFF9E6DC),
           textColor: AppColors.ctaTerracotta,
-          borderColor: Color(0xFFEBC8B6),
+          borderColor: const Color(0xFFEBC8B6),
         );
       case 'VINTAGE_WORN':
       default:
-        return const _ConditionConfig(
-          label: 'Dấu ấn vintage',
+        return _ConditionConfig(
+          label: 'Dấu ấn vintage (${validPercent ?? 60}%)',
           backgroundColor: AppColors.creamBadgeBg,
-          textColor: Color(0xFF5A432C),
+          textColor: const Color(0xFF5A432C),
           borderColor: AppColors.creamBadgeBorder,
         );
     }

@@ -36,6 +36,58 @@ Route::prefix('v1')->group(function () {
     Route::get('/bootstrap', [BootstrapController::class, 'bootstrap'])
         ->middleware(['optional.sanctum', 'active.user']);
 
+    // Public media serving route (bypasses Windows public/storage symlink 403 & adds CORS for Flutter Web)
+    Route::match(['GET', 'HEAD', 'OPTIONS'], '/media/{path}', function (string $path) {
+        if (request()->isMethod('OPTIONS')) {
+            return response('', 204, [
+                'Access-Control-Allow-Origin' => '*',
+                'Access-Control-Allow-Methods' => 'GET, HEAD, OPTIONS',
+                'Access-Control-Allow-Headers' => '*',
+                'Cross-Origin-Resource-Policy' => 'cross-origin',
+            ]);
+        }
+
+        $cleanPath = ltrim(str_replace('\\', '/', rawurldecode($path)), '/');
+        if (
+            $cleanPath === ''
+            || str_contains($cleanPath, "\0")
+            || preg_match('#(^|/)\.\.(/|$)#', $cleanPath) === 1
+        ) {
+            abort(400, 'Invalid media path.');
+        }
+
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+        if (! $disk->exists($cleanPath)) {
+            abort(404);
+        }
+
+        $baseDir = realpath(storage_path('app/public'));
+        $fullPath = realpath($disk->path($cleanPath));
+        if ($baseDir === false || $fullPath === false || ! is_file($fullPath)) {
+            abort(404);
+        }
+
+        $normalizedBase = $baseDir . DIRECTORY_SEPARATOR;
+        $isInsideBase = PHP_OS_FAMILY === 'Windows'
+            ? str_starts_with(strtolower($fullPath), strtolower($normalizedBase))
+            : str_starts_with($fullPath, $normalizedBase);
+
+        if (! $isInsideBase) {
+            abort(403);
+        }
+
+        $mimeType = $disk->mimeType($cleanPath) ?: (@mime_content_type($fullPath) ?: 'application/octet-stream');
+
+        return response()->file($fullPath, [
+            'Content-Type' => $mimeType,
+            'Access-Control-Allow-Origin' => '*',
+            'Access-Control-Allow-Methods' => 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers' => '*',
+            'Cross-Origin-Resource-Policy' => 'cross-origin',
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
+    })->where('path', '.*');
+
     // 1. Authentication Routes (P6-02)
     Route::prefix('auth')->group(function () {
         Route::post('/register', [AuthController::class, 'register'])

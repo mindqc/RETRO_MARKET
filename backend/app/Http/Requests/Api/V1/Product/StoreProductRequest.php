@@ -44,6 +44,27 @@ class StoreProductRequest extends FormRequest
             $normalized['brand_name'] = $trimmedBrand === '' ? null : $trimmedBrand;
         }
 
+        if ($this->has('condition_percent')) {
+            $rawPercent = $this->input('condition_percent');
+            if ($rawPercent === '' || $rawPercent === null) {
+                $normalized['condition_percent'] = null;
+            }
+        }
+
+        if ($this->has('color') && is_string($this->input('color'))) {
+            $trimmedColor = trim($this->input('color'));
+            $normalized['color'] = $trimmedColor === '' ? null : $trimmedColor;
+        }
+
+        if (! $this->filled('total_quantity')) {
+            foreach (['quantity', 'stock', 'stock_quantity', 'available_quantity'] as $qtyAlias) {
+                if ($this->filled($qtyAlias)) {
+                    $normalized['total_quantity'] = $this->input($qtyAlias);
+                    break;
+                }
+            }
+        }
+
         if ($normalized !== []) {
             $this->merge($normalized);
         }
@@ -76,12 +97,18 @@ class StoreProductRequest extends FormRequest
             'title' => ['required', 'string', 'min:5', 'max:200'],
             'description' => ['nullable', 'string', 'max:5000'],
             'condition' => ['required', 'string', 'in:NEW_WITH_TAGS,LIKE_NEW,GOOD,FAIR,VINTAGE_WORN'],
+            'condition_percent' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'color' => ['nullable', 'string', 'max:60'],
             'defect_info' => ['required', 'string', 'regex:/\S/'],
             'listing_type' => ['required', 'string', 'in:FIXED_PRICE,AUCTION'],
             'status' => ['nullable', 'string', 'in:DRAFT,PENDING,PENDING_REVIEW'],
             'save_as_draft' => ['nullable', 'boolean'],
             'price' => ['required', 'numeric', 'gt:0'],
             'total_quantity' => ['nullable', 'integer', 'min:1'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
+            'stock' => ['nullable', 'integer', 'min:1'],
+            'stock_quantity' => ['nullable', 'integer', 'min:1'],
+            'available_quantity' => ['nullable', 'integer', 'min:1'],
             'submit_for_review' => ['nullable', 'boolean'],
             'images' => $isSingleUploadedImage
                 ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
@@ -123,11 +150,21 @@ class StoreProductRequest extends FormRequest
             'brand_name.max' => 'Tên thương hiệu không được vượt quá 100 ký tự.',
             'condition.required' => 'Vui lòng chọn tình trạng sản phẩm (BR-PR-03).',
             'condition.in' => 'Tình trạng sản phẩm không hợp lệ.',
+            'condition_percent.integer' => 'Phần trăm độ mới phải là số nguyên.',
+            'condition_percent.min' => 'Phần trăm độ mới phải từ 1% đến 100%.',
+            'condition_percent.max' => 'Phần trăm độ mới phải từ 1% đến 100%.',
+            'color.max' => 'Tên màu sắc không được vượt quá 60 ký tự.',
             'defect_info.required' => 'Mô tả khuyết điểm là bắt buộc đối với đồ secondhand (BR-PR-03).',
             'defect_info.regex' => 'Mô tả khuyết điểm không được chỉ chứa khoảng trắng (BR-PR-03).',
             'listing_type.required' => 'Vui lòng chọn hình thức bán (Giá cố định hoặc Đấu giá).',
             'price.required' => 'Vui lòng nhập giá bán của sản phẩm.',
             'price.gt' => 'Giá bán sản phẩm phải lớn hơn 0 VND.',
+            'total_quantity.integer' => 'Số lượng sản phẩm phải là số nguyên.',
+            'total_quantity.min' => 'Số lượng sản phẩm phải lớn hơn hoặc bằng 1.',
+            'quantity.integer' => 'Số lượng sản phẩm phải là số nguyên.',
+            'quantity.min' => 'Số lượng sản phẩm phải lớn hơn hoặc bằng 1.',
+            'stock.integer' => 'Số lượng sản phẩm phải là số nguyên.',
+            'stock.min' => 'Số lượng sản phẩm phải lớn hơn hoặc bằng 1.',
             'images.max' => 'Tối đa chỉ được tải lên 8 ảnh cho mỗi sản phẩm.',
             'images.*.max' => 'Dung lượng mỗi ảnh không được vượt quá 5MB (NFR-SEC-05).',
             'images.*.mimes' => 'Ảnh sản phẩm phải có định dạng jpg, jpeg, png hoặc webp.',

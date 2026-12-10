@@ -218,12 +218,36 @@ class ModerationController extends Controller
     }
 
     /**
+     * Build the 5 mandatory moderation criteria for a product (single source of truth for View & Controller).
+     *
+     * @return array<string, string>
+     */
+    protected function moderationCriteriaFor(Product $product): array
+    {
+        $criteria = [
+            'real_photos' => 'Ảnh thật, rõ nét, không dùng ảnh mạng.',
+            'authenticity_proof_photos' => 'Ảnh tem mác và ảnh định danh (giấy tên shop + ngày đăng) rõ ràng, khớp với sản phẩm.',
+            'matched_details' => 'Mô tả, phân loại và độ mới (%) khớp với ảnh.',
+            'authentic_item' => 'Không phải hàng giả, hàng nhái hoặc hàng cấm.',
+        ];
+
+        if ($product->listing_type === 'AUCTION') {
+            $criteria['auction_terms'] = 'Giá khởi điểm, bước giá và thời gian phiên đấu giá hợp lý.';
+        } else {
+            $criteria['reasonable_price'] = 'Giá bán niêm yết hợp lý.';
+        }
+
+        return $criteria;
+    }
+
+    /**
      * Display Product Moderation Detail with Split-Pane Evidence & Defect Inspection (Screen A-MD-02).
      */
     public function productDetail(int $id): View
     {
         $product = Product::with([
             'seller.profile',
+            'seller.sellerProfile',
             'category',
             'brand',
             'images',
@@ -232,6 +256,7 @@ class ModerationController extends Controller
 
         return view('admin.moderation.products.show', [
             'product' => $product,
+            'moderationCriteria' => $this->moderationCriteriaFor($product),
         ]);
     }
 
@@ -242,18 +267,45 @@ class ModerationController extends Controller
     {
         $product = Product::findOrFail($id);
 
-        $expectedCriteriaCount = $product->listing_type === 'AUCTION' ? 5 : 4;
+        $criteriaMap = $this->moderationCriteriaFor($product);
+        $requiredKeys = array_keys($criteriaMap);
 
         $validated = $request->validate([
             'verification_level' => ['nullable', 'string', 'in:COMMUNITY_REPORTED,MODERATOR_REVIEWED,EXPERT_VERIFIED'],
             'reason' => ['nullable', 'string', 'max:500'],
-            'criteria_checked' => ['required', 'array', "size:{$expectedCriteriaCount}"],
-            'criteria_checked.*' => ['required', 'string', 'distinct'],
-        ], [
-            'criteria_checked.required' => 'Vui lòng xác nhận đầy đủ các tiêu chuẩn kiểm duyệt bắt buộc.',
-            'criteria_checked.array' => 'Vui lòng xác nhận đầy đủ các tiêu chuẩn kiểm duyệt bắt buộc.',
-            'criteria_checked.size' => 'Vui lòng xác nhận đầy đủ tất cả tiêu chuẩn kiểm duyệt bắt buộc trước khi duyệt.',
+            'criteria_eval' => ['nullable', 'array'],
+            'criteria_checked' => ['nullable', 'array'],
         ]);
+
+        $passedKeys = [];
+        $criteriaEval = $request->input('criteria_eval');
+        if (is_array($criteriaEval) && $criteriaEval !== []) {
+            foreach ($requiredKeys as $key) {
+                $val = strtolower(trim((string) ($criteriaEval[$key] ?? '')));
+                if (in_array($val, ['yes', 'pass', '1', 'true'], true)) {
+                    $passedKeys[] = $key;
+                }
+            }
+        } else {
+            $criteriaChecked = $request->input('criteria_checked', []);
+            if (is_array($criteriaChecked)) {
+                $checkedLookup = array_flip(array_map('strval', $criteriaChecked));
+                foreach ($requiredKeys as $key) {
+                    if (isset($checkedLookup[$key])) {
+                        $passedKeys[] = $key;
+                    }
+                }
+            }
+        }
+
+        if (count($passedKeys) !== count($requiredKeys)) {
+            return redirect()
+                ->back()
+                ->withInput()
+                ->withErrors([
+                    'criteria_eval' => 'Vui lòng đánh giá "Có" đầy đủ tất cả 5 tiêu chuẩn kiểm duyệt bắt buộc trước khi duyệt.',
+                ]);
+        }
 
         /** @var \App\Models\User|null $user */
         $user = Auth::guard('web')->user() ?? $request->user();
@@ -469,12 +521,30 @@ class ModerationController extends Controller
     {
         $product = Product::findOrFail($id);
 
+        if (! $request->filled('reason') && $request->filled('reject_reason')) {
+            $request->merge(['reason' => $request->input('reject_reason')]);
+        }
+
         $validated = $request->validate([
             'reason' => ['required', 'string', 'min:5', 'max:1000'],
+            'criteria_eval' => ['nullable', 'array'],
         ], [
             'reason.required' => 'Bắt buộc phải nhập lý do khi từ chối sản phẩm (DEC-05).',
             'reason.min' => 'Lý do từ chối phải chứa tối thiểu 5 ký tự để hướng dẫn người bán sửa bài.',
+            'reason.max' => 'Lý do từ chối không được vượt quá 1000 ký tự.',
         ]);
+
+        $criteriaMap = $this->moderationCriteriaFor($product);
+        $failedCriteria = [];
+        $criteriaEval = $request->input('criteria_eval');
+        if (is_array($criteriaEval)) {
+            foreach ($criteriaMap as $key => $label) {
+                $val = strtolower(trim((string) ($criteriaEval[$key] ?? '')));
+                if (in_array($val, ['no', 'fail', '0', 'false'], true)) {
+                    $failedCriteria[$key] = $label;
+                }
+            }
+        }
 
         /** @var \App\Models\User|null $user */
         $user = Auth::guard('web')->user() ?? $request->user();
@@ -495,7 +565,7 @@ class ModerationController extends Controller
         );
 
         $product->refresh();
-        if (! $product->rejection_reason) {
+        if ($product->rejection_reason !== $reason) {
             $product->rejection_reason = $reason;
             $product->save();
         }
@@ -521,6 +591,16 @@ class ModerationController extends Controller
             ->exists();
 
         if (! $auditLogged) {
+            $newValues = [
+                'status' => ProductStatus::REJECTED->value,
+                'product_code' => $product->product_code,
+                'title' => $product->title,
+                'rejection_reason' => $reason,
+            ];
+            if ($failedCriteria !== []) {
+                $newValues['failed_criteria'] = array_values($failedCriteria);
+            }
+
             $this->auditLogService->record(
                 actor: $user,
                 action: 'PRODUCT_REJECTED',
@@ -530,12 +610,7 @@ class ModerationController extends Controller
                 oldValues: [
                     'status' => $previousStatus,
                 ],
-                newValues: [
-                    'status' => ProductStatus::REJECTED->value,
-                    'product_code' => $product->product_code,
-                    'title' => $product->title,
-                    'rejection_reason' => $reason,
-                ],
+                newValues: $newValues,
                 ipAddress: $request->ip()
             );
         }

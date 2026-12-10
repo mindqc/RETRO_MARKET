@@ -30,6 +30,7 @@ class SellerListingsScreen extends ConsumerStatefulWidget {
 class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  int _lastTabIndex = 0;
 
   static const List<_StatusTabInfo> _tabs = [
     _StatusTabInfo('Tất cả', 'ALL'),
@@ -60,6 +61,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     final normalized = _normalizeInitialStatus(widget.initialStatus);
     int initialIndex = _tabs.indexWhere((t) => t.statusKey == normalized);
     if (initialIndex < 0) initialIndex = 0;
+    _lastTabIndex = initialIndex;
 
     _tabController = TabController(
       length: _tabs.length,
@@ -68,17 +70,17 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     );
 
     _tabController.addListener(() {
-      if (!_tabController.indexIsChanging) {
-        final status = _tabs[_tabController.index].statusKey;
-        ref.read(sellerListingsViewModelProvider).setStatusFilter(status);
-      }
+      if (!mounted || _tabController.indexIsChanging) return;
+      if (_tabController.index == _lastTabIndex) return;
+      _lastTabIndex = _tabController.index;
+      final status = _tabs[_tabController.index].statusKey;
+      ref.read(sellerListingsViewModelProvider).setStatusFilter(status);
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final initialStatus = _tabs[initialIndex].statusKey;
-      final vm = ref.read(sellerListingsViewModelProvider);
-      vm.setStatusFilter(initialStatus);
-      vm.loadProducts(refresh: true);
+      ref.read(sellerListingsViewModelProvider).initAndLoad(initialStatus);
     });
   }
 
@@ -97,7 +99,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
       extra: item,
     );
     if (mounted) {
-      vm.loadProducts(refresh: true);
+      vm.loadProducts(refresh: true, force: true);
     }
   }
 
@@ -124,7 +126,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
               if (mounted) {
                 ref
                     .read(sellerListingsViewModelProvider)
-                    .loadProducts(refresh: true);
+                    .loadProducts(refresh: true, force: true);
               }
             },
             style: TextButton.styleFrom(
@@ -178,7 +180,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
           if (mounted) {
             ref
                 .read(sellerListingsViewModelProvider)
-                .loadProducts(refresh: true);
+                .loadProducts(refresh: true, force: true);
           }
         },
       ),
@@ -187,7 +189,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
           color: AppColors.ctaTerracotta,
           onRefresh: () => ref
               .read(sellerListingsViewModelProvider)
-              .loadProducts(refresh: true),
+              .loadProducts(refresh: true, force: true),
           child: vm.state.when(
             initial: () => const Center(
               child: CircularProgressIndicator(color: AppColors.pineDeep),
@@ -199,7 +201,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
               errorMessage: msg,
               onRetry: () => ref
                   .read(sellerListingsViewModelProvider)
-                  .loadProducts(refresh: true),
+                  .loadProducts(refresh: true, force: true),
             ),
             empty: (msg) => RetroEmptyStateView(
               title: 'Chưa có sản phẩm',
@@ -208,7 +210,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
               actionLabel: 'Tải lại',
               onAction: () => ref
                   .read(sellerListingsViewModelProvider)
-                  .loadProducts(refresh: true),
+                  .loadProducts(refresh: true, force: true),
             ),
             success: (items) => _buildProductList(items, vm),
           ),
@@ -365,6 +367,7 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
                         children: [
                           ConditionBadge(
                             condition: item.condition,
+                            conditionPercent: item.conditionPercent,
                             isCompact: true,
                           ),
                           StatusPillBadge(
@@ -374,6 +377,14 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
                           if (!isAuction)
                             Text(
                               'Kho: ${item.availableQuantity}',
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          if (item.color != null && item.color!.trim().isNotEmpty)
+                            Text(
+                              'Màu: ${item.color!.trim()}',
                               style: AppTypography.caption.copyWith(
                                 color: AppColors.textMuted,
                                 fontWeight: FontWeight.w600,

@@ -13,6 +13,8 @@ class SellerProductFormPayload {
   final double price;
   final int availableQuantity;
   final String condition;
+  final int? conditionPercent;
+  final String? color;
   final String defectInfo;
   final List<String> imageUrls;
 
@@ -43,6 +45,8 @@ class SellerProductFormPayload {
     required this.price,
     this.availableQuantity = 1,
     required this.condition,
+    this.conditionPercent,
+    this.color,
     required this.defectInfo,
     this.imageUrls = const [],
     this.imageFiles = const [],
@@ -100,6 +104,13 @@ class SellerProductFormPayload {
     ];
     if (!validConditions.contains(condition.toUpperCase())) {
       return 'Tình trạng sản phẩm không hợp lệ (hỗ trợ 5 mức độ mới).';
+    }
+    if (conditionPercent != null &&
+        (conditionPercent! < 1 || conditionPercent! > 100)) {
+      return 'Phần trăm độ mới phải nằm trong khoảng từ 1% đến 100%.';
+    }
+    if (listingType.toUpperCase() != 'AUCTION' && availableQuantity < 1) {
+      return 'Số lượng sản phẩm phải lớn hơn hoặc bằng 1.';
     }
 
     // BR-PR-03: Mandatory defect info with minimum 5 non-whitespace characters
@@ -166,11 +177,20 @@ class SellerProductFormPayload {
       'total_quantity': resolvedQty,
       'available_quantity': resolvedQty,
       'stock_quantity': resolvedQty,
+      'quantity': resolvedQty,
+      'stock': resolvedQty,
       'condition': condition.toUpperCase(),
       'defect_info': defectInfo.trim(),
       'submit_for_review': submitForReview,
       'authenticity_committed': authenticityCommitted,
     };
+
+    if (conditionPercent != null) {
+      map['condition_percent'] = conditionPercent;
+    }
+    if (color != null && color!.trim().isNotEmpty) {
+      map['color'] = color!.trim();
+    }
 
     if (description != null && description!.trim().isNotEmpty) {
       map['description'] = description!.trim();

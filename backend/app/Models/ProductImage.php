@@ -32,6 +32,16 @@ class ProductImage extends Model
         ];
     }
 
+    public function getImageUrlAttribute(?string $value): ?string
+    {
+        return Product::toPublicMediaUrl($value);
+    }
+
+    public function getThumbnailUrlAttribute(?string $value): ?string
+    {
+        return Product::toPublicMediaUrl($value ?: ($this->attributes['image_url'] ?? null));
+    }
+
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'product_id');

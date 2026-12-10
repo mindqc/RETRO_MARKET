@@ -11,6 +11,9 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   int _currentPage = 1;
   bool _hasMore = false;
   final bool _isLoadingMore = false;
+  bool _isLoadingProducts = false;
+  bool _hasLoadedOnce = false;
+  String? _inFlightStatus;
   String? actionErrorMessage;
 
   SellerListingsViewModel({required this.repository});
@@ -18,6 +21,8 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   String get selectedStatus => _selectedStatus;
   bool get hasMore => _hasMore;
   bool get isLoadingMore => _isLoadingMore;
+  bool get isLoadingProducts => _isLoadingProducts;
+  bool get hasLoadedOnce => _hasLoadedOnce;
 
   String _normalizeStatus(String status) {
     final upper = status.trim().toUpperCase();
@@ -29,32 +34,63 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
     return upper;
   }
 
+  /// Single initialization entry point so opening the screen loads products strictly once.
+  Future<void> initAndLoad(String initialStatus) async {
+    final normalized = _normalizeStatus(initialStatus);
+    if (_hasLoadedOnce && _selectedStatus == normalized) {
+      return;
+    }
+    _selectedStatus = normalized;
+    await loadProducts(refresh: true, force: true);
+  }
+
   void setStatusFilter(String status) {
     final normalized = _normalizeStatus(status);
+    if (_selectedStatus == normalized && _hasLoadedOnce) {
+      return;
+    }
     if (_selectedStatus != normalized) {
       _selectedStatus = normalized;
-      loadProducts(refresh: true);
+      loadProducts(refresh: true, force: true);
     }
   }
 
   /// Loads seller products directly from GET /api/v1/seller/products (zero local mock fallback)
-  Future<void> loadProducts({bool refresh = false}) async {
+  Future<void> loadProducts({bool refresh = false, bool force = false}) async {
+    if (_isLoadingProducts && _inFlightStatus == _selectedStatus) {
+      return;
+    }
+    if (!force && !refresh && _hasLoadedOnce) {
+      return;
+    }
+
     if (refresh) {
       _currentPage = 1;
     }
 
-    await runCatching(
-      () async {
-        final res = await repository.fetchSellerProducts(
-          status: _selectedStatus,
-          page: _currentPage,
-        );
-        _hasMore = res.meta.hasMorePages;
-        return res.items;
-      },
-      isEmpty: (items) => items.isEmpty,
-      emptyMessage: 'Không có sản phẩm nào trong mục này.',
-    );
+    final requestedStatus = _selectedStatus;
+    _isLoadingProducts = true;
+    _inFlightStatus = requestedStatus;
+    try {
+      await runCatching(
+        () async {
+          final res = await repository.fetchSellerProducts(
+            status: requestedStatus,
+            page: _currentPage,
+          );
+          _hasMore = res.meta.hasMorePages;
+          return res.items;
+        },
+        isEmpty: (items) => items.isEmpty,
+        emptyMessage: 'Không có sản phẩm nào trong mục này.',
+      );
+      _hasLoadedOnce = true;
+    } finally {
+      if (_inFlightStatus == requestedStatus) {
+        _isLoadingProducts = false;
+        _inFlightStatus = null;
+      }
+    }
   }
 
   /// Toggles visibility between APPROVED and HIDDEN via PATCH /api/v1/seller/products/{id}/status
@@ -136,7 +172,7 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   ) async {
     try {
       await repository.relistAuctionProduct(productId, scheduleData);
-      await loadProducts(refresh: true);
+      await loadProducts(refresh: true, force: true);
       return true;
     } catch (e) {
       return false;

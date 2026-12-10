@@ -26,6 +26,8 @@ class Product extends Model
         'slug',
         'description',
         'condition',
+        'condition_percent',
+        'color',
         'defect_info',
         'listing_type',
         'price',
@@ -48,6 +50,7 @@ class Product extends Model
     {
         return [
             'condition' => ProductCondition::class,
+            'condition_percent' => 'integer',
             'status' => ProductStatus::class,
             'price' => 'decimal:2',
             'total_quantity' => 'integer',
@@ -58,6 +61,72 @@ class Product extends Model
             'is_featured' => 'boolean',
             'authenticity_committed' => 'boolean',
         ];
+    }
+
+    // Public Media URL Normalization (routes local storage uploads through /api/v1/media/..., keeps external URLs intact)
+    public static function toPublicMediaUrl(?string $rawUrl): ?string
+    {
+        if ($rawUrl === null) {
+            return null;
+        }
+
+        $trimmed = trim($rawUrl);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (str_starts_with($trimmed, 'data:') || str_starts_with($trimmed, '/api/v1/media/')) {
+            return $trimmed;
+        }
+
+        if (str_starts_with($trimmed, 'http://') || str_starts_with($trimmed, 'https://')) {
+            $parsed = parse_url($trimmed);
+            $host = strtolower((string) ($parsed['host'] ?? ''));
+            $path = (string) ($parsed['path'] ?? '');
+            $appHost = strtolower((string) (parse_url((string) config('app.url', ''), PHP_URL_HOST) ?? ''));
+            $isLocalHost = in_array($host, ['localhost', '127.0.0.1', '0.0.0.0'], true)
+                || ($appHost !== '' && $host === $appHost);
+
+            if ($isLocalHost && str_starts_with($path, '/api/v1/media/')) {
+                return $path;
+            }
+
+            if ($isLocalHost && str_starts_with($path, '/storage/')) {
+                $relative = ltrim(substr($path, strlen('/storage/')), '/');
+
+                return $relative !== '' ? '/api/v1/media/' . $relative : $trimmed;
+            }
+
+            return $trimmed;
+        }
+
+        if (str_starts_with($trimmed, '/storage/')) {
+            $relative = ltrim(substr($trimmed, strlen('/storage/')), '/');
+
+            return $relative !== '' ? '/api/v1/media/' . $relative : null;
+        }
+
+        if (str_starts_with($trimmed, 'storage/')) {
+            $relative = ltrim(substr($trimmed, strlen('storage/')), '/');
+
+            return $relative !== '' ? '/api/v1/media/' . $relative : null;
+        }
+
+        if (str_starts_with($trimmed, '/') || str_starts_with($trimmed, 'assets/')) {
+            return $trimmed;
+        }
+
+        return '/api/v1/media/' . ltrim($trimmed, '/');
+    }
+
+    public function getLabelImageUrlAttribute(?string $value): ?string
+    {
+        return self::toPublicMediaUrl($value);
+    }
+
+    public function getVerificationImageUrlAttribute(?string $value): ?string
+    {
+        return self::toPublicMediaUrl($value);
     }
 
     // Inventory Accessors & Atomic Stock Helpers

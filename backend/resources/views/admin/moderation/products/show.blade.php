@@ -4,6 +4,159 @@
 @section('header_title', 'Kiểm duyệt sản phẩm')
 
 @section('content')
+@php
+    $appHost = parse_url((string) config('app.url', ''), PHP_URL_HOST);
+
+    $formatPublicUrl = static function (?string $url) use ($appHost): ?string {
+        if (!is_string($url) || trim($url) === '') {
+            return null;
+        }
+
+        $trimmed = trim($url);
+
+        if (str_starts_with($trimmed, 'data:')) {
+            return $trimmed;
+        }
+
+        if (str_starts_with($trimmed, 'http://') || str_starts_with($trimmed, 'https://')) {
+            $parsed = parse_url($trimmed);
+            $host = strtolower((string) ($parsed['host'] ?? ''));
+            $path = (string) ($parsed['path'] ?? '');
+            $isLocalHost = in_array($host, ['localhost', '127.0.0.1', '0.0.0.0'], true)
+                || ($appHost && strtolower($appHost) === $host);
+
+            if ($isLocalHost && str_starts_with($path, '/storage/')) {
+                return $path;
+            }
+
+            return $trimmed;
+        }
+
+        if (str_starts_with($trimmed, '/storage/')) {
+            return $trimmed;
+        }
+
+        if (str_starts_with($trimmed, '/')) {
+            return $trimmed;
+        }
+
+        if (str_starts_with($trimmed, 'storage/')) {
+            return '/' . ltrim($trimmed, '/');
+        }
+
+        return '/storage/' . ltrim($trimmed, '/');
+    };
+
+    $galleryImages = $product->images
+        ->sortBy(static fn ($img) => [($img->is_primary ? 0 : 1), (int) ($img->sort_order ?? 0), (int) $img->id])
+        ->values();
+
+    $primaryImage = $galleryImages->first();
+    $primaryImageUrl = $primaryImage ? $formatPublicUrl($primaryImage->image_url) : null;
+
+    $conditionValue = strtoupper((string) ($product->condition instanceof \BackedEnum ? $product->condition->value : $product->condition));
+    $conditionMetaMap = [
+        'NEW_WITH_TAGS' => ['label' => 'Mới còn tag', 'default_percent' => 100, 'desc' => 'Mới nguyên tem mác, chưa qua sử dụng'],
+        'LIKE_NEW'      => ['label' => 'Như mới', 'default_percent' => 95, 'desc' => 'Rất ít sử dụng, gần như không có dấu vết'],
+        'GOOD'          => ['label' => 'Tốt', 'default_percent' => 85, 'desc' => 'Có dấu hiệu sử dụng nhẹ'],
+        'FAIR'          => ['label' => 'Khá', 'default_percent' => 70, 'desc' => 'Có dấu hiệu sử dụng rõ rệt, vẫn dùng tốt'],
+        'VINTAGE_WORN'  => ['label' => 'Dấu ấn vintage', 'default_percent' => 60, 'desc' => 'Phai màu hoặc sờn tự nhiên theo thời gian'],
+    ];
+    $conditionMeta = $conditionMetaMap[$conditionValue] ?? [
+        'label' => $product->condition?->label() ?? $conditionValue,
+        'default_percent' => null,
+        'desc' => null,
+    ];
+    $conditionPercent = $product->condition_percent !== null
+        ? (int) $product->condition_percent
+        : $conditionMeta['default_percent'];
+
+    $conditionDisplayText = $conditionMeta['label']
+        . ($conditionPercent !== null ? " ({$conditionPercent}%)" : '')
+        . (!empty($conditionMeta['desc']) ? " — {$conditionMeta['desc']}" : '');
+
+    $isAuctionListing = strtoupper((string) $product->listing_type) === 'AUCTION';
+    $displayQuantity = $isAuctionListing
+        ? 1
+        : max(1, (int) ($product->available_quantity ?? $product->total_quantity ?? 1));
+    $displayColor = is_string($product->color) && trim($product->color) !== ''
+        ? trim($product->color)
+        : null;
+
+    $resolveVerificationImage = static function (array $attributeKeys, array $imageTypes) use ($product, $formatPublicUrl): ?string {
+        foreach ($attributeKeys as $key) {
+            $value = data_get($product, $key);
+            if (is_string($value) && trim($value) !== '') {
+                return $formatPublicUrl($value);
+            }
+        }
+
+        if ($product->relationLoaded('images') || isset($product->images)) {
+            $matched = collect($product->images)->first(static function ($img) use ($imageTypes) {
+                $type = strtoupper((string) ($img->image_type ?? $img->type ?? $img->role ?? $img->category ?? ''));
+                return $type !== '' && in_array($type, $imageTypes, true);
+            });
+
+            if ($matched && !empty($matched->image_url)) {
+                return $formatPublicUrl($matched->image_url);
+            }
+        }
+
+        return null;
+    };
+
+    $tagImageUrl = $resolveVerificationImage(
+        [
+            'tag_image_url',
+            'label_image_url',
+            'authenticity_tag_image_url',
+            'brand_tag_image_url',
+            'tag_photo_url',
+            'label_photo_url',
+            'authenticity_label_image_url',
+            'authenticity_proof.tag_image_url',
+            'authenticity_proof.label_image_url',
+        ],
+        ['TAG', 'LABEL', 'BRAND_TAG', 'AUTHENTICITY_TAG', 'TAG_LABEL', 'PRODUCT_TAG']
+    );
+
+    $identityImageUrl = $resolveVerificationImage(
+        [
+            'identity_image_url',
+            'verification_image_url',
+            'authenticity_identity_image_url',
+            'seller_identity_image_url',
+            'proof_image_url',
+            'handwritten_note_image_url',
+            'identity_photo_url',
+            'verification_photo_url',
+            'authenticity_proof.identity_image_url',
+            'authenticity_proof.verification_image_url',
+        ],
+        ['IDENTITY', 'VERIFICATION', 'SELLER_IDENTITY', 'AUTHENTICITY_IDENTITY', 'PROOF', 'HANDWRITTEN_NOTE', 'SHOP_NOTE']
+    );
+
+    $authenticityCommittedRaw = $product->is_authentic_committed
+        ?? $product->authenticity_committed
+        ?? $product->authenticity_declared
+        ?? $product->authentic_committed
+        ?? $product->seller_authenticity_committed
+        ?? $product->authenticity_commitment;
+
+    $hasSellerCommittedAuthentic = $authenticityCommittedRaw === null ? true : (bool) $authenticityCommittedRaw;
+
+    $criteriaList = $moderationCriteria ?? [
+        'real_photos' => 'Ảnh thật, rõ nét, không dùng ảnh mạng.',
+        'authenticity_proof_photos' => 'Ảnh tem mác và ảnh định danh (giấy tên shop + ngày đăng) rõ ràng, khớp với sản phẩm.',
+        'matched_details' => 'Mô tả, phân loại và độ mới (%) khớp với ảnh.',
+        'authentic_item' => 'Không phải hàng giả, hàng nhái hoặc hàng cấm.',
+        ($isAuctionListing ? 'auction_terms' : 'reasonable_price') => $isAuctionListing
+            ? 'Giá khởi điểm, bước giá và thời gian phiên đấu giá hợp lý.'
+            : 'Giá bán niêm yết hợp lý.',
+    ];
+    $oldCriteriaEval = old('criteria_eval', []);
+@endphp
+
 <div class="space-y-6">
     <!-- Breadcrumb & Status -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -27,26 +180,42 @@
             <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
                 <div class="flex items-center justify-between mb-4">
                     <h4 class="text-sm font-bold text-[#0F172A]">Hình ảnh sản phẩm</h4>
-                    <span class="text-xs text-[#64748B]">{{ $product->images->count() }} ảnh</span>
+                    <span class="text-xs text-[#64748B]">{{ $galleryImages->count() }} ảnh</span>
                 </div>
 
-                @php
-                    $primary = $product->images->first();
-                @endphp
                 <div class="rounded-lg overflow-hidden border border-[#E2E8F0] bg-[#F8FAFC] aspect-square flex items-center justify-center">
-                    @if ($primary)
-                        <img src="{{ $primary->image_url }}" alt="{{ $product->title }}" class="w-full h-full object-cover">
+                    @if ($primaryImageUrl)
+                        <button type="button"
+                                data-zoom-image="{{ $primaryImageUrl }}"
+                                data-zoom-title="Ảnh sản phẩm (Ảnh bìa)"
+                                class="verification-zoom-trigger group relative block w-full h-full cursor-zoom-in focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/30">
+                            <img src="{{ $primaryImageUrl }}"
+                                 alt="{{ $product->title }}"
+                                 class="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105">
+                            <span class="absolute inset-x-0 bottom-0 bg-slate-900/55 text-white text-xs font-medium py-1.5 px-3 flex items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16zm0-11v6m-3-3h6"/>
+                                </svg>
+                                Bấm để phóng to
+                            </span>
+                        </button>
                     @else
                         <div class="text-center p-6 text-[#94A3B8] text-xs">Không có hình ảnh</div>
                     @endif
                 </div>
 
-                @if ($product->images->count() > 1)
+                @if ($galleryImages->count() > 1)
                     <div class="grid grid-cols-4 gap-2.5 mt-3">
-                        @foreach ($product->images as $img)
-                            <a href="{{ $img->image_url }}" target="_blank" class="block rounded-lg overflow-hidden border border-[#E2E8F0] hover:border-[#148F68] transition-colors aspect-square bg-[#F8FAFC]">
-                                <img src="{{ $img->image_url }}" alt="Ảnh sản phẩm" class="w-full h-full object-cover">
-                            </a>
+                        @foreach ($galleryImages as $idx => $img)
+                            @php $thumbUrl = $formatPublicUrl($img->image_url); @endphp
+                            @if ($thumbUrl)
+                                <button type="button"
+                                        data-zoom-image="{{ $thumbUrl }}"
+                                        data-zoom-title="Ảnh sản phẩm #{{ $idx + 1 }}"
+                                        class="verification-zoom-trigger block rounded-lg overflow-hidden border border-[#E2E8F0] hover:border-[#148F68] transition-colors aspect-square bg-[#F8FAFC] cursor-zoom-in focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/30">
+                                    <img src="{{ $thumbUrl }}" alt="Ảnh sản phẩm #{{ $idx + 1 }}" class="w-full h-full object-cover">
+                                </button>
+                            @endif
                         @endforeach
                     </div>
                 @endif
@@ -93,14 +262,36 @@
                             {{ number_format($product->price, 0, ',', '.') }} đ
                         </div>
                         <span class="text-xs text-[#64748B]">
-                            {{ $product->listing_type === 'AUCTION' ? 'Đấu giá' : 'Giá cố định' }}
+                            {{ $isAuctionListing ? 'Đấu giá' : 'Giá cố định' }}
                         </span>
                     </div>
                 </div>
 
-                <div class="flex items-center gap-3 p-3.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs">
-                    <span class="text-[#64748B] font-medium">Tình trạng công bố:</span>
-                    <span class="font-bold text-[#0F172A]">{{ $product->condition?->label() }}</span>
+                <!-- Condition, Quantity & Color Summary -->
+                <div class="space-y-2.5">
+                    <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 p-3.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs">
+                        <span class="text-[#64748B] font-medium">Tình trạng công bố:</span>
+                        <span class="font-bold text-[#0F172A]">{{ $conditionDisplayText }}</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
+                            <span class="text-[#64748B] font-medium">Số lượng:</span>
+                            <span class="font-bold text-[#0F172A] font-mono tabular-nums">
+                                {{ $displayQuantity }}
+                                @if ($isAuctionListing)
+                                    <span class="font-sans font-normal text-[#64748B]">(Đấu giá)</span>
+                                @endif
+                            </span>
+                        </div>
+
+                        @if ($displayColor)
+                            <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
+                                <span class="text-[#64748B] font-medium">Màu sắc:</span>
+                                <span class="font-bold text-[#0F172A]">{{ $displayColor }}</span>
+                            </div>
+                        @endif
+                    </div>
                 </div>
 
                 <!-- Defect Disclosure -->
@@ -126,90 +317,6 @@
             </div>
 
             <!-- Hồ sơ xác thực hàng thật (áp dụng cho cả Mua ngay & Đấu giá) -->
-            @php
-                $formatVerificationUrl = static function (?string $url): ?string {
-                    if (!is_string($url) || trim($url) === '') {
-                        return null;
-                    }
-
-                    $trimmed = trim($url);
-                    if (
-                        str_starts_with($trimmed, 'http://')
-                        || str_starts_with($trimmed, 'https://')
-                        || str_starts_with($trimmed, '/')
-                        || str_starts_with($trimmed, 'data:')
-                    ) {
-                        return $trimmed;
-                    }
-
-                    return str_starts_with($trimmed, 'storage/')
-                        ? asset($trimmed)
-                        : asset('storage/' . ltrim($trimmed, '/'));
-                };
-
-                $resolveVerificationImage = static function (array $attributeKeys, array $imageTypes) use ($product, $formatVerificationUrl): ?string {
-                    foreach ($attributeKeys as $key) {
-                        $value = data_get($product, $key);
-                        if (is_string($value) && trim($value) !== '') {
-                            return $formatVerificationUrl($value);
-                        }
-                    }
-
-                    if ($product->relationLoaded('images') || isset($product->images)) {
-                        $matched = collect($product->images)->first(static function ($img) use ($imageTypes) {
-                            $type = strtoupper((string) ($img->image_type ?? $img->type ?? $img->role ?? $img->category ?? ''));
-                            return $type !== '' && in_array($type, $imageTypes, true);
-                        });
-
-                        if ($matched && !empty($matched->image_url)) {
-                            return $formatVerificationUrl($matched->image_url);
-                        }
-                    }
-
-                    return null;
-                };
-
-                $tagImageUrl = $resolveVerificationImage(
-                    [
-                        'tag_image_url',
-                        'label_image_url',
-                        'authenticity_tag_image_url',
-                        'brand_tag_image_url',
-                        'tag_photo_url',
-                        'label_photo_url',
-                        'authenticity_label_image_url',
-                        'authenticity_proof.tag_image_url',
-                        'authenticity_proof.label_image_url',
-                    ],
-                    ['TAG', 'LABEL', 'BRAND_TAG', 'AUTHENTICITY_TAG', 'TAG_LABEL', 'PRODUCT_TAG']
-                );
-
-                $identityImageUrl = $resolveVerificationImage(
-                    [
-                        'identity_image_url',
-                        'verification_image_url',
-                        'authenticity_identity_image_url',
-                        'seller_identity_image_url',
-                        'proof_image_url',
-                        'handwritten_note_image_url',
-                        'identity_photo_url',
-                        'verification_photo_url',
-                        'authenticity_proof.identity_image_url',
-                        'authenticity_proof.verification_image_url',
-                    ],
-                    ['IDENTITY', 'VERIFICATION', 'SELLER_IDENTITY', 'AUTHENTICITY_IDENTITY', 'PROOF', 'HANDWRITTEN_NOTE', 'SHOP_NOTE']
-                );
-
-                $authenticityCommittedRaw = $product->is_authentic_committed
-                    ?? $product->authenticity_committed
-                    ?? $product->authenticity_declared
-                    ?? $product->authentic_committed
-                    ?? $product->seller_authenticity_committed
-                    ?? $product->authenticity_commitment;
-
-                $hasSellerCommittedAuthentic = $authenticityCommittedRaw === null ? true : (bool) $authenticityCommittedRaw;
-            @endphp
-
             <div class="bg-white rounded-xl p-6 border-2 border-[#A7F3D0] shadow-xs space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#E2E8F0]">
                     <div class="flex items-start gap-3">
@@ -339,7 +446,7 @@
                                         <span class="text-[#94A3B8]">&middot;</span>
                                         <span class="text-[#64748B]">{{ $log->moderator?->display_name ?? 'Hệ thống' }}</span>
                                     </div>
-                                    <div class="text-[#0F172A] mt-1">
+                                    <div class="text-[#0F172A] mt-1 whitespace-pre-line">
                                         {{ $log->reason }}
                                     </div>
                                 </div>
@@ -352,101 +459,171 @@
                 </div>
             @endif
 
-            <!-- Action Desk -->
+            <!-- Unified Action Desk (Single Panel) -->
             <div class="bg-white rounded-xl p-6 border border-[#E2E8F0] space-y-5">
-                <h4 class="text-base font-bold text-[#0F172A]">Quyết định kiểm duyệt</h4>
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
+                    <div>
+                        <h4 class="text-base font-bold text-[#0F172A]">Quyết định kiểm duyệt</h4>
+                        <p class="text-xs text-[#64748B] mt-0.5">
+                            Đánh giá từng tiêu chuẩn bắt buộc bằng <strong class="text-[#0F7655]">Có (Đạt)</strong> hoặc <strong class="text-rose-600">Không (Không đạt)</strong>.
+                        </p>
+                    </div>
+                    <span id="criteria-progress-badge" class="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-semibold text-[#475569] self-start sm:self-center tabular-nums">
+                        0/{{ count($criteriaList) }} tiêu chuẩn
+                    </span>
+                </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    <!-- Approve Form -->
-                    <form id="approve-product-form" method="POST" action="{{ route('admin.moderation.products.approve', $product->id) }}" class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3.5">
-                        @csrf
-                        <div class="font-bold text-sm text-[#0F7655]">Duyệt đăng bán</div>
+                @if ($errors->any())
+                    <div class="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 space-y-1">
+                        @foreach ($errors->all() as $errorMessage)
+                            <div class="font-medium">&bull; {{ $errorMessage }}</div>
+                        @endforeach
+                    </div>
+                @endif
 
-                        <div>
-                            <label for="verification_level" class="block text-xs font-medium text-[#0F172A] mb-1">Mức độ xác thực</label>
-                            <select name="verification_level" id="verification_level" class="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                                <option value="MODERATOR_REVIEWED">Kiểm duyệt tiêu chuẩn</option>
-                                <option value="EXPERT_VERIFIED">Chuyên gia thẩm định</option>
-                            </select>
-                        </div>
+                <form id="moderation-decision-form"
+                      method="POST"
+                      action="{{ route('admin.moderation.products.approve', $product->id) }}"
+                      data-approve-action="{{ route('admin.moderation.products.approve', $product->id) }}"
+                      data-reject-action="{{ route('admin.moderation.products.reject', $product->id) }}"
+                      class="space-y-5">
+                    @csrf
 
-                        <div>
-                            <label for="approve_reason" class="block text-xs font-medium text-[#0F172A] mb-1">Ghi chú duyệt</label>
-                            <input type="text" name="reason" id="approve_reason" placeholder="Đạt yêu cầu hiển thị..." class="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        </div>
+                    <!-- 5 Mandatory Criteria with Có / Không toggle radios -->
+                    <div class="space-y-2.5">
+                        @foreach ($criteriaList as $criterionKey => $criterionLabel)
+                            @php
+                                $savedVal = $oldCriteriaEval[$criterionKey] ?? null;
+                            @endphp
+                            <div class="moderation-criterion-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] transition-colors"
+                                 data-criterion-key="{{ $criterionKey }}"
+                                 data-criterion-label="{{ $criterionLabel }}">
+                                <div class="flex items-start gap-2.5 text-xs text-[#0F172A] leading-relaxed">
+                                    <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border border-[#CBD5E1] text-[11px] font-bold text-[#475569] shrink-0 mt-0.5">
+                                        {{ $loop->iteration }}
+                                    </span>
+                                    <span class="font-medium">{{ $criterionLabel }}</span>
+                                </div>
 
-                        @php
-                            $moderationCriteria = [
-                                'real_photos' => 'Ảnh thật, rõ nét, không dùng ảnh mạng.',
-                                'authenticity_proof_photos' => 'Ảnh tem mác và ảnh định danh (giấy tên shop + ngày đăng) rõ ràng, khớp với sản phẩm.',
-                                'matched_details' => 'Mô tả, phân loại và độ mới (%) khớp với ảnh.',
-                                'authentic_item' => 'Không phải hàng giả, hàng nhái hoặc hàng cấm.',
-                            ];
-
-                            if ($product->listing_type === 'AUCTION') {
-                                $moderationCriteria['reasonable_auction_pricing'] = 'Giá khởi điểm & bước giá hợp lý.';
-                                $moderationCriteria['valid_auction_duration'] = 'Thời gian phiên đấu giá hợp lệ.';
-                            } else {
-                                $moderationCriteria['reasonable_price'] = 'Giá bán niêm yết hợp lý.';
-                            }
-                        @endphp
-
-                        <div class="p-3.5 rounded-lg border border-[#E2E8F0] bg-white space-y-2.5">
-                            <div class="text-xs font-bold text-[#0F172A]">
-                                Tiêu chuẩn kiểm duyệt bắt buộc
-                            </div>
-                            <div class="space-y-2">
-                                @foreach ($moderationCriteria as $criterionKey => $criterionLabel)
-                                    <label class="flex items-start gap-2.5 text-xs text-[#0F172A] cursor-pointer select-none leading-snug">
-                                        <input type="checkbox"
-                                               name="criteria_checked[]"
-                                               value="{{ $criterionKey }}"
-                                               class="moderation-criterion-checkbox mt-0.5 h-4 w-4 rounded border-[#CBD5E1] text-[#148F68] focus:ring-[#148F68]">
-                                        <span>{{ $criterionLabel }}</span>
+                                <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                    <label class="cursor-pointer select-none">
+                                        <input type="radio"
+                                               name="criteria_eval[{{ $criterionKey }}]"
+                                               value="yes"
+                                               @checked($savedVal === 'yes')
+                                               class="moderation-criterion-radio peer sr-only">
+                                        <span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold text-[#475569] hover:border-[#148F68] hover:text-[#0F7655] peer-checked:bg-[#148F68] peer-checked:border-[#148F68] peer-checked:text-white transition-colors">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M5 13l4 4L19 7"/>
+                                            </svg>
+                                            Có
+                                        </span>
                                     </label>
-                                @endforeach
+
+                                    <label class="cursor-pointer select-none">
+                                        <input type="radio"
+                                               name="criteria_eval[{{ $criterionKey }}]"
+                                               value="no"
+                                               @checked($savedVal === 'no')
+                                               class="moderation-criterion-radio peer sr-only">
+                                        <span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold text-[#475569] hover:border-rose-500 hover:text-rose-600 peer-checked:bg-rose-600 peer-checked:border-rose-600 peer-checked:text-white transition-colors">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M6 18L18 6M6 6l12 12"/>
+                                            </svg>
+                                            Không
+                                        </span>
+                                    </label>
+                                </div>
                             </div>
-                            @error('criteria_checked')
-                                <p class="text-xs text-rose-600 font-medium">{{ $message }}</p>
-                            @enderror
+                        @endforeach
+                    </div>
+
+                    <!-- Hidden criteria_checked[] mirror container synced automatically when all criteria pass -->
+                    <div id="criteria-checked-mirror" class="hidden"></div>
+
+                    <!-- Dynamic Status Line -->
+                    <div id="decision-status-banner" class="flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs text-[#64748B] font-medium">
+                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                        <span id="decision-status-text">Vui lòng đánh giá đầy đủ tất cả tiêu chuẩn để mở khóa quyết định.</span>
+                    </div>
+
+                    <!-- Approve Extra Fields (visible ONLY when all 5 criteria are Có) -->
+                    <div id="approve-extra-fields" class="hidden p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3.5">
+                        <div class="font-bold text-xs text-[#0F7655]">Thiết lập duyệt đăng bán</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div>
+                                <label for="verification_level" class="block text-xs font-medium text-[#0F172A] mb-1">Mức độ xác thực</label>
+                                <select name="verification_level"
+                                        id="verification_level"
+                                        disabled
+                                        class="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                                    <option value="MODERATOR_REVIEWED" @selected(old('verification_level', 'MODERATOR_REVIEWED') === 'MODERATOR_REVIEWED')>Kiểm duyệt tiêu chuẩn</option>
+                                    <option value="EXPERT_VERIFIED" @selected(old('verification_level') === 'EXPERT_VERIFIED')>Chuyên gia thẩm định</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="approve_reason" class="block text-xs font-medium text-[#0F172A] mb-1">Ghi chú duyệt</label>
+                                <input type="text"
+                                       name="reason"
+                                       id="approve_reason"
+                                       disabled
+                                       value="{{ old('verification_level') ? old('reason') : '' }}"
+                                       placeholder="Đạt yêu cầu hiển thị..."
+                                       class="w-full px-3 py-2 text-xs rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            </div>
                         </div>
+                    </div>
 
-                        <button type="submit"
-                                id="approve-submit-btn"
-                                disabled
-                                class="w-full py-2.5 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[#148F68]">
-                            Duyệt đăng bán
-                        </button>
-                    </form>
-
-                    <!-- Reject Form -->
-                    <form method="POST" action="{{ route('admin.moderation.products.reject', $product->id) }}" class="p-4 rounded-xl border border-rose-200 bg-rose-50/40 space-y-3.5">
-                        @csrf
-                        <div class="font-bold text-sm text-rose-700">Từ chối bài đăng</div>
-
-                        <div>
-                            <label for="reject_reason" class="block text-xs font-medium text-[#0F172A] mb-1">
+                    <!-- Reject Extra Fields (visible ONLY when all 5 evaluated and >= 1 is Không) -->
+                    <div id="reject-extra-fields" class="hidden p-4 rounded-xl border border-rose-200 bg-rose-50/40 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="reject_reason" class="block text-xs font-bold text-rose-700">
                                 Lý do từ chối <span class="text-rose-600">*</span>
                             </label>
-                            <textarea name="reason"
-                                      id="reject_reason"
-                                      rows="3"
-                                      required
-                                      placeholder="Ghi rõ lý do để người bán chỉnh sửa lại thông tin..."
-                                      class="w-full px-3 py-2 text-xs rounded-lg border border-rose-200 bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"></textarea>
+                            <button type="button"
+                                    id="regenerate-reject-reason-btn"
+                                    class="text-[11px] font-semibold text-rose-700 hover:text-rose-800 underline cursor-pointer">
+                                Điền lại gợi ý từ tiêu chuẩn Không đạt
+                            </button>
                         </div>
+                        <textarea name="reason"
+                                  id="reject_reason"
+                                  rows="4"
+                                  disabled
+                                  placeholder="Ghi rõ lý do để người bán chỉnh sửa lại thông tin..."
+                                  class="w-full px-3 py-2 text-xs rounded-lg border border-rose-200 bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 leading-relaxed">{{ old('verification_level') ? '' : old('reason') }}</textarea>
+                        <p class="text-[11px] text-[#64748B]">
+                            Hệ thống tự động điền các tiêu chuẩn đánh dấu "Không" để bạn chỉnh sửa nhanh và gửi phản hồi rõ ràng cho người bán.
+                        </p>
+                    </div>
 
-                        <button type="submit" class="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer">
-                            Từ chối
+                    <!-- Decision Action Buttons -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <button type="submit"
+                                id="approve-submit-btn"
+                                formaction="{{ route('admin.moderation.products.approve', $product->id) }}"
+                                disabled
+                                class="w-full py-2.5 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#148F68]">
+                            Duyệt đăng bán
                         </button>
-                    </form>
-                </div>
+
+                        <button type="submit"
+                                id="reject-submit-btn"
+                                formaction="{{ route('admin.moderation.products.reject', $product->id) }}"
+                                disabled
+                                class="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-rose-600">
+                            Từ chối bài đăng
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Hộp thoại phóng to ảnh xác thực -->
+<!-- Hộp thoại phóng to ảnh -->
 <div id="verification-image-modal"
      class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/75 p-4"
      role="dialog"
@@ -454,7 +631,7 @@
      aria-labelledby="verification-modal-title">
     <div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E2E8F0] bg-white">
-            <h5 id="verification-modal-title" class="text-sm font-bold text-[#0F172A]">Ảnh xác thực</h5>
+            <h5 id="verification-modal-title" class="text-sm font-bold text-[#0F172A]">Ảnh sản phẩm</h5>
             <div class="flex items-center gap-2">
                 <button type="button"
                         id="verification-modal-zoom-toggle"
@@ -471,7 +648,7 @@
         <div id="verification-modal-stage" class="flex-1 overflow-auto bg-[#F8FAFC] p-4 flex items-center justify-center">
             <img id="verification-modal-img"
                  src=""
-                 alt="Ảnh xác thực phóng to"
+                 alt="Ảnh phóng to"
                  class="max-h-[75vh] max-w-full object-contain rounded-lg transition-transform duration-200 origin-center">
         </div>
     </div>
@@ -479,21 +656,206 @@
 
 <script>
     (function () {
-        const form = document.getElementById('approve-product-form');
-        const submitBtn = document.getElementById('approve-submit-btn');
-        if (form && submitBtn) {
-            const checkboxes = Array.from(form.querySelectorAll('.moderation-criterion-checkbox'));
+        const form = document.getElementById('moderation-decision-form');
+        const rows = Array.from(document.querySelectorAll('.moderation-criterion-row'));
+        const approveBtn = document.getElementById('approve-submit-btn');
+        const rejectBtn = document.getElementById('reject-submit-btn');
+        const approveFields = document.getElementById('approve-extra-fields');
+        const rejectFields = document.getElementById('reject-extra-fields');
+        const verificationSelect = document.getElementById('verification_level');
+        const approveReasonInput = document.getElementById('approve_reason');
+        const rejectReasonTextarea = document.getElementById('reject_reason');
+        const regenerateBtn = document.getElementById('regenerate-reject-reason-btn');
+        const progressBadge = document.getElementById('criteria-progress-badge');
+        const statusBanner = document.getElementById('decision-status-banner');
+        const statusText = document.getElementById('decision-status-text');
+        const mirrorContainer = document.getElementById('criteria-checked-mirror');
 
-            const updateSubmitState = () => {
-                const allChecked = checkboxes.length > 0 && checkboxes.every((checkbox) => checkbox.checked);
-                submitBtn.disabled = !allChecked;
+        if (form && rows.length > 0 && approveBtn && rejectBtn) {
+            let lastAutoSuggestedReason = '';
+            let userEditedRejectReason = rejectReasonTextarea && rejectReasonTextarea.value.trim().length > 0;
+
+            const buildSuggestedRejectReason = (failedLabels) => {
+                if (failedLabels.length === 0) return '';
+                const lines = failedLabels.map((label) => `- ${label}`);
+                return `Bài đăng chưa đạt các tiêu chuẩn kiểm duyệt sau:\n${lines.join('\n')}`;
             };
 
-            checkboxes.forEach((checkbox) => {
-                checkbox.addEventListener('change', updateSubmitState);
+            const syncCriteriaMirror = (passedKeys) => {
+                if (!mirrorContainer) return;
+                mirrorContainer.innerHTML = '';
+                passedKeys.forEach((key) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'criteria_checked[]';
+                    input.value = key;
+                    mirrorContainer.appendChild(input);
+                });
+            };
+
+            const applyRowHighlight = (row, value) => {
+                row.classList.remove(
+                    'border-[#E2E8F0]', 'bg-[#F8FAFC]',
+                    'border-emerald-200', 'bg-emerald-50/40',
+                    'border-rose-200', 'bg-rose-50/40'
+                );
+                if (value === 'yes') {
+                    row.classList.add('border-emerald-200', 'bg-emerald-50/40');
+                } else if (value === 'no') {
+                    row.classList.add('border-rose-200', 'bg-rose-50/40');
+                } else {
+                    row.classList.add('border-[#E2E8F0]', 'bg-[#F8FAFC]');
+                }
+            };
+
+            const updateDecisionState = () => {
+                const total = rows.length;
+                let answeredCount = 0;
+                const passedKeys = [];
+                const failedLabels = [];
+
+                rows.forEach((row) => {
+                    const key = row.getAttribute('data-criterion-key') || '';
+                    const label = row.getAttribute('data-criterion-label') || '';
+                    const checked = row.querySelector('.moderation-criterion-radio:checked');
+                    const value = checked ? checked.value : null;
+
+                    applyRowHighlight(row, value);
+
+                    if (value === 'yes') {
+                        answeredCount++;
+                        passedKeys.push(key);
+                    } else if (value === 'no') {
+                        answeredCount++;
+                        failedLabels.push(label);
+                    }
+                });
+
+                if (progressBadge) {
+                    progressBadge.textContent = `${answeredCount}/${total} tiêu chuẩn`;
+                }
+
+                syncCriteriaMirror(passedKeys);
+
+                const allAnswered = answeredCount === total;
+                const allPassed = allAnswered && failedLabels.length === 0;
+                const hasFailed = allAnswered && failedLabels.length > 0;
+
+                // Reset banner color classes
+                if (statusBanner) {
+                    statusBanner.classList.remove(
+                        'border-[#E2E8F0]', 'bg-[#F8FAFC]', 'text-[#64748B]',
+                        'border-emerald-200', 'bg-emerald-50', 'text-[#0F7655]',
+                        'border-rose-200', 'bg-rose-50', 'text-rose-700'
+                    );
+                }
+
+                if (!allAnswered) {
+                    // State 1: Incomplete -> lock both Approve & Reject
+                    approveBtn.disabled = true;
+                    rejectBtn.disabled = true;
+
+                    if (approveFields) approveFields.classList.add('hidden');
+                    if (rejectFields) rejectFields.classList.add('hidden');
+                    if (verificationSelect) verificationSelect.disabled = true;
+                    if (approveReasonInput) approveReasonInput.disabled = true;
+                    if (rejectReasonTextarea) {
+                        rejectReasonTextarea.disabled = true;
+                        rejectReasonTextarea.required = false;
+                    }
+
+                    if (statusBanner && statusText) {
+                        statusBanner.classList.add('border-[#E2E8F0]', 'bg-[#F8FAFC]', 'text-[#64748B]');
+                        statusText.textContent = 'Vui lòng đánh giá đầy đủ tất cả tiêu chuẩn để mở khóa quyết định.';
+                    }
+                } else if (allPassed) {
+                    // State 2: All 5 are Có -> enable Approve, lock Reject
+                    approveBtn.disabled = false;
+                    rejectBtn.disabled = true;
+                    form.action = form.getAttribute('data-approve-action') || form.action;
+
+                    if (approveFields) approveFields.classList.remove('hidden');
+                    if (rejectFields) rejectFields.classList.add('hidden');
+                    if (verificationSelect) verificationSelect.disabled = false;
+                    if (approveReasonInput) approveReasonInput.disabled = false;
+                    if (rejectReasonTextarea) {
+                        rejectReasonTextarea.disabled = true;
+                        rejectReasonTextarea.required = false;
+                    }
+
+                    if (statusBanner && statusText) {
+                        statusBanner.classList.add('border-emerald-200', 'bg-emerald-50', 'text-[#0F7655]');
+                        statusText.textContent = `Đã đạt đủ ${total}/${total} tiêu chuẩn bắt buộc. Bạn có thể bấm "Duyệt đăng bán".`;
+                    }
+                } else if (hasFailed) {
+                    // State 3: All 5 evaluated & >= 1 is Không -> enable Reject, lock Approve
+                    approveBtn.disabled = true;
+                    rejectBtn.disabled = false;
+                    form.action = form.getAttribute('data-reject-action') || form.action;
+
+                    if (approveFields) approveFields.classList.add('hidden');
+                    if (rejectFields) rejectFields.classList.remove('hidden');
+                    if (verificationSelect) verificationSelect.disabled = true;
+                    if (approveReasonInput) approveReasonInput.disabled = true;
+                    if (rejectReasonTextarea) {
+                        rejectReasonTextarea.disabled = false;
+                        rejectReasonTextarea.required = true;
+
+                        const suggestion = buildSuggestedRejectReason(failedLabels);
+                        const currentVal = rejectReasonTextarea.value.trim();
+                        if (!userEditedRejectReason || currentVal === '' || currentVal === lastAutoSuggestedReason.trim()) {
+                            rejectReasonTextarea.value = suggestion;
+                            lastAutoSuggestedReason = suggestion;
+                            userEditedRejectReason = false;
+                        }
+                    }
+
+                    if (statusBanner && statusText) {
+                        statusBanner.classList.add('border-rose-200', 'bg-rose-50', 'text-rose-700');
+                        statusText.textContent = `Có ${failedLabels.length}/${total} tiêu chuẩn không đạt. Vui lòng kiểm tra lý do và bấm "Từ chối bài đăng".`;
+                    }
+                }
+            };
+
+            if (rejectReasonTextarea) {
+                rejectReasonTextarea.addEventListener('input', () => {
+                    const trimmed = rejectReasonTextarea.value.trim();
+                    userEditedRejectReason = trimmed !== '' && trimmed !== lastAutoSuggestedReason.trim();
+                });
+            }
+
+            if (regenerateBtn && rejectReasonTextarea) {
+                regenerateBtn.addEventListener('click', () => {
+                    const failedLabels = [];
+                    rows.forEach((row) => {
+                        const checked = row.querySelector('.moderation-criterion-radio:checked');
+                        if (checked && checked.value === 'no') {
+                            failedLabels.push(row.getAttribute('data-criterion-label') || '');
+                        }
+                    });
+                    const suggestion = buildSuggestedRejectReason(failedLabels);
+                    rejectReasonTextarea.value = suggestion;
+                    lastAutoSuggestedReason = suggestion;
+                    userEditedRejectReason = false;
+                    rejectReasonTextarea.focus();
+                });
+            }
+
+            rows.forEach((row) => {
+                row.querySelectorAll('.moderation-criterion-radio').forEach((radio) => {
+                    radio.addEventListener('change', updateDecisionState);
+                });
             });
 
-            updateSubmitState();
+            approveBtn.addEventListener('click', () => {
+                form.action = form.getAttribute('data-approve-action') || form.action;
+            });
+
+            rejectBtn.addEventListener('click', () => {
+                form.action = form.getAttribute('data-reject-action') || form.action;
+            });
+
+            updateDecisionState();
         }
 
         const modal = document.getElementById('verification-image-modal');
@@ -520,7 +882,7 @@
 
             const openModal = (src, title) => {
                 modalImg.src = src;
-                modalTitle.textContent = title || 'Ảnh xác thực';
+                modalTitle.textContent = title || 'Ảnh sản phẩm';
                 isZoomedIn = false;
                 applyZoomState();
                 modal.classList.remove('hidden');
