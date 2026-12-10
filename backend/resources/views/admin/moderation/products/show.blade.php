@@ -47,9 +47,38 @@
         return '/storage/' . ltrim($trimmed, '/');
     };
 
-    $galleryImages = $product->images
+    $isDefectImage = static function ($img): bool {
+        $type = strtoupper((string) ($img->image_type ?? $img->type ?? $img->role ?? ''));
+        return in_array($type, ['DEFECT_CLOSEUP', 'DEFECT', 'DEFECT_IMAGE', 'DEFECT_PHOTO'], true);
+    };
+
+    $allSortedImages = $product->images
         ->sortBy(static fn ($img) => [($img->is_primary ? 0 : 1), (int) ($img->sort_order ?? 0), (int) $img->id])
         ->values();
+
+    $nonDefectImages = $allSortedImages
+        ->reject($isDefectImage)
+        ->values();
+
+    $galleryImages = $nonDefectImages->isNotEmpty() ? $nonDefectImages : $allSortedImages;
+
+    $resolvedDefectCollection = isset($defectImages) && $defectImages instanceof \Illuminate\Support\Collection
+        ? $defectImages
+        : $allSortedImages->filter($isDefectImage)->values();
+
+    $defectImageUrls = $resolvedDefectCollection
+        ->map(static fn ($img) => $formatPublicUrl($img->image_url ?? null))
+        ->filter()
+        ->unique()
+        ->values();
+
+    if ($defectImageUrls->isEmpty() && !empty($product->defect_image_urls) && is_array($product->defect_image_urls)) {
+        $defectImageUrls = collect($product->defect_image_urls)
+            ->map(static fn ($url) => $formatPublicUrl(is_string($url) ? $url : null))
+            ->filter()
+            ->unique()
+            ->values();
+    }
 
     $primaryImage = $galleryImages->first();
     $primaryImageUrl = $primaryImage ? $formatPublicUrl($primaryImage->image_url) : null;
@@ -239,6 +268,80 @@
     .moderation-text-no {
         color: #dc2626;
     }
+
+    .moderation-defect-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+        gap: 10px;
+    }
+
+    .moderation-defect-thumb {
+        position: relative;
+        display: block;
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+        background-color: #ffffff;
+        padding: 0;
+        cursor: zoom-in;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .moderation-defect-thumb:hover {
+        border-color: #148f68;
+        transform: translateY(-1px);
+    }
+
+    .moderation-defect-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .moderation-decision-btn {
+        width: 100%;
+        padding: 11px 16px;
+        border-radius: 10px;
+        border: 1px solid transparent;
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.3;
+        color: #ffffff;
+        opacity: 1;
+        cursor: pointer;
+        transition: background-color 0.15s ease, opacity 0.15s ease, filter 0.15s ease;
+    }
+
+    .moderation-decision-btn-reject {
+        background-color: #dc2626 !important;
+        border-color: #b91c1c !important;
+        color: #ffffff !important;
+    }
+
+    .moderation-decision-btn-reject:hover:not(:disabled) {
+        background-color: #b91c1c !important;
+    }
+
+    .moderation-decision-btn-approve {
+        background-color: #16a34a !important;
+        border-color: #15803d !important;
+        color: #ffffff !important;
+    }
+
+    .moderation-decision-btn-approve:hover:not(:disabled) {
+        background-color: #15803d !important;
+    }
+
+    .moderation-decision-btn:disabled,
+    .moderation-decision-btn.btn-disabled {
+        opacity: 0.35 !important;
+        filter: grayscale(40%) !important;
+        cursor: not-allowed !important;
+        pointer-events: none !important;
+    }
 </style>
 
 <div class="moderation-page-container space-y-6">
@@ -379,7 +482,7 @@
                 </div>
 
                 <!-- Defect Disclosure -->
-                <div class="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-2">
+                <div class="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
                     <span class="text-xs font-bold text-[#0F172A] block">Khai báo khuyết điểm</span>
                     @if ($product->defect_info)
                         <div class="p-3 bg-white rounded-lg border border-[#E2E8F0] text-xs text-[#0F172A] leading-relaxed">
@@ -388,6 +491,28 @@
                     @else
                         <div class="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-[#0F7655]">
                             Người bán xác nhận sản phẩm không có khuyết điểm đáng kể.
+                        </div>
+                    @endif
+
+                    @if ($defectImageUrls->isNotEmpty())
+                        <div class="pt-1 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs font-semibold text-[#0F172A]">
+                                    Ảnh chi tiết khuyết điểm ({{ $defectImageUrls->count() }} ảnh)
+                                </span>
+                                <span class="text-[11px] font-medium text-[#148F68]">Bấm ảnh để phóng to</span>
+                            </div>
+                            <div class="moderation-defect-grid">
+                                @foreach ($defectImageUrls as $defectIdx => $defectUrl)
+                                    <button type="button"
+                                            data-zoom-image="{{ $defectUrl }}"
+                                            data-zoom-title="Ảnh khuyết điểm #{{ $defectIdx + 1 }}"
+                                            class="verification-zoom-trigger moderation-defect-thumb">
+                                        <img src="{{ $defectUrl }}"
+                                             alt="Ảnh khuyết điểm #{{ $defectIdx + 1 }}">
+                                    </button>
+                                @endforeach
+                            </div>
                         </div>
                     @endif
                 </div>
@@ -549,7 +674,7 @@
                     <div>
                         <h4 class="text-base font-bold text-[#0F172A]">Quyết định kiểm duyệt</h4>
                         <p class="text-xs text-[#64748B] mt-0.5">
-                            Đánh giá từng tiêu chuẩn bắt buộc bằng <strong class="moderation-text-yes">Có (Đạt)</strong> hoặc <strong class="moderation-text-no">Không (Không đạt)</strong>.
+                            Đánh giá từng tiêu chuẩn bắt buộc bằng <strong class="moderation-text-no">Không (Không đạt)</strong> hoặc <strong class="moderation-text-yes">Có (Đạt)</strong>.
                         </p>
                     </div>
                     <span id="criteria-progress-badge" class="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-semibold text-[#475569] self-start sm:self-center tabular-nums">
@@ -573,7 +698,7 @@
                       class="space-y-5">
                     @csrf
 
-                    <!-- 5 Mandatory Criteria with Có / Không buttons + hidden inputs -->
+                    <!-- 5 Mandatory Criteria with Không (left) / Có (right) buttons + hidden inputs -->
                     <div class="space-y-2.5">
                         @foreach ($criteriaList as $criterionKey => $criterionLabel)
                             @php
@@ -598,16 +723,6 @@
 
                                 <div class="moderation-choice-group shrink-0 self-end sm:self-center">
                                     <button type="button"
-                                            data-choice-value="yes"
-                                            aria-pressed="{{ $savedVal === 'yes' ? 'true' : 'false' }}"
-                                            class="moderation-choice-btn {{ $savedVal === 'yes' ? 'is-selected-yes' : '' }}">
-                                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M5 13l4 4L19 7"/>
-                                        </svg>
-                                        <span>Có</span>
-                                    </button>
-
-                                    <button type="button"
                                             data-choice-value="no"
                                             aria-pressed="{{ $savedVal === 'no' ? 'true' : 'false' }}"
                                             class="moderation-choice-btn {{ $savedVal === 'no' ? 'is-selected-no' : '' }}">
@@ -615,6 +730,16 @@
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M6 18L18 6M6 6l12 12"/>
                                         </svg>
                                         <span>Không</span>
+                                    </button>
+
+                                    <button type="button"
+                                            data-choice-value="yes"
+                                            aria-pressed="{{ $savedVal === 'yes' ? 'true' : 'false' }}"
+                                            class="moderation-choice-btn {{ $savedVal === 'yes' ? 'is-selected-yes' : '' }}">
+                                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M5 13l4 4L19 7"/>
+                                        </svg>
+                                        <span>Có</span>
                                     </button>
                                 </div>
                             </div>
@@ -682,22 +807,22 @@
                         </p>
                     </div>
 
-                    <!-- Decision Action Buttons -->
+                    <!-- Decision Action Buttons: Từ chối (trái) / Duyệt đăng bán (phải) -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                        <button type="submit"
-                                id="approve-submit-btn"
-                                formaction="{{ route('admin.moderation.products.approve', $product->id) }}"
-                                disabled
-                                class="w-full py-2.5 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#148F68]">
-                            Duyệt đăng bán
-                        </button>
-
                         <button type="submit"
                                 id="reject-submit-btn"
                                 formaction="{{ route('admin.moderation.products.reject', $product->id) }}"
                                 disabled
-                                class="w-full py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-rose-600">
+                                class="moderation-decision-btn moderation-decision-btn-reject btn-disabled">
                             Từ chối bài đăng
+                        </button>
+
+                        <button type="submit"
+                                id="approve-submit-btn"
+                                formaction="{{ route('admin.moderation.products.approve', $product->id) }}"
+                                disabled
+                                class="moderation-decision-btn moderation-decision-btn-approve btn-disabled">
+                            Duyệt đăng bán
                         </button>
                     </div>
                 </form>
@@ -830,10 +955,15 @@
                     );
                 }
 
+                const setDecisionButtonState = (btn, isEnabled) => {
+                    btn.disabled = !isEnabled;
+                    btn.classList.toggle('btn-disabled', !isEnabled);
+                };
+
                 if (!allAnswered) {
-                    // State 1: Incomplete -> lock both Approve & Reject
-                    approveBtn.disabled = true;
-                    rejectBtn.disabled = true;
+                    // State 1: Incomplete -> lock both Reject & Approve
+                    setDecisionButtonState(rejectBtn, false);
+                    setDecisionButtonState(approveBtn, false);
 
                     if (approveFields) approveFields.classList.add('hidden');
                     if (rejectFields) rejectFields.classList.add('hidden');
@@ -849,9 +979,9 @@
                         statusText.textContent = 'Vui lòng đánh giá đầy đủ tất cả tiêu chuẩn để mở khóa quyết định.';
                     }
                 } else if (allPassed) {
-                    // State 2: All 5 are Có -> enable Approve, lock Reject
-                    approveBtn.disabled = false;
-                    rejectBtn.disabled = true;
+                    // State 2: All 5 are Có -> enable Approve (right), lock Reject (left)
+                    setDecisionButtonState(rejectBtn, false);
+                    setDecisionButtonState(approveBtn, true);
                     form.action = form.getAttribute('data-approve-action') || form.action;
 
                     if (approveFields) approveFields.classList.remove('hidden');
@@ -868,9 +998,9 @@
                         statusText.textContent = `Đã đạt đủ ${total}/${total} tiêu chuẩn bắt buộc. Bạn có thể bấm "Duyệt đăng bán".`;
                     }
                 } else if (hasFailed) {
-                    // State 3: All 5 evaluated & >= 1 is Không -> enable Reject, lock Approve
-                    approveBtn.disabled = true;
-                    rejectBtn.disabled = false;
+                    // State 3: All 5 evaluated & >= 1 is Không -> enable Reject (left), lock Approve (right)
+                    setDecisionButtonState(rejectBtn, true);
+                    setDecisionButtonState(approveBtn, false);
                     form.action = form.getAttribute('data-reject-action') || form.action;
 
                     if (approveFields) approveFields.classList.add('hidden');

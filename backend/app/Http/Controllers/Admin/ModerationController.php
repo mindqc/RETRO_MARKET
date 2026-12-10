@@ -255,8 +255,18 @@ class ModerationController extends Controller
             'moderationLogs' => fn ($q) => $q->with('moderator')->latest('id'),
         ])->findOrFail($id);
 
+        $defectImages = $product->images
+            ->filter(static function ($img): bool {
+                $type = strtoupper((string) ($img->image_type ?? $img->type ?? ''));
+
+                return in_array($type, ['DEFECT_CLOSEUP', 'DEFECT', 'DEFECT_IMAGE', 'DEFECT_PHOTO'], true);
+            })
+            ->sortBy(static fn ($img) => [(int) ($img->sort_order ?? 0), (int) $img->id])
+            ->values();
+
         return view('admin.moderation.products.show', [
             'product' => $product,
+            'defectImages' => $defectImages,
             'moderationCriteria' => $this->moderationCriteriaFor($product),
         ]);
     }

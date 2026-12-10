@@ -87,20 +87,6 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     _ConditionOption('VINTAGE_WORN', 'Dấu ấn vintage (60%)', 60),
   ];
 
-  static const List<_ColorOption> _commonColors = [
-    _ColorOption('Đen', Color(0xFF1E293B)),
-    _ColorOption('Trắng', Color(0xFFFFFFFF), hasBorder: true),
-    _ColorOption('Be', Color(0xFFE5D5BE)),
-    _ColorOption('Nâu', Color(0xFF7C4D2B)),
-    _ColorOption('Xanh Navy', Color(0xFF1E3A5F)),
-    _ColorOption('Đỏ', Color(0xFFB91C1C)),
-    _ColorOption('Xám', Color(0xFF94A3B8)),
-    _ColorOption('Xanh rêu', Color(0xFF3F6212)),
-    _ColorOption('Kem', Color(0xFFF5EFE0), hasBorder: true),
-    _ColorOption('Vàng', Color(0xFFCA8A04)),
-    _ColorOption('Hồng', Color(0xFFEC4899)),
-  ];
-
   String _auctionDurationLabel(Duration duration) {
     if (duration == const Duration(minutes: 15)) return '15 phút (Demo)';
     if (duration == const Duration(hours: 1)) return '1 giờ';
@@ -2398,101 +2384,43 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           ],
           const SizedBox(height: 14),
 
-          // Color selector (quick chips + custom free-text input)
+          // Free-text color input
           _buildLabeledField(
             label: 'Màu sắc',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextFormField(
-                  key: const Key('input_color'),
-                  controller: _colorController,
-                  maxLength: 60,
-                  buildCounter: (
-                    _, {
-                    required currentLength,
-                    required isFocused,
-                    required maxLength,
-                  }) =>
-                      null,
-                  decoration: _editorialInputDecoration(
-                    hintText: 'Chọn màu nhanh bên dưới hoặc tự nhập màu khác...',
-                    prefixIcon: const Icon(Icons.palette_outlined, size: 20),
-                    suffixIcon: _colorController.text.trim().isNotEmpty
-                        ? IconButton(
-                            tooltip: 'Xóa màu',
-                            icon: const Icon(
-                              Icons.close_rounded,
-                              size: 18,
-                              color: _textSecondary,
-                            ),
-                            onPressed: () {
-                              _colorController.clear();
-                              vm.setColor(null);
-                            },
-                          )
-                        : null,
-                  ),
-                  onChanged: (v) => vm.setColor(v),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: _commonColors.map((option) {
-                    final currentNormalized =
-                        VnLocationService.normalizeVietnamese(
-                      _colorController.text.trim(),
-                    );
-                    final optionNormalized =
-                        VnLocationService.normalizeVietnamese(option.name);
-                    final isSelected = currentNormalized.isNotEmpty &&
-                        currentNormalized == optionNormalized;
-                    return ChoiceChip(
-                      avatar: Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: option.swatch,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: option.hasBorder
-                                ? _inputBorder
-                                : Colors.black.withValues(alpha: 0.12),
-                            width: 1,
-                          ),
+            child: TextFormField(
+              key: const Key('input_color'),
+              controller: _colorController,
+              maxLength: 60,
+              buildCounter: (
+                _, {
+                required currentLength,
+                required isFocused,
+                required maxLength,
+              }) =>
+                  null,
+              decoration: _editorialInputDecoration(
+                hintText: 'VD: Xanh rêu phối kem, Kẻ caro đỏ đen, Đen nhám...',
+                prefixIcon: const Icon(Icons.palette_outlined, size: 20),
+                suffixIcon: _colorController.text.trim().isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Xóa màu',
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: _textSecondary,
                         ),
-                      ),
-                      label: Text(option.name),
-                      selected: isSelected,
-                      showCheckmark: false,
-                      selectedColor: activeLightBg,
-                      backgroundColor: _pageBackground,
-                      side: BorderSide(
-                        color: isSelected ? activeColor : _inputBorder,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      labelStyle: TextStyle(
-                        color: isSelected ? activeDarkText : _textSecondary,
-                        fontWeight:
-                            isSelected ? FontWeight.w700 : FontWeight.w500,
-                        fontSize: 12.5,
-                      ),
-                      onSelected: (selected) {
-                        if (selected) {
-                          _colorController.text = option.name;
-                          vm.setColor(option.name);
-                        } else {
+                        onPressed: () {
                           _colorController.clear();
                           vm.setColor(null);
-                        }
-                      },
-                    );
-                  }).toList(),
-                ),
-              ],
+                          setState(() {});
+                        },
+                      )
+                    : null,
+              ),
+              onChanged: (v) {
+                vm.setColor(v);
+                setState(() {});
+              },
             ),
           ),
         ],
@@ -3785,14 +3713,6 @@ class _ConditionOption {
   final int percent;
 
   const _ConditionOption(this.key, this.label, this.percent);
-}
-
-class _ColorOption {
-  final String name;
-  final Color swatch;
-  final bool hasBorder;
-
-  const _ColorOption(this.name, this.swatch, {this.hasBorder = false});
 }
 
 class _OrderedPhotoEntry {

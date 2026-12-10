@@ -89,6 +89,8 @@ class StoreProductRequest extends FormRequest
                 : ['required_without:verification_image', 'nullable', 'string', 'max:500']);
 
         $isSingleUploadedImage = $this->hasFile('images') && ! is_array($this->file('images'));
+        $isSingleDefectImage = $this->hasFile('defect_images') && ! is_array($this->file('defect_images'));
+        $isSingleDefectPhoto = $this->hasFile('defect_photos') && ! is_array($this->file('defect_photos'));
 
         return [
             'category_id' => ['required', 'integer', 'exists:categories,id'],
@@ -116,6 +118,16 @@ class StoreProductRequest extends FormRequest
             'images.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'image_urls' => ['nullable', 'array'],
             'image_urls.*' => ['string'],
+            'defect_images' => $isSingleDefectImage
+                ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
+                : ['nullable', 'array', 'max:5'],
+            'defect_images.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'defect_photos' => $isSingleDefectPhoto
+                ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
+                : ['nullable', 'array', 'max:5'],
+            'defect_photos.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'defect_image_urls' => ['nullable', 'array', 'max:5'],
+            'defect_image_urls.*' => ['string', 'max:500'],
             'label_image_url' => $labelUrlRule,
             'label_image' => $isDraft
                 ? ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']
@@ -168,6 +180,10 @@ class StoreProductRequest extends FormRequest
             'images.max' => 'Tối đa chỉ được tải lên 8 ảnh cho mỗi sản phẩm.',
             'images.*.max' => 'Dung lượng mỗi ảnh không được vượt quá 5MB (NFR-SEC-05).',
             'images.*.mimes' => 'Ảnh sản phẩm phải có định dạng jpg, jpeg, png hoặc webp.',
+            'defect_images.max' => 'Tối đa chỉ được tải lên 5 ảnh chi tiết khuyết điểm.',
+            'defect_images.*.image' => 'Ảnh khuyết điểm phải là tệp hình ảnh hợp lệ.',
+            'defect_images.*.mimes' => 'Ảnh khuyết điểm phải có định dạng jpg, jpeg, png hoặc webp.',
+            'defect_images.*.max' => 'Dung lượng mỗi ảnh khuyết điểm không được vượt quá 5MB.',
             'label_image_url.required' => 'Vui lòng cung cấp ảnh tem/mác hoặc chi tiết nhận diện sản phẩm.',
             'label_image_url.required_without' => 'Vui lòng cung cấp ảnh tem/mác hoặc chi tiết nhận diện sản phẩm.',
             'label_image_url.image' => 'Ảnh tem/mác phải là tệp hình ảnh hợp lệ.',

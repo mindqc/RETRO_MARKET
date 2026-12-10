@@ -263,9 +263,10 @@ class SellerProductService
         array $data,
         array $uploadedImages = [],
         ?UploadedFile $labelImage = null,
-        ?UploadedFile $verificationImage = null
+        ?UploadedFile $verificationImage = null,
+        array $defectImages = []
     ): Product {
-        return DB::transaction(function () use ($seller, $data, $uploadedImages, $labelImage, $verificationImage) {
+        return DB::transaction(function () use ($seller, $data, $uploadedImages, $labelImage, $verificationImage, $defectImages) {
             $isAuction = ($data['listing_type'] ?? 'FIXED_PRICE') === 'AUCTION';
 
             // Enforce BR-PR-01: Auction listings are strictly single quantity (1)
@@ -348,6 +349,13 @@ class SellerProductService
             // Save public gallery images (UploadedFile[] or image_urls array) — never uses verification_image_url as cover image
             $this->storeProductImages($product, $uploadedImages, $data['image_urls'] ?? []);
 
+            // Save optional defect close-up photos onto public disk with image_type = DEFECT_CLOSEUP
+            $resolvedDefectFiles = $this->extractUploadedDefectImages($defectImages, $data);
+            $resolvedDefectUrls = $this->extractDefectImageUrls($data);
+            if ($resolvedDefectFiles !== [] || $resolvedDefectUrls !== []) {
+                $this->storeDefectImages($product, $resolvedDefectFiles, $resolvedDefectUrls);
+            }
+
             // If submitted for review immediately, create log
             if ($status === ProductStatus::PENDING_REVIEW) {
                 ProductModerationLog::create([
@@ -360,18 +368,24 @@ class SellerProductService
                 ]);
             }
 
-            // For AUCTION listings, create the corresponding Auction record in pending/scheduled moderation state
+            // For AUCTION listings, create the corresponding Auction record in scheduled moderation state
             if ($isAuction) {
                 $auctionTz = defined(Auction::class . '::AUCTION_TIMEZONE')
                     ? Auction::AUCTION_TIMEZONE
                     : 'Asia/Ho_Chi_Minh';
-                $sessionId = null;
 
-                if (! empty($data['session_id'])) {
-                    $session = AuctionSession::findOrFail($data['session_id']);
-                    $sessionId = $session->id;
-                    $startsAt = Carbon::parse($session->starts_at)->timezone($auctionTz);
-                    $endsAt = Carbon::parse($session->ends_at)->timezone($auctionTz);
+                $explicitSession = null;
+                if (! empty($data['session_id']) && is_numeric($data['session_id'])) {
+                    $explicitSession = AuctionSession::find((int) $data['session_id']);
+                }
+
+                if ($explicitSession !== null) {
+                    $startsAt = ! empty($data['auction_starts_at'])
+                        ? Carbon::parse($data['auction_starts_at'])->timezone($auctionTz)
+                        : Carbon::parse($explicitSession->starts_at)->timezone($auctionTz);
+                    $endsAt = ! empty($data['auction_ends_at'])
+                        ? Carbon::parse($data['auction_ends_at'])->timezone($auctionTz)
+                        : Carbon::parse($explicitSession->ends_at)->timezone($auctionTz);
                 } else {
                     $startsAt = ! empty($data['auction_starts_at'])
                         ? Carbon::parse($data['auction_starts_at'])->timezone($auctionTz)
@@ -383,41 +397,52 @@ class SellerProductService
                         $durationMinutes = max(1, (int) ($data['auction_duration_minutes'] ?? 15));
                         $endsAt = $startsAt->copy()->addMinutes($durationMinutes);
                     }
-
-                    if (! $endsAt->gt($startsAt)) {
-                        $endsAt = $startsAt->copy()->addMinutes(15);
-                    }
                 }
 
-                $startingPrice = (float) ($data['starting_price'] ?? $data['price']);
-                $auctionStatus = 'SCHEDULED';
-                if (enum_exists(\App\Enums\AuctionStatus::class) && is_subclass_of(\App\Enums\AuctionStatus::class, \BackedEnum::class)) {
-                    $statusCases = [];
-                    foreach (\App\Enums\AuctionStatus::cases() as $case) {
-                        $statusCases[strtoupper((string) $case->value)] = $case->value;
-                    }
-                    foreach (['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'SCHEDULED'] as $candidateStatus) {
-                        if (isset($statusCases[$candidateStatus])) {
-                            $auctionStatus = $statusCases[$candidateStatus];
-                            break;
-                        }
+                if (! $endsAt->gt($startsAt)) {
+                    $endsAt = $startsAt->copy()->addMinutes(15);
+                }
+
+                $session = $explicitSession ?? $this->resolveOrCreateAuctionSession(
+                    seller: $seller,
+                    startsAt: $startsAt,
+                    endsAt: $endsAt,
+                    defaultMinIncrement: max(1000.0, (float) ($data['min_bid_increment'] ?? 20000.0)),
+                    auctionTz: $auctionTz,
+                );
+
+                $rawStartingPrice = $data['starting_price'] ?? $data['price'] ?? 1000.0;
+                $startingPrice = max(1000.0, (float) $rawStartingPrice);
+
+                $rawMinIncrement = $data['min_bid_increment'] ?? 10000.0;
+                $minBidIncrement = is_numeric($rawMinIncrement) && (float) $rawMinIncrement > 0
+                    ? (float) $rawMinIncrement
+                    : 10000.0;
+
+                $reservePrice = null;
+                if (isset($data['reserve_price']) && is_numeric($data['reserve_price'])) {
+                    $candidateReserve = (float) $data['reserve_price'];
+                    if ($candidateReserve >= $startingPrice) {
+                        $reservePrice = $candidateReserve;
                     }
                 }
 
                 Auction::create([
                     'auction_code' => 'AUC-' . date('Y') . '-' . strtoupper(Str::random(8)),
-                    'session_id' => $sessionId,
-                    'seller_id' => $seller->id,
-                    'product_id' => $product->id,
+                    'session_id' => (int) $session->id,
+                    'seller_id' => (int) $seller->id,
+                    'product_id' => (int) $product->id,
                     'starting_price' => $startingPrice,
+                    'min_bid_increment' => $minBidIncrement,
+                    'reserve_price' => $reservePrice,
                     'current_highest_bid' => $startingPrice,
-                    'reserve_price' => isset($data['reserve_price']) ? (float) $data['reserve_price'] : null,
-                    'min_bid_increment' => (float) ($data['min_bid_increment'] ?? 10000.0),
-                    'buy_now_price' => isset($data['buy_now_price']) ? (float) $data['buy_now_price'] : null,
+                    'bid_count' => 0,
+                    'watch_count' => 0,
                     'auction_starts_at' => $startsAt,
                     'auction_ends_at' => $endsAt,
-                    'original_ends_at' => $endsAt,
-                    'status' => $auctionStatus,
+                    'extended_count' => 0,
+                    'closed_early_by_seller' => false,
+                    'status' => 'SCHEDULED',
                 ]);
             }
 
@@ -431,7 +456,7 @@ class SellerProductService
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
      */
-    public function updateOrResubmitListing(User $seller, Product $product, array $data, array $uploadedImages = []): Product
+    public function updateOrResubmitListing(User $seller, Product $product, array $data, array $uploadedImages = [], array $defectImages = []): Product
     {
         if ($product->seller_id !== $seller->id) {
             throw new RolePermissionDeniedException('Bạn không có quyền chỉnh sửa bài đăng này.');
@@ -460,7 +485,7 @@ class SellerProductService
             throw new InvalidStateTransitionException('Không thể chỉnh sửa sản phẩm trong phiên đấu giá trực tiếp đã có người đặt giá (BR-PR-05).');
         }
 
-        return DB::transaction(function () use ($seller, $product, $data, $uploadedImages, $productStatus) {
+        return DB::transaction(function () use ($seller, $product, $data, $uploadedImages, $defectImages, $productStatus) {
             // Update Core Fields
             if (isset($data['title'])) {
                 $product->title = trim($data['title']);
@@ -515,6 +540,13 @@ class SellerProductService
             // Save new images if provided
             if (! empty($uploadedImages) || ! empty($data['image_urls'])) {
                 $this->storeProductImages($product, $uploadedImages, $data['image_urls'] ?? []);
+            }
+
+            // Save new defect close-up photos if provided
+            $resolvedDefectFiles = $this->extractUploadedDefectImages($defectImages, $data);
+            $resolvedDefectUrls = $this->extractDefectImageUrls($data);
+            if ($resolvedDefectFiles !== [] || $resolvedDefectUrls !== []) {
+                $this->storeDefectImages($product, $resolvedDefectFiles, $resolvedDefectUrls);
             }
 
             // DEC-05: Resubmit flow if requested
@@ -621,6 +653,55 @@ class SellerProductService
     }
 
     /**
+     * Resolve an active/upcoming AuctionSession or create a valid default session when none exists.
+     */
+    protected function resolveOrCreateAuctionSession(
+        User $seller,
+        Carbon $startsAt,
+        Carbon $endsAt,
+        float $defaultMinIncrement,
+        string $auctionTz
+    ): AuctionSession {
+        $now = now($auctionTz);
+
+        $session = AuctionSession::query()
+            ->where('status', 'ACTIVE')
+            ->where('ends_at', '>', $now)
+            ->orderBy('starts_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($session !== null) {
+            return $session;
+        }
+
+        $fallbackSession = AuctionSession::query()
+            ->orderByRaw("CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END")
+            ->latest('id')
+            ->first();
+
+        if ($fallbackSession !== null) {
+            return $fallbackSession;
+        }
+
+        $sessionStartsAt = $startsAt->copy();
+        $minSessionEndsAt = $sessionStartsAt->copy()->addDays(7);
+        $sessionEndsAt = $endsAt->gt($minSessionEndsAt)
+            ? $endsAt->copy()
+            : $minSessionEndsAt;
+
+        return AuctionSession::create([
+            'session_code' => 'SES-' . $now->format('Ymd') . '-' . strtoupper(Str::random(6)),
+            'title' => 'Phiên đấu giá mặc định ' . $now->format('d/m/Y'),
+            'starts_at' => $sessionStartsAt,
+            'ends_at' => $sessionEndsAt,
+            'default_min_increment' => max(1000.0, $defaultMinIncrement),
+            'status' => 'ACTIVE',
+            'created_by' => $seller->id,
+        ]);
+    }
+
+    /**
      * Resolve brand_id from explicit brand_id or find/create a Brand by custom brand_name.
      *
      * @param  array<string, mixed>  $data
@@ -713,6 +794,111 @@ class SellerProductService
             if (! $hasPrimary && $index === 0) {
                 $hasPrimary = true;
             }
+        }
+    }
+
+    /**
+     * Collect uploaded defect close-up files from explicit parameter, validated data, or active HTTP request.
+     *
+     * @param  array<int, UploadedFile>  $explicitFiles
+     * @param  array<string, mixed>  $data
+     * @return array<int, UploadedFile>
+     */
+    protected function extractUploadedDefectImages(array $explicitFiles, array $data): array
+    {
+        $collected = [];
+        $seenIds = [];
+
+        $appendCandidate = static function (mixed $candidate) use (&$collected, &$seenIds): void {
+            if ($candidate instanceof UploadedFile) {
+                $objId = spl_object_id($candidate);
+                if (! isset($seenIds[$objId])) {
+                    $seenIds[$objId] = true;
+                    $collected[] = $candidate;
+                }
+            } elseif (is_array($candidate)) {
+                foreach ($candidate as $item) {
+                    if ($item instanceof UploadedFile) {
+                        $objId = spl_object_id($item);
+                        if (! isset($seenIds[$objId])) {
+                            $seenIds[$objId] = true;
+                            $collected[] = $item;
+                        }
+                    }
+                }
+            }
+        };
+
+        $appendCandidate($explicitFiles);
+        $appendCandidate($data['defect_images'] ?? null);
+        $appendCandidate($data['defect_photos'] ?? null);
+
+        if (function_exists('request') && request() !== null) {
+            $req = request();
+            $appendCandidate($req->file('defect_images'));
+            $appendCandidate($req->file('defect_photos'));
+            $appendCandidate($req->file('defect_image'));
+        }
+
+        return array_slice($collected, 0, 5);
+    }
+
+    /**
+     * Collect string defect image URLs from payload if provided.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<int, string>
+     */
+    protected function extractDefectImageUrls(array $data): array
+    {
+        $urls = [];
+        $raw = $data['defect_image_urls'] ?? [];
+        if (is_array($raw)) {
+            foreach ($raw as $url) {
+                if (is_string($url) && trim($url) !== '') {
+                    $urls[] = trim($url);
+                }
+            }
+        }
+
+        return array_slice(array_values(array_unique($urls)), 0, 5);
+    }
+
+    /**
+     * Store defect close-up photos onto public disk and persist as DEFECT_CLOSEUP records in product_images.
+     *
+     * @param  array<int, UploadedFile>  $defectFiles
+     * @param  array<int, string>  $defectUrls
+     */
+    protected function storeDefectImages(Product $product, array $defectFiles, array $defectUrls = []): void
+    {
+        $order = (int) $product->images()->max('sort_order');
+
+        foreach ($defectFiles as $file) {
+            if ($file instanceof UploadedFile) {
+                $path = $file->store("products/{$product->id}/defects", 'public');
+                $url = '/api/v1/media/' . ltrim($path, '/');
+
+                ProductImage::create([
+                    'product_id' => $product->id,
+                    'image_url' => $url,
+                    'image_type' => 'DEFECT_CLOSEUP',
+                    'is_primary' => false,
+                    'sort_order' => ++$order,
+                    'file_size_bytes' => (int) ($file->getSize() ?: 0),
+                ]);
+            }
+        }
+
+        foreach ($defectUrls as $url) {
+            ProductImage::create([
+                'product_id' => $product->id,
+                'image_url' => $url,
+                'image_type' => 'DEFECT_CLOSEUP',
+                'is_primary' => false,
+                'sort_order' => ++$order,
+                'file_size_bytes' => 1024,
+            ]);
         }
     }
 }
