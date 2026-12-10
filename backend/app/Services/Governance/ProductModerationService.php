@@ -4,6 +4,7 @@ namespace App\Services\Governance;
 
 use App\Enums\ProductStatus;
 use App\Exceptions\RolePermissionDeniedException;
+use App\Models\Auction;
 use App\Models\Notification;
 use App\Models\Product;
 use App\Models\ProductModerationLog;
@@ -66,15 +67,35 @@ class ProductModerationService
                 ipAddress: request()?->ip() ?? '127.0.0.1'
             );
 
+            $listingType = strtoupper((string) ($product->listing_type ?? 'FIXED_PRICE'));
+            $isAuction = $listingType === 'AUCTION';
+            $auction = $isAuction
+                ? Auction::query()->where('product_id', $product->id)->latest('id')->first()
+                : null;
+            $auctionId = $auction?->id;
+
+            $notificationData = [
+                'product_id' => $product->id,
+                'listing_type' => $listingType,
+            ];
+            if ($isAuction && $auctionId !== null) {
+                $notificationData['auction_id'] = $auctionId;
+            }
+
             // Notify Seller
             Notification::create([
                 'user_id' => $product->seller_id,
                 'type' => 'PRODUCT_APPROVED',
                 'title' => 'Bài đăng đã được duyệt',
-                'body' => "Sản phẩm '{$product->title}' của bạn đã được duyệt và đang hiển thị công khai trên ứng dụng.",
-                'target_type' => 'products',
-                'target_id' => $product->id,
-                'deep_link_route' => "/products/{$product->id}",
+                'body' => $isAuction
+                    ? "Phiên đấu giá '{$product->title}' của bạn đã được duyệt và đang diễn ra công khai trên ứng dụng."
+                    : "Sản phẩm '{$product->title}' của bạn đã được duyệt và đang hiển thị công khai trên ứng dụng.",
+                'target_type' => ($isAuction && $auctionId !== null) ? 'AUCTION' : 'products',
+                'target_id' => ($isAuction && $auctionId !== null) ? $auctionId : $product->id,
+                'deep_link_route' => ($isAuction && $auctionId !== null)
+                    ? "/auctions/{$auctionId}"
+                    : "/products/{$product->id}",
+                'data' => $notificationData,
                 'is_read' => false,
             ]);
 

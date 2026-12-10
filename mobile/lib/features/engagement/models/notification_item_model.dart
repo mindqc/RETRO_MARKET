@@ -35,9 +35,22 @@ class NotificationItemModel {
   factory NotificationItemModel.fromJson(Map<String, dynamic> json) {
     final payload = json['data'] is Map
         ? Map<String, dynamic>.from(json['data'] as Map)
-        : (json['payload'] is Map
-              ? Map<String, dynamic>.from(json['payload'] as Map)
-              : null);
+        : (json['meta'] is Map
+              ? Map<String, dynamic>.from(json['meta'] as Map)
+              : (json['payload'] is Map
+                    ? Map<String, dynamic>.from(json['payload'] as Map)
+                    : null));
+
+    final mergedPayload = <String, dynamic>{
+      if (payload != null) ...payload,
+      if (json['listing_type'] != null &&
+          !(payload?.containsKey('listing_type') ?? false))
+        'listing_type': json['listing_type'],
+      if (json['auction_id'] != null &&
+          !(payload?.containsKey('auction_id') ?? false))
+        'auction_id': json['auction_id'],
+    };
+    final effectivePayload = mergedPayload.isNotEmpty ? mergedPayload : null;
 
     final rawType = SafeJsonParser.toStringValue(
       json['type'] ??
@@ -66,7 +79,8 @@ class NotificationItemModel {
           payload?['deep_link'],
     );
 
-    final combinedSignal = '$rawCategoryHint|$rawType|${parsedTargetType ?? ''}';
+    final combinedSignal =
+        '$rawCategoryHint|$rawType|${parsedTargetType ?? ''}|${SafeJsonParser.toNullableString(effectivePayload?['listing_type'])?.toUpperCase() ?? ''}';
 
     // Normalize category into AUCTION, ORDER (includes shop review), SHOP_PROMO, SYSTEM (izithrift program)
     String cat = 'SYSTEM';
@@ -109,7 +123,7 @@ class NotificationItemModel {
       targetType: parsedTargetType,
       targetId: parsedTargetId,
       deepLinkRoute: parsedDeepLink,
-      data: payload,
+      data: effectivePayload,
       isRead: SafeJsonParser.toBool(
         json['is_read'],
         defaultValue: json['read_at'] != null,
@@ -126,6 +140,44 @@ class NotificationItemModel {
   bool get isShopPromoType => category == 'SHOP_PROMO';
   bool get isSystemType => category == 'SYSTEM';
   bool get isPlatformProgramType => category == 'SYSTEM';
+
+  String? get listingType {
+    final raw = SafeJsonParser.toNullableString(data?['listing_type'])?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw.toUpperCase() : null;
+  }
+
+  int? get auctionId {
+    final fromData = SafeJsonParser.toNullableInt(data?['auction_id']);
+    if (fromData != null && fromData > 0) return fromData;
+
+    final link = deepLinkRoute?.trim();
+    if (link != null && link.isNotEmpty) {
+      final match = RegExp(r'^/auctions/(\d+)').firstMatch(link);
+      if (match != null) {
+        final parsed = int.tryParse(match.group(1)!);
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    }
+
+    final normalizedTargetType = targetType?.trim().toUpperCase();
+    if ((normalizedTargetType == 'AUCTION' ||
+            normalizedTargetType == 'AUCTIONS' ||
+            normalizedTargetType == 'AUCTION_BID' ||
+            normalizedTargetType == 'AUCTION_RESULT' ||
+            normalizedTargetType == 'BID') &&
+        targetId != null &&
+        targetId! > 0) {
+      return targetId;
+    }
+
+    return null;
+  }
+
+  bool get isAuctionListing {
+    if (listingType == 'AUCTION') return true;
+    final aid = auctionId;
+    return aid != null && aid > 0;
+  }
 
   int? get orderId {
     final fromData = SafeJsonParser.toNullableInt(data?['order_id']);

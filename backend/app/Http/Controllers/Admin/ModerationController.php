@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\AuctionStatus;
 use App\Enums\ProductCondition;
 use App\Enums\ProductStatus;
 use App\Http\Controllers\Controller;
+use App\Models\Auction;
 use App\Models\AuditLog;
 use App\Models\Brand;
 use App\Models\Category;
@@ -394,49 +396,36 @@ class ModerationController extends Controller
             );
         }
 
-        if (method_exists($product, 'auction')) {
-            $auction = $product->auction()->first();
+        $activatedAuction = null;
+        if (strtoupper((string) $product->listing_type) === 'AUCTION') {
+            $auction = Auction::query()
+                ->where('product_id', $product->id)
+                ->latest('id')
+                ->first();
 
             if ($auction !== null) {
-                $statusEnumClass = $auction->status instanceof \BackedEnum
-                    ? $auction->status::class
-                    : (enum_exists(\App\Enums\AuctionStatus::class) ? \App\Enums\AuctionStatus::class : null);
-
-                $currentStatus = $auction->status instanceof \BackedEnum
-                    ? (string) $auction->status->value
-                    : (string) $auction->status;
-
-                if (in_array(strtoupper($currentStatus), ['PENDING_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'SCHEDULED'], true)) {
-                    $startsAt = $auction->starts_at ?? $auction->start_time ?? $auction->auction_starts_at ?? null;
-                    $isUpcoming = $startsAt !== null && now()->lt(Carbon::parse($startsAt));
-
-                    $preferredStatuses = $isUpcoming
-                        ? ['SCHEDULED', 'UPCOMING', 'LIVE', 'ACTIVE', 'OPEN']
-                        : ['LIVE', 'ACTIVE', 'OPEN', 'ONGOING', 'RUNNING', 'SCHEDULED'];
-
-                    $targetStatus = $isUpcoming ? 'SCHEDULED' : 'LIVE';
-
-                    if ($statusEnumClass !== null && is_subclass_of($statusEnumClass, \BackedEnum::class)) {
-                        $caseMap = [];
-                        foreach ($statusEnumClass::cases() as $case) {
-                            $caseMap[strtoupper((string) $case->value)] = $case;
-                        }
-
-                        foreach ($preferredStatuses as $candidate) {
-                            if (isset($caseMap[$candidate])) {
-                                $targetStatus = $caseMap[$candidate];
-                                break;
-                            }
-                        }
+                $durationMinutes = 15;
+                if ($auction->auction_starts_at && $auction->auction_ends_at) {
+                    $computedMinutes = (int) round(
+                        Carbon::parse($auction->auction_starts_at)
+                            ->diffInMinutes(Carbon::parse($auction->auction_ends_at), false)
+                    );
+                    if ($computedMinutes > 0) {
+                        $durationMinutes = $computedMinutes;
                     }
-
-                    $auction->status = $targetStatus;
-                    $auction->save();
                 }
+
+                $activatedAt = now(Auction::AUCTION_TIMEZONE);
+                $auction->status = AuctionStatus::LIVE;
+                $auction->auction_starts_at = $activatedAt;
+                $auction->auction_ends_at = $activatedAt->copy()->addMinutes($durationMinutes);
+                $auction->save();
+
+                $activatedAuction = $auction;
             }
         }
 
-        $this->clearMarketplaceCaches($product);
+        $this->clearMarketplaceCaches($product, $activatedAuction);
 
         $notificationMessage = "Sản phẩm {$product->title} đã được kiểm duyệt và đăng lên app.";
         $productsManageUrl = route('admin.products.index');
@@ -449,14 +438,19 @@ class ModerationController extends Controller
 
             if ($adminUsers->isNotEmpty()) {
                 $now = now('Asia/Ho_Chi_Minh');
+                $listingType = strtoupper((string) ($product->listing_type ?? 'FIXED_PRICE'));
                 $payloadData = [
                     'title' => 'Sản phẩm đã được kiểm duyệt',
                     'message' => $notificationMessage,
                     'body' => $notificationMessage,
                     'product_id' => $product->id,
                     'product_code' => $product->product_code,
+                    'listing_type' => $listingType,
                     'url' => $productsManageUrl,
                 ];
+                if ($listingType === 'AUCTION' && $activatedAuction !== null) {
+                    $payloadData['auction_id'] = $activatedAuction->id;
+                }
 
                 $notificationType = 'SYSTEM';
                 if (enum_exists(\App\Enums\NotificationType::class) && is_subclass_of(\App\Enums\NotificationType::class, \BackedEnum::class)) {
@@ -635,12 +629,14 @@ class ModerationController extends Controller
     /**
      * Invalidate marketplace feed, product listing, and auction caches immediately after moderation changes.
      */
-    protected function clearMarketplaceCaches(Product $product): void
+    protected function clearMarketplaceCaches(Product $product, ?Auction $auction = null): void
     {
         try {
             $cacheKeys = [
                 'home_feed',
                 'home:feed',
+                'home:auctions',
+                'home:live_auctions',
                 'api:home',
                 'api:v1:home',
                 'products:latest',
@@ -648,11 +644,17 @@ class ModerationController extends Controller
                 'products:list',
                 'catalog:taxonomy',
                 'auctions:live',
+                'auctions:list',
                 'auctions:hub',
                 'auctions:upcoming',
                 "product:{$product->id}",
                 "products:{$product->id}",
             ];
+
+            if ($auction !== null) {
+                $cacheKeys[] = "auction:{$auction->id}";
+                $cacheKeys[] = "auctions:{$auction->id}";
+            }
 
             foreach ($cacheKeys as $key) {
                 Cache::forget($key);

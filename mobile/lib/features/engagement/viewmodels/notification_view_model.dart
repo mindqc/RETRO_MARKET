@@ -287,6 +287,23 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     }
 
     final deepLink = notification.deepLinkRoute?.trim();
+    final isOrderDeepLink =
+        deepLink != null &&
+        (deepLink.startsWith('/orders/') ||
+            deepLink.startsWith('/seller/orders') ||
+            deepLink.startsWith('/buyer/orders') ||
+            deepLink.startsWith('/payment-qr'));
+
+    if (!notification.isOrderType && !isOrderDeepLink) {
+      final resolvedAuctionId = notification.auctionId;
+      if (resolvedAuctionId != null && resolvedAuctionId > 0) {
+        return AppRoutes.auctionRoomPath(resolvedAuctionId);
+      }
+      if (notification.listingType == 'AUCTION') {
+        return AppRoutes.auctions;
+      }
+    }
+
     if (deepLink != null && deepLink.startsWith('/')) {
       return deepLink;
     }

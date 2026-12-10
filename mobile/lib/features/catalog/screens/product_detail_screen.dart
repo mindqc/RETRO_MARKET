@@ -45,6 +45,7 @@ class ProductDetailScreen extends ConsumerStatefulWidget {
 
 class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   late PageController _imagePageController;
+  int? _redirectedAuctionId;
 
   @override
   void initState() {
@@ -61,6 +62,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   void didUpdateWidget(covariant ProductDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.productId != widget.productId) {
+      _redirectedAuctionId = null;
       if (_imagePageController.hasClients) {
         _imagePageController.jumpToPage(0);
       }
@@ -92,6 +94,33 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     final authVM = ref.watch(authViewModelProvider);
     final currentUserId = authVM.currentUser?.id;
     final state = viewModel.state;
+    final loadedProduct = state.data;
+    final bool matchesCurrentProduct =
+        loadedProduct != null && loadedProduct.id == widget.productId;
+    final int? redirectAuctionId =
+        (matchesCurrentProduct &&
+                loadedProduct.listingType.trim().toUpperCase() == 'AUCTION' &&
+                loadedProduct.auctionId != null &&
+                loadedProduct.auctionId! > 0)
+            ? loadedProduct.auctionId
+            : null;
+
+    if (redirectAuctionId != null) {
+      if (_redirectedAuctionId != redirectAuctionId) {
+        _redirectedAuctionId = redirectAuctionId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          context.pushReplacement(AppRoutes.auctionRoomPath(redirectAuctionId));
+        });
+      }
+
+      return const Scaffold(
+        backgroundColor: AppColors.canvasParchment,
+        body: Center(
+          child: CircularProgressIndicator(color: AppColors.ctaTerracotta),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,

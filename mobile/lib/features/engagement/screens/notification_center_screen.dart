@@ -155,6 +155,19 @@ class _NotificationCenterScreenState
     }
 
     if (!_isAuctionWonNotification(item)) {
+      if (!item.isOrderType) {
+        final auctionId = item.auctionId;
+        if (auctionId != null && auctionId > 0) {
+          unawaited(notifVm.markAsRead(item.id));
+          context.push(AppRoutes.auctionRoomPath(auctionId));
+          return;
+        }
+        if (item.listingType == 'AUCTION') {
+          unawaited(notifVm.markAsRead(item.id));
+          context.go(AppRoutes.auctions);
+          return;
+        }
+      }
       notifVm.handleNotificationTap(context, item);
       return;
     }

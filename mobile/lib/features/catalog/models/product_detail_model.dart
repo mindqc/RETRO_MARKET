@@ -222,6 +222,7 @@ class ProductDetailModel {
   final ProductCategoryBrief? category;
   final ProductBrandBrief? brand;
   final ProductActiveAuctionInfo? activeAuction;
+  final int? rawAuctionId;
   final bool isOwner;
   final bool isFavorited;
   final List<ProductSummaryModel> relatedProducts;
@@ -258,6 +259,7 @@ class ProductDetailModel {
     this.category,
     this.brand,
     this.activeAuction,
+    this.rawAuctionId,
     this.isOwner = false,
     this.isFavorited = false,
     this.relatedProducts = const [],
@@ -271,9 +273,19 @@ class ProductDetailModel {
 
   int? get sellerId => seller?.id ?? rawSellerId;
 
+  int? get auctionId {
+    if (activeAuction != null && activeAuction!.id > 0) {
+      return activeAuction!.id;
+    }
+    if (rawAuctionId != null && rawAuctionId! > 0) {
+      return rawAuctionId;
+    }
+    return null;
+  }
+
   bool get isAuction =>
       listingType.toUpperCase() == 'AUCTION' ||
-      (activeAuction != null && activeAuction!.id > 0);
+      (auctionId != null && auctionId! > 0);
 
   int get stockQuantity => availableQuantity;
 
@@ -445,9 +457,23 @@ class ProductDetailModel {
       brand: data['brand'] is Map<String, dynamic>
           ? ProductBrandBrief.fromJson(data['brand'] as Map<String, dynamic>)
           : null,
-      activeAuction: data['active_auction'] is Map<String, dynamic>
-          ? ProductActiveAuctionInfo.fromJson(data['active_auction'] as Map<String, dynamic>)
-          : null,
+      activeAuction: data['active_auction'] is Map
+          ? ProductActiveAuctionInfo.fromJson(
+              Map<String, dynamic>.from(data['active_auction'] as Map),
+            )
+          : (data['auction'] is Map
+                ? ProductActiveAuctionInfo.fromJson(
+                    Map<String, dynamic>.from(data['auction'] as Map),
+                  )
+                : null),
+      rawAuctionId: SafeJsonParser.toNullableInt(
+        data['auction_id'] ??
+            rawJson['auction_id'] ??
+            (data['active_auction'] is Map
+                ? (data['active_auction'] as Map)['id']
+                : null) ??
+            (data['auction'] is Map ? (data['auction'] as Map)['id'] : null),
+      ),
       isOwner: isOwnerValue,
       isFavorited: isFavoritedValue,
       relatedProducts: parsedRelated,
@@ -504,6 +530,7 @@ class ProductDetailModel {
       category: category,
       brand: brand,
       activeAuction: activeAuction,
+      rawAuctionId: rawAuctionId,
       isOwner: isOwner ?? this.isOwner,
       isFavorited: isFavorited ?? this.isFavorited,
       relatedProducts: relatedProducts,
