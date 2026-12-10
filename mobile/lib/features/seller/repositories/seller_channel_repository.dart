@@ -85,19 +85,24 @@ class SellerChannelRepository {
   ) async {
     final bytes = await file.readAsBytes();
     if (bytes.isEmpty) {
-      throw ApiException(
+      throw ApiException.fromResponse(
         statusCode: 422,
-        code: 'EMPTY_IMAGE',
-        message: '$humanLabel không hợp lệ hoặc bị trống. Vui lòng chọn lại ảnh khác.',
+        data: {
+          'error_code': 'EMPTY_IMAGE',
+          'message':
+              '$humanLabel không hợp lệ hoặc bị trống. Vui lòng chọn lại ảnh khác.',
+        },
       );
     }
     if (bytes.length > _maxSingleImageBytes) {
       final sizeMb = (bytes.length / (1024 * 1024)).toStringAsFixed(1);
-      throw ApiException(
+      throw ApiException.fromResponse(
         statusCode: 422,
-        code: 'IMAGE_TOO_LARGE',
-        message:
-            '$humanLabel có dung lượng ${sizeMb}MB vượt quá giới hạn 5MB. Vui lòng chọn ảnh nhẹ hơn.',
+        data: {
+          'error_code': 'IMAGE_TOO_LARGE',
+          'message':
+              '$humanLabel có dung lượng ${sizeMb}MB vượt quá giới hạn 5MB. Vui lòng chọn ảnh nhẹ hơn.',
+        },
       );
     }
 
