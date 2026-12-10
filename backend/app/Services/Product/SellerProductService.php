@@ -8,6 +8,7 @@ use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Models\Auction;
 use App\Models\AuctionSession;
+use App\Models\Brand;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductImage;
@@ -276,7 +277,13 @@ class SellerProductService
             $status = $isSubmit ? ProductStatus::PENDING_REVIEW : ProductStatus::DRAFT;
 
             $productCode = 'PRD-' . date('Y') . '-' . strtoupper(Str::random(6));
-            $slug = Str::slug($data['title']) . '-' . strtolower(Str::random(5));
+            $baseSlug = Str::slug((string) $data['title']);
+            if ($baseSlug === '') {
+                $baseSlug = 'san-pham';
+            }
+            $slug = $baseSlug . '-' . strtolower(Str::random(5));
+
+            $resolvedBrandId = $this->resolveBrandId($data);
 
             $labelImageUrl = is_string($data['label_image_url'] ?? null)
                 ? (trim($data['label_image_url']) ?: null)
@@ -290,7 +297,7 @@ class SellerProductService
                 'product_code' => $productCode,
                 'seller_id' => $seller->id,
                 'category_id' => $data['category_id'],
-                'brand_id' => $data['brand_id'] ?? null,
+                'brand_id' => $resolvedBrandId,
                 'title' => trim($data['title']),
                 'slug' => $slug,
                 'description' => trim($data['description'] ?? '') ?: 'Mô tả chi tiết sản phẩm vintage.',
@@ -446,8 +453,11 @@ class SellerProductService
             if (isset($data['category_id'])) {
                 $product->category_id = $data['category_id'];
             }
-            if (array_key_exists('brand_id', $data)) {
-                $product->brand_id = $data['brand_id'];
+            if (array_key_exists('brand_id', $data) || array_key_exists('brand_name', $data)) {
+                $resolvedBrandId = $this->resolveBrandId($data);
+                if ($resolvedBrandId !== null || array_key_exists('brand_id', $data)) {
+                    $product->brand_id = $resolvedBrandId;
+                }
             }
             if (isset($data['description'])) {
                 $product->description = $data['description'];
@@ -586,6 +596,56 @@ class SellerProductService
     }
 
     /**
+     * Resolve brand_id from explicit brand_id or find/create a Brand by custom brand_name.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function resolveBrandId(array $data): ?int
+    {
+        if (! empty($data['brand_id']) && is_numeric($data['brand_id']) && (int) $data['brand_id'] > 0) {
+            return (int) $data['brand_id'];
+        }
+
+        $rawBrandName = $data['brand_name'] ?? null;
+        if (! is_string($rawBrandName)) {
+            return null;
+        }
+
+        $cleanName = trim((string) preg_replace('/\s+/', ' ', $rawBrandName));
+        if ($cleanName === '') {
+            return null;
+        }
+
+        $existing = Brand::query()
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($cleanName, 'UTF-8')])
+            ->first();
+
+        if ($existing) {
+            return (int) $existing->id;
+        }
+
+        $baseSlug = Str::slug($cleanName);
+        if ($baseSlug === '') {
+            $baseSlug = 'brand';
+        }
+
+        $slug = $baseSlug;
+        $suffix = 1;
+        while (Brand::where('slug', $slug)->exists()) {
+            $slug = "{$baseSlug}-{$suffix}";
+            $suffix++;
+        }
+
+        $brand = Brand::create([
+            'name' => $cleanName,
+            'slug' => $slug,
+            'is_active' => true,
+        ]);
+
+        return (int) $brand->id;
+    }
+
+    /**
      * Helper to store product images into database and local storage disk.
      */
     protected function storeProductImages(Product $product, array $uploadedImages, array $imageUrls = []): void
@@ -605,7 +665,7 @@ class SellerProductService
                     'image_type' => 'GALLERY',
                     'is_primary' => (! $hasPrimary && $index === 0),
                     'sort_order' => ++$order,
-                    'file_size_bytes' => $file->getSize(),
+                    'file_size_bytes' => (int) ($file->getSize() ?: 0),
                 ]);
 
                 if (! $hasPrimary && $index === 0) {

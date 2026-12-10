@@ -8,6 +8,7 @@ class SellerProductFormPayload {
   final String? description;
   final int categoryId;
   final int? brandId;
+  final String? brandName;
   final String listingType; // FIXED_PRICE / AUCTION
   final double price;
   final int availableQuantity;
@@ -37,6 +38,7 @@ class SellerProductFormPayload {
     this.description,
     required this.categoryId,
     this.brandId,
+    this.brandName,
     this.listingType = 'FIXED_PRICE',
     required this.price,
     this.availableQuantity = 1,
@@ -78,6 +80,12 @@ class SellerProductFormPayload {
     }
     if (categoryId <= 0) {
       return 'Vui lòng chọn danh mục cho sản phẩm.';
+    }
+    final trimmedBrandName = brandName?.trim() ?? '';
+    final hasBrand =
+        (brandId != null && brandId! > 0) || trimmedBrandName.length >= 2;
+    if (!hasBrand) {
+      return 'Vui lòng chọn thương hiệu có sẵn hoặc nhập tên thương hiệu (ít nhất 2 ký tự).';
     }
     if (price <= 0) {
       return 'Giá bán sản phẩm phải lớn hơn 0 VNĐ.';
@@ -169,6 +177,8 @@ class SellerProductFormPayload {
     }
     if (brandId != null && brandId! > 0) {
       map['brand_id'] = brandId;
+    } else if (brandName != null && brandName!.trim().isNotEmpty) {
+      map['brand_name'] = brandName!.trim();
     }
     if (imageUrls.isNotEmpty) {
       map['image_urls'] = imageUrls;

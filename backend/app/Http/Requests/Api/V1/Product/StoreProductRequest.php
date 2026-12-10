@@ -32,6 +32,18 @@ class StoreProductRequest extends FormRequest
             $normalized['status'] = strtoupper(trim($this->input('status')));
         }
 
+        if ($this->has('brand_id')) {
+            $rawBrandId = $this->input('brand_id');
+            if ($rawBrandId === '' || $rawBrandId === null || (is_numeric($rawBrandId) && (int) $rawBrandId <= 0)) {
+                $normalized['brand_id'] = null;
+            }
+        }
+
+        if ($this->has('brand_name') && is_string($this->input('brand_name'))) {
+            $trimmedBrand = trim($this->input('brand_name'));
+            $normalized['brand_name'] = $trimmedBrand === '' ? null : $trimmedBrand;
+        }
+
         if ($normalized !== []) {
             $this->merge($normalized);
         }
@@ -59,7 +71,8 @@ class StoreProductRequest extends FormRequest
 
         return [
             'category_id' => ['required', 'integer', 'exists:categories,id'],
-            'brand_id' => ['nullable', 'integer', 'exists:brands,id'],
+            'brand_id' => ['required_without:brand_name', 'nullable', 'integer', 'exists:brands,id'],
+            'brand_name' => ['required_without:brand_id', 'nullable', 'string', 'min:2', 'max:100'],
             'title' => ['required', 'string', 'min:5', 'max:200'],
             'description' => ['nullable', 'string', 'max:5000'],
             'condition' => ['required', 'string', 'in:NEW_WITH_TAGS,LIKE_NEW,GOOD,FAIR,VINTAGE_WORN'],
@@ -103,6 +116,11 @@ class StoreProductRequest extends FormRequest
             'title.min' => 'Tiêu đề sản phẩm phải có ít nhất 5 ký tự.',
             'category_id.required' => 'Vui lòng chọn danh mục sản phẩm.',
             'category_id.exists' => 'Danh mục đã chọn không tồn tại.',
+            'brand_id.required_without' => 'Vui lòng chọn thương hiệu có sẵn hoặc nhập tên thương hiệu.',
+            'brand_id.exists' => 'Thương hiệu đã chọn không tồn tại.',
+            'brand_name.required_without' => 'Vui lòng chọn thương hiệu có sẵn hoặc nhập tên thương hiệu.',
+            'brand_name.min' => 'Tên thương hiệu phải có ít nhất 2 ký tự.',
+            'brand_name.max' => 'Tên thương hiệu không được vượt quá 100 ký tự.',
             'condition.required' => 'Vui lòng chọn tình trạng sản phẩm (BR-PR-03).',
             'condition.in' => 'Tình trạng sản phẩm không hợp lệ.',
             'defect_info.required' => 'Mô tả khuyết điểm là bắt buộc đối với đồ secondhand (BR-PR-03).',

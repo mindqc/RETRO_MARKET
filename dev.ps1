@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Khoi dong nhanh moi truong phat trien cuc bo cho Retro Market (izithrift):
-    Docker (PostgreSQL, Redis, Mailpit) + Laravel API (8000) + Flutter Web (3001).
+    Docker (PostgreSQL, Redis, Mailpit) + Laravel API & Admin (8000) + Flutter Web (3001) + ngrok.
 
 .DESCRIPTION
     Dat file nay tai thu muc goc du an RETRO_MARKET (cung cap voi backend/, mobile/, docker-compose.yml).
@@ -29,6 +29,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Cau hinh ngrok (uu tien port 3001 cho Flutter Web)
+$NgrokDomain = "subject-breath-undertow.ngrok-free.dev"
+$NgrokPort   = 3001
 
 # Xac dinh duong dan goc dua tren vi tri dat file dev.ps1
 $RootDir    = $PSScriptRoot
@@ -136,10 +140,27 @@ if (Test-PortInUse -Port 8000) {
     $LaravelCmd = "Set-Location -LiteralPath '$SafeBackendDir'; Write-Host '=== LARAVEL API (127.0.0.1:8000) ===' -ForegroundColor Green; php artisan serve --host=127.0.0.1 --port=8000"
     Start-Process powershell -ArgumentList "-NoExit", "-Command", $LaravelCmd
     Write-Ok "Da mo cua so Laravel API tren cong 8000."
-    Start-Sleep -Seconds 2
 }
 
-# 6. Khoi dong Flutter Web (cong 3001) trong cua so PowerShell rieng
+# 6. Doi cong 8000 san sang va tu dong mo Web Admin tren trinh duyet
+Write-Step "Dang kiem tra cong 8000 de mo Web Admin (http://127.0.0.1:8000/admin)..."
+$LaravelReady = $false
+for ($i = 0; $i -lt 15; $i++) {
+    if (Test-PortInUse -Port 8000) {
+        $LaravelReady = $true
+        break
+    }
+    Start-Sleep -Seconds 1
+}
+
+if ($LaravelReady) {
+    Start-Process "http://127.0.0.1:8000/admin"
+    Write-Ok "Da mo Web Admin tren trinh duyet: http://127.0.0.1:8000/admin"
+} else {
+    Write-Warn "Cong 8000 khoi dong cham hon du kien. Ban co the mo thu cong: http://127.0.0.1:8000/admin"
+}
+
+# 7. Khoi dong Flutter Web (cong 3001) trong cua so PowerShell rieng
 $FlutterModeLabel = if ($Release) { "Demo (Release)" } else { "Debug (Hot Reload / Hot Restart)" }
 Write-Step "Kiem tra Flutter Web (http://localhost:3001) - Che do: $FlutterModeLabel..."
 if (Test-PortInUse -Port 3001) {
@@ -157,11 +178,29 @@ if (Test-PortInUse -Port 3001) {
     Write-Ok "Da mo cua so Flutter Web tren cong 3001 (device: $TargetDevice, che do: $FlutterModeLabel)."
 }
 
+# 8. Tu dong bat ngrok trong cua so PowerShell rieng (neu da cai dat trong PATH)
+Write-Step "Kiem tra va khoi dong ngrok (https://$NgrokDomain -> cong $NgrokPort)..."
+$NgrokStarted = $false
+$NgrokCommand = Get-Command ngrok -ErrorAction SilentlyContinue
+if ($null -ne $NgrokCommand) {
+    $NgrokCmd = "Write-Host '=== NGROK TUNNEL (https://$NgrokDomain -> localhost:$NgrokPort) ===' -ForegroundColor Magenta; ngrok http --url=$NgrokDomain $NgrokPort"
+    Start-Process powershell -ArgumentList "-NoExit", "-Command", $NgrokCmd
+    $NgrokStarted = $true
+    Write-Ok "Da mo cua so ngrok cho cong $NgrokPort. Link cong khai: https://$NgrokDomain"
+} else {
+    Write-Warn "Khong tim thay lenh ngrok trong PATH. Bo qua buoc bat ngrok (hay cai ngrok neu muon chia se link cong khai)."
+}
+
 Write-Host "`n==================================================" -ForegroundColor Green
 Write-Host "  HOAN TAT KHOI DONG MOI TRUONG DEV!" -ForegroundColor Green
 Write-Host "  - Che do App  : $FlutterModeLabel" -ForegroundColor White
 Write-Host "  - Laravel API : http://127.0.0.1:8000/api/v1/home" -ForegroundColor White
 Write-Host "  - Admin Web   : http://127.0.0.1:8000/admin" -ForegroundColor White
 Write-Host "  - Flutter Web : http://localhost:3001" -ForegroundColor White
+if ($NgrokStarted) {
+    Write-Host "  - Ngrok URL   : https://$NgrokDomain (port $NgrokPort)" -ForegroundColor White
+} else {
+    Write-Host "  - Ngrok URL   : Chua cai dat ngrok trong PATH" -ForegroundColor Yellow
+}
 Write-Host "  - Mailpit     : http://localhost:8025" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor Green

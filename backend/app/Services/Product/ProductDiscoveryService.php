@@ -21,13 +21,19 @@ class ProductDiscoveryService
             ->where('available_quantity', '>', 0)
             ->with(['primaryImage', 'seller.profile', 'seller.sellerProfile', 'category', 'brand', 'activeAuction', 'latestAuction']);
 
-        // 1. Text Search (title, description, product_code) - ILIKE on PostgreSQL
-        if (! empty($filters['q'])) {
-            $kw = '%' . trim($filters['q']) . '%';
+        // 1. Text Search strictly in products.title, category.name, and brand.name (exclude description & defect_description)
+        $rawKeyword = trim((string) (
+            $filters['q']
+            ?? $filters['keyword']
+            ?? $filters['search']
+            ?? ''
+        ));
+        if ($rawKeyword !== '') {
+            $kw = '%' . $rawKeyword . '%';
             $query->where(function ($q) use ($kw) {
-                $q->where('title', 'ILIKE', $kw)
-                    ->orWhere('description', 'ILIKE', $kw)
-                    ->orWhere('product_code', 'ILIKE', $kw);
+                $q->where('products.title', 'ILIKE', $kw)
+                    ->orWhereHas('category', fn ($cq) => $cq->where('name', 'ILIKE', $kw))
+                    ->orWhereHas('brand', fn ($bq) => $bq->where('name', 'ILIKE', $kw));
             });
         }
 

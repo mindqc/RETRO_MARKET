@@ -24,6 +24,15 @@ class ProductController extends Controller
     {
         $perPage = (int) $request->query('per_page', 12);
         $filters = $request->validated();
+        $searchKeyword = trim((string) (
+            $request->input('q')
+            ?? $request->input('keyword')
+            ?? $request->input('search')
+            ?? ''
+        ));
+        if ($searchKeyword !== '') {
+            $filters['q'] = $searchKeyword;
+        }
         if ($request->filled('brand_id')) {
             $filters['brand_id'] = (int) $request->input('brand_id');
         }

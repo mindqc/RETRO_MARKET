@@ -1,7 +1,11 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/constants/api_endpoints.dart';
+import '../../../core/error/api_exception.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/network/dio_client.dart';
 import '../models/seller_dashboard_model.dart';
@@ -11,9 +15,106 @@ import '../models/seller_wallet_overview_model.dart';
 
 /// Unified Repository for Seller Channel operations (M-SL-01, M-SL-02, M-SL-03, M-SL-04, M-SL-08).
 class SellerChannelRepository {
+  static const int _maxSingleImageBytes = 5 * 1024 * 1024; // 5MB
+
   final DioClient dioClient;
 
   SellerChannelRepository({required this.dioClient});
+
+  ({String extension, DioMediaType contentType}) _detectImageType(
+    Uint8List bytes,
+    XFile file,
+  ) {
+    // Detect by magic bytes first (reliable on Flutter Web where XFile.name may lack extension)
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return (extension: 'png', contentType: DioMediaType('image', 'png'));
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return (extension: 'webp', contentType: DioMediaType('image', 'webp'));
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return (extension: 'jpg', contentType: DioMediaType('image', 'jpeg'));
+    }
+
+    final lowerMime = (file.mimeType ?? '').toLowerCase();
+    final lowerName = file.name.toLowerCase();
+    if (lowerMime.contains('png') || lowerName.endsWith('.png')) {
+      return (extension: 'png', contentType: DioMediaType('image', 'png'));
+    }
+    if (lowerMime.contains('webp') || lowerName.endsWith('.webp')) {
+      return (extension: 'webp', contentType: DioMediaType('image', 'webp'));
+    }
+    return (extension: 'jpg', contentType: DioMediaType('image', 'jpeg'));
+  }
+
+  String _sanitizeImageFilename(
+    String rawName,
+    String fallbackBaseName,
+    String extension,
+  ) {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) {
+      return '$fallbackBaseName.$extension';
+    }
+    final dotIndex = trimmed.lastIndexOf('.');
+    final base = (dotIndex > 0 ? trimmed.substring(0, dotIndex) : trimmed)
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final safeBase = base.isEmpty ? fallbackBaseName : base;
+    return '$safeBase.$extension';
+  }
+
+  Future<MultipartFile> _buildWebSafeImagePart(
+    XFile file,
+    String fallbackBaseName,
+    String humanLabel,
+  ) async {
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) {
+      throw ApiException(
+        statusCode: 422,
+        code: 'EMPTY_IMAGE',
+        message: '$humanLabel không hợp lệ hoặc bị trống. Vui lòng chọn lại ảnh khác.',
+      );
+    }
+    if (bytes.length > _maxSingleImageBytes) {
+      final sizeMb = (bytes.length / (1024 * 1024)).toStringAsFixed(1);
+      throw ApiException(
+        statusCode: 422,
+        code: 'IMAGE_TOO_LARGE',
+        message:
+            '$humanLabel có dung lượng ${sizeMb}MB vượt quá giới hạn 5MB. Vui lòng chọn ảnh nhẹ hơn.',
+      );
+    }
+
+    final detected = _detectImageType(bytes, file);
+    final filename = _sanitizeImageFilename(
+      file.name,
+      fallbackBaseName,
+      detected.extension,
+    );
+
+    // Always use MultipartFile.fromBytes so uploads work identically on Flutter Web & Mobile
+    return MultipartFile.fromBytes(
+      bytes,
+      filename: filename,
+      contentType: detected.contentType,
+    );
+  }
 
   Future<FormData> _buildProductFormData(
     SellerProductFormPayload payload,
@@ -38,48 +139,30 @@ class SellerChannelRepository {
 
     for (var i = 0; i < payload.imageFiles.length; i++) {
       final file = payload.imageFiles[i];
-      final filename = file.name.trim().isNotEmpty
-          ? file.name.trim()
-          : 'product_image_${i + 1}.jpg';
-      formData.files.add(
-        MapEntry(
-          'images[]',
-          MultipartFile.fromBytes(
-            await file.readAsBytes(),
-            filename: filename,
-          ),
-        ),
+      final part = await _buildWebSafeImagePart(
+        file,
+        'product_image_${i + 1}',
+        'Ảnh sản phẩm #${i + 1}',
       );
+      formData.files.add(MapEntry('images[]', part));
     }
 
     if (payload.labelImageFile != null) {
-      final labelFile = payload.labelImageFile!;
-      formData.files.add(
-        MapEntry(
-          'label_image',
-          MultipartFile.fromBytes(
-            await labelFile.readAsBytes(),
-            filename: labelFile.name.trim().isNotEmpty
-                ? labelFile.name.trim()
-                : 'label_image.jpg',
-          ),
-        ),
+      final part = await _buildWebSafeImagePart(
+        payload.labelImageFile!,
+        'label_image',
+        'Ảnh tem/mác sản phẩm',
       );
+      formData.files.add(MapEntry('label_image', part));
     }
 
     if (payload.verificationImageFile != null) {
-      final verifyFile = payload.verificationImageFile!;
-      formData.files.add(
-        MapEntry(
-          'verification_image',
-          MultipartFile.fromBytes(
-            await verifyFile.readAsBytes(),
-            filename: verifyFile.name.trim().isNotEmpty
-                ? verifyFile.name.trim()
-                : 'verification_image.jpg',
-          ),
-        ),
+      final part = await _buildWebSafeImagePart(
+        payload.verificationImageFile!,
+        'verification_image',
+        'Ảnh định danh sản phẩm',
       );
+      formData.files.add(MapEntry('verification_image', part));
     }
 
     return formData;

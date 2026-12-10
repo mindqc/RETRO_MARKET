@@ -97,7 +97,9 @@ class SellerProductController extends Controller
 
         return ApiResponse::created(
             new ProductDetailResource($product),
-            'Đăng bán sản phẩm thành công.'
+            $isSubmittingForReview
+                ? 'Đăng bán sản phẩm thành công.'
+                : 'Lưu bản nháp sản phẩm thành công.'
         );
     }
 
@@ -108,6 +110,9 @@ class SellerProductController extends Controller
     {
         $product = Product::with('images')->findOrFail($id);
         $validated = $request->validated();
+        if (! array_key_exists('brand_name', $validated) && $request->filled('brand_name')) {
+            $validated['brand_name'] = trim((string) $request->input('brand_name'));
+        }
         $imageFiles = $this->normalizeUploadedFiles($request->file('images', []));
         $labelImageFile = $request->file('label_image')
             ?? ($request->hasFile('label_image_url') ? $request->file('label_image_url') : null);

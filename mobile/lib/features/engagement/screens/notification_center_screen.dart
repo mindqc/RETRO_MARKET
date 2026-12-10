@@ -332,26 +332,29 @@ class _NotificationCenterScreenState
     final style = _resolveVisualStyle(item);
     final isAuctionWon = _isAuctionWonNotification(item);
 
+    final isRead = item.isRead;
+
     return Material(
-      color: item.isRead
-          ? AppColors.surfaceCard
-          : style.backgroundColor.withValues(alpha: 0.42),
+      color: isRead
+          ? AppColors.surfaceCard.withValues(alpha: 0.72)
+          : style.backgroundColor.withValues(alpha: 0.48),
       borderRadius: DesignTokens.borderRadiusLg,
       child: InkWell(
         key: Key('notification_tile_${item.id}'),
         borderRadius: DesignTokens.borderRadiusLg,
         onTap: () => _handleTileTap(context, item, notifVm),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: DesignTokens.borderRadiusLg,
             border: Border.all(
-              color: item.isRead
-                  ? AppColors.borderWarm
-                  : style.accentColor.withValues(alpha: 0.45),
-              width: item.isRead ? 1 : 1.3,
+              color: isRead
+                  ? AppColors.borderWarm.withValues(alpha: 0.75)
+                  : style.accentColor.withValues(alpha: 0.48),
+              width: isRead ? 1 : 1.35,
             ),
-            boxShadow: DesignTokens.cardElevation,
+            boxShadow: isRead ? null : DesignTokens.cardElevation,
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -361,13 +364,22 @@ class _NotificationCenterScreenState
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: style.backgroundColor,
+                  color: isRead
+                      ? style.backgroundColor.withValues(alpha: 0.55)
+                      : style.backgroundColor,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: style.accentColor.withValues(alpha: 0.30),
+                    color: style.accentColor
+                        .withValues(alpha: isRead ? 0.16 : 0.32),
                   ),
                 ),
-                child: Icon(style.icon, color: style.accentColor, size: 21),
+                child: Icon(
+                  style.icon,
+                  color: isRead
+                      ? style.accentColor.withValues(alpha: 0.58)
+                      : style.accentColor,
+                  size: 21,
+                ),
               ),
               const SizedBox(width: 12),
 
@@ -384,18 +396,24 @@ class _NotificationCenterScreenState
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: style.backgroundColor,
+                            color: isRead
+                                ? style.backgroundColor.withValues(alpha: 0.5)
+                                : style.backgroundColor,
                             borderRadius: DesignTokens.borderRadiusFull,
                             border: Border.all(
-                              color: style.accentColor.withValues(alpha: 0.25),
+                              color: style.accentColor
+                                  .withValues(alpha: isRead ? 0.15 : 0.28),
                             ),
                           ),
                           child: Text(
                             style.categoryLabel,
                             style: AppTypography.caption.copyWith(
                               fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: style.accentColor,
+                              fontWeight:
+                                  isRead ? FontWeight.w600 : FontWeight.w800,
+                              color: isRead
+                                  ? style.accentColor.withValues(alpha: 0.65)
+                                  : style.accentColor,
                             ),
                           ),
                         ),
@@ -403,11 +421,12 @@ class _NotificationCenterScreenState
                         Text(
                           item.formattedTime,
                           style: AppTypography.caption.copyWith(
-                            color: AppColors.textMuted,
+                            color: AppColors.textMuted
+                                .withValues(alpha: isRead ? 0.72 : 1.0),
                             fontSize: 11,
                           ),
                         ),
-                        if (!item.isRead) ...[
+                        if (!isRead) ...[
                           const SizedBox(width: 6),
                           Container(
                             width: 8,
@@ -427,9 +446,10 @@ class _NotificationCenterScreenState
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.labelStrong.copyWith(
                         fontSize: 14,
-                        fontWeight:
-                            item.isRead ? FontWeight.w600 : FontWeight.w800,
-                        color: AppColors.textCharcoal,
+                        fontWeight: isRead ? FontWeight.w500 : FontWeight.w800,
+                        color: isRead
+                            ? AppColors.textMuted
+                            : AppColors.textCharcoal,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -438,7 +458,9 @@ class _NotificationCenterScreenState
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.bodySmall.copyWith(
-                        color: AppColors.textMuted,
+                        color: isRead
+                            ? AppColors.textMuted.withValues(alpha: 0.78)
+                            : AppColors.textCharcoal.withValues(alpha: 0.82),
                         height: 1.4,
                       ),
                     ),

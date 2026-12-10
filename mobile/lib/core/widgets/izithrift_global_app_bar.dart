@@ -171,7 +171,7 @@ class IzithriftGlobalAppBar extends ConsumerWidget
             icon: Icons.notifications_none_rounded,
             activeIcon: Icons.notifications_rounded,
             tooltip: 'Thông báo',
-            badgeCount: unreadNotifications,
+            badgeCount: unreadNotifications > 0 ? unreadNotifications : 0,
             isActive: isNotificationsActive,
             onPressed: () async {
               if (isNotificationsActive) return;

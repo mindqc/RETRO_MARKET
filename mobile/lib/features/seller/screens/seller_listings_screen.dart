@@ -34,6 +34,8 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
   static const List<_StatusTabInfo> _tabs = [
     _StatusTabInfo('Tất cả', 'ALL'),
     _StatusTabInfo('Đang bán', 'ACTIVE'),
+    _StatusTabInfo('Chờ duyệt', 'PENDING_REVIEW'),
+    _StatusTabInfo('Bản nháp', 'DRAFT'),
     _StatusTabInfo('Đấu giá', 'AUCTION'),
     _StatusTabInfo('Tạm ẩn', 'HIDDEN'),
     _StatusTabInfo('Hết hàng', 'SOLD_OUT'),
@@ -42,6 +44,10 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
   String _normalizeInitialStatus(String? raw) {
     final upper = raw?.trim().toUpperCase() ?? '';
     if (upper == 'ALL' || upper.isEmpty) return 'ALL';
+    if (upper == 'DRAFT') return 'DRAFT';
+    if (upper == 'PENDING' || upper == 'PENDING_REVIEW') {
+      return 'PENDING_REVIEW';
+    }
     if (upper == 'SOLD' || upper == 'SOLD_OUT') return 'SOLD_OUT';
     if (upper == 'HIDDEN') return 'HIDDEN';
     if (upper == 'AUCTION') return 'AUCTION';

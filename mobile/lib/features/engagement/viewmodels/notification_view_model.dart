@@ -57,6 +57,8 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   final SecureTokenStorage tokenStorage;
 
   final List<NotificationItemModel> _notifications = [];
+  final Set<int> _pendingReadIds = {};
+  final Set<Future<void>> _inFlightReadRequests = {};
   int _unreadCount = 0;
   bool _isMarkingAllRead = false;
   bool _isDisposed = false;
@@ -108,24 +110,58 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     notifyListeners();
   }
 
+  Future<void> _waitForInFlightReads() async {
+    if (_inFlightReadRequests.isEmpty) return;
+    await Future.wait<void>(List<Future<void>>.of(_inFlightReadRequests));
+  }
+
+  void _applyFetchedNotifications(
+    List<NotificationItemModel> fetchedItems,
+    int serverUnreadCount,
+  ) {
+    var pendingAdjustment = 0;
+    final merged = fetchedItems.map((item) {
+      if (!item.isRead && _pendingReadIds.contains(item.id)) {
+        pendingAdjustment++;
+        return item.copyWith(isRead: true, readAt: DateTime.now());
+      }
+      if (item.isRead) {
+        _pendingReadIds.remove(item.id);
+      }
+      return item;
+    }).toList(growable: false);
+
+    final adjustedUnread = serverUnreadCount - pendingAdjustment;
+    _unreadCount = adjustedUnread > 0 ? adjustedUnread : 0;
+    _notifications
+      ..clear()
+      ..addAll(merged);
+    setSuccess(List.unmodifiable(_notifications));
+  }
+
   /// Silently fetches notifications to keep the global AppBar unread badge synchronized.
   Future<void> refreshUnreadCount() async {
     if (_isDisposed) return;
     if (!await _hasValidAuthToken()) {
+      final hadData = _unreadCount != 0 || _notifications.isNotEmpty;
       _unreadCount = 0;
       _notifications.clear();
+      _pendingReadIds.clear();
+      if (hadData) {
+        notifyListeners();
+      }
       return;
     }
+
+    await _waitForInFlightReads();
+    if (_isDisposed) return;
 
     try {
       final res = await repository.fetchNotifications(perPage: 20);
       if (_isDisposed) return;
       final items = res['items'] as List<NotificationItemModel>;
-      _unreadCount = res['unread_count'] as int? ?? 0;
-      _notifications
-        ..clear()
-        ..addAll(items);
-      setSuccess(List.unmodifiable(_notifications));
+      final serverUnread = res['unread_count'] as int? ?? 0;
+      _applyFetchedNotifications(items, serverUnread);
     } catch (_) {
       // Silently ignore background badge refresh errors
     }
@@ -137,6 +173,7 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     if (!await _hasValidAuthToken()) {
       _unreadCount = 0;
       _notifications.clear();
+      _pendingReadIds.clear();
       setSuccess(const []);
       return;
     }
@@ -144,16 +181,15 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     if (!refresh || _notifications.isEmpty) {
       setLoading();
     }
+    await _waitForInFlightReads();
+    if (_isDisposed) return;
+
     try {
       final res = await repository.fetchNotifications(perPage: 30);
       if (_isDisposed) return;
       final items = res['items'] as List<NotificationItemModel>;
-      _unreadCount = res['unread_count'] as int? ?? 0;
-
-      _notifications
-        ..clear()
-        ..addAll(items);
-      setSuccess(List.unmodifiable(_notifications));
+      final serverUnread = res['unread_count'] as int? ?? 0;
+      _applyFetchedNotifications(items, serverUnread);
     } catch (e) {
       if (_isDisposed) return;
       setError(e.toString());
@@ -161,27 +197,46 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   }
 
   /// Marks a single notification as read via POST /api/v1/notifications/{id}/read
-  /// and decrements the unread badge counter.
+  /// with immediate optimistic UI update and unread badge decrement.
   Future<void> markAsRead(int notificationId) async {
     final index = _notifications.indexWhere((n) => n.id == notificationId);
-    final wasUnread = index != -1 && !_notifications[index].isRead;
 
-    if (wasUnread) {
+    // If the notification is already read locally (or already being marked), do nothing
+    // and never decrement the badge count again.
+    if (index != -1 && _notifications[index].isRead) {
+      return;
+    }
+    if (_pendingReadIds.contains(notificationId)) {
+      return;
+    }
+
+    final wasUnreadInList = index != -1 && !_notifications[index].isRead;
+    _pendingReadIds.add(notificationId);
+
+    if (wasUnreadInList) {
       _notifications[index] = _notifications[index].copyWith(
         isRead: true,
         readAt: DateTime.now(),
       );
-      if (_unreadCount > 0) _unreadCount--;
-      notifyListeners();
+      if (_unreadCount > 0) {
+        _unreadCount = _unreadCount - 1;
+      }
+      setSuccess(List.unmodifiable(_notifications));
     }
 
-    if (wasUnread || index == -1) {
+    late final Future<void> requestFuture;
+    requestFuture = () async {
       try {
         await repository.markNotificationAsRead(notificationId);
+        _pendingReadIds.remove(notificationId);
       } catch (_) {
-        // Optimistic update; silently ignore network failure
+        // Keep optimistic UI state on transient network failure
+      } finally {
+        _inFlightReadRequests.remove(requestFuture);
       }
-    }
+    }();
+    _inFlightReadRequests.add(requestFuture);
+    await requestFuture;
   }
 
   /// Marks all notifications as read via POST /api/v1/notifications/read-all
@@ -191,6 +246,7 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     final now = DateTime.now();
     for (int i = 0; i < _notifications.length; i++) {
       if (!_notifications[i].isRead) {
+        _pendingReadIds.add(_notifications[i].id);
         _notifications[i] = _notifications[i].copyWith(
           isRead: true,
           readAt: now,
@@ -198,20 +254,28 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
       }
     }
     _unreadCount = 0;
-    notifyListeners();
+    setSuccess(List.unmodifiable(_notifications));
 
-    try {
-      await repository.markAllNotificationsAsRead();
-      return true;
-    } catch (_) {
-      // Optimistic update; keep UI responsive
-      return false;
-    } finally {
-      _isMarkingAllRead = false;
-      if (!_isDisposed) {
-        notifyListeners();
+    var succeeded = false;
+    late final Future<void> requestFuture;
+    requestFuture = () async {
+      try {
+        await repository.markAllNotificationsAsRead();
+        _pendingReadIds.clear();
+        succeeded = true;
+      } catch (_) {
+        // Optimistic update; keep UI responsive
+      } finally {
+        _inFlightReadRequests.remove(requestFuture);
+        _isMarkingAllRead = false;
+        if (!_isDisposed) {
+          notifyListeners();
+        }
       }
-    }
+    }();
+    _inFlightReadRequests.add(requestFuture);
+    await requestFuture;
+    return succeeded;
   }
 
   /// Resolves the target GoRouter path for a notification based on

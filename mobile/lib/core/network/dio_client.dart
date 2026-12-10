@@ -28,9 +28,9 @@ class DioClient {
                 connectTimeout: const Duration(seconds: 30),
                 receiveTimeout: const Duration(seconds: 30),
                 sendTimeout: const Duration(seconds: 30),
+                contentType: Headers.jsonContentType,
                 headers: {
                   'Accept': 'application/json',
-                  'Content-Type': 'application/json',
                   'X-App-Platform': 'flutter_mobile',
                   'X-App-Version': '1.0.0',
                 },
@@ -148,11 +148,20 @@ class DioClient {
     CancelToken? cancelToken,
     ProgressCallback? onSendProgress,
   }) {
+    final cleanedHeaders = <String, dynamic>{
+      ...?options?.headers,
+    }..removeWhere((key, _) => key.toLowerCase() == 'content-type');
+
     return dio.post<T>(
       path,
       data: formData,
       queryParameters: queryParameters,
-      options: (options ?? Options()).copyWith(contentType: 'multipart/form-data'),
+      options: (options ?? Options()).copyWith(
+        headers: cleanedHeaders,
+        contentType: Headers.multipartFormDataContentType,
+        sendTimeout: const Duration(seconds: 60),
+        receiveTimeout: const Duration(seconds: 60),
+      ),
       cancelToken: cancelToken,
       onSendProgress: onSendProgress,
     );
@@ -168,11 +177,20 @@ class DioClient {
     ProgressCallback? onSendProgress,
   }) {
     formData.fields.add(const MapEntry('_method', 'PUT'));
+    final cleanedHeaders = <String, dynamic>{
+      ...?options?.headers,
+    }..removeWhere((key, _) => key.toLowerCase() == 'content-type');
+
     return dio.post<T>(
       path,
       data: formData,
       queryParameters: queryParameters,
-      options: (options ?? Options()).copyWith(contentType: 'multipart/form-data'),
+      options: (options ?? Options()).copyWith(
+        headers: cleanedHeaders,
+        contentType: Headers.multipartFormDataContentType,
+        sendTimeout: const Duration(seconds: 60),
+        receiveTimeout: const Duration(seconds: 60),
+      ),
       cancelToken: cancelToken,
       onSendProgress: onSendProgress,
     );

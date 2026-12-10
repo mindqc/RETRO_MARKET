@@ -323,6 +323,7 @@ class SellerProductFormViewModel
       description: composedDescription,
       categoryId: categoryId,
       brandId: brandId,
+      brandName: brandName?.trim(),
       listingType: listingType,
       price: listingType == 'AUCTION' ? (startingPrice ?? price) : price,
       availableQuantity: listingType == 'AUCTION' ? 1 : quantity,

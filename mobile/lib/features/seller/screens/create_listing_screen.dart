@@ -16,6 +16,7 @@ import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../../../core/widgets/vn_location_picker_sheet.dart';
+import '../../catalog/models/brand_model.dart';
 import '../../catalog/models/category_model.dart';
 import '../../catalog/viewmodels/catalog_search_view_model.dart';
 import '../models/seller_product_item_model.dart';
@@ -37,6 +38,15 @@ class CreateListingScreen extends ConsumerStatefulWidget {
 
 class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _mediaSectionKey = GlobalKey();
+  final _titleFieldKey = GlobalKey();
+  final _categoryFieldKey = GlobalKey();
+  final _brandFieldKey = GlobalKey();
+  final _priceFieldKey = GlobalKey();
+  final _defectSectionKey = GlobalKey();
+  final _locationSectionKey = GlobalKey();
+  final _authenticitySectionKey = GlobalKey();
+  bool _hasAttemptedSubmit = false;
 
   late TextEditingController _titleController;
   late TextEditingController _descriptionController;
@@ -237,7 +247,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
   void _syncSharedFieldsToViewModel(SellerProductFormViewModel vm) {
     vm.title = _titleController.text.trim();
     vm.description = _descriptionController.text.trim();
-    vm.brandName = _brandController.text.trim();
+    _syncBrandFromText(vm, _brandController.text);
     vm.defectInfo = _defectController.text.trim();
     vm.setLocation(_composeLocationString());
     vm.setShippingNote(_defaultShippingCarrier);
@@ -273,7 +283,9 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     try {
       final picked = await ImagePicker().pickImage(
         source: source,
-        imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 80,
       );
       if (!mounted || picked == null) return;
       onPicked(picked);
@@ -286,6 +298,65 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           SnackBar(content: Text('Không thể $actionLabel: $e')),
         );
       }
+    }
+  }
+
+  List<BrandModel> _availableTaxonomyBrands() {
+    final taxonomy = ref.read(catalogSearchViewModelProvider).taxonomy;
+    return taxonomy?.brands ?? const <BrandModel>[];
+  }
+
+  void _syncBrandFromText(SellerProductFormViewModel vm, String rawText) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) {
+      vm.setBrand(null, null);
+      return;
+    }
+
+    final normalizedInput = VnLocationService.normalizeVietnamese(trimmed);
+    BrandModel? exactMatch;
+    for (final brand in _availableTaxonomyBrands()) {
+      if (VnLocationService.normalizeVietnamese(brand.name) ==
+          normalizedInput) {
+        exactMatch = brand;
+        break;
+      }
+    }
+
+    if (exactMatch != null) {
+      vm.setBrand(exactMatch.id, exactMatch.name);
+    } else {
+      vm.setBrand(null, trimmed);
+    }
+  }
+
+  Future<void> _openBrandPickerSheet(SellerProductFormViewModel vm) async {
+    FocusScope.of(context).unfocus();
+    final taxonomyVm = ref.read(catalogSearchViewModelProvider);
+    if ((taxonomyVm.taxonomy?.brands.isEmpty ?? true) &&
+        !taxonomyVm.isLoadingTaxonomy) {
+      await _loadTaxonomy();
+    }
+    if (!mounted) return;
+
+    final brands = _availableTaxonomyBrands();
+    final result = await showModalBottomSheet<({int? id, String name})>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => _BrandPickerBottomSheet(
+        brands: brands,
+        selectedBrandId: vm.brandId,
+        initialQuery: _brandController.text.trim(),
+      ),
+    );
+
+    if (result == null || !mounted) return;
+    _brandController.text = result.name;
+    vm.setBrand(result.id, result.name);
+    if (_hasAttemptedSubmit) {
+      _formKey.currentState?.validate();
     }
   }
 
@@ -993,6 +1064,9 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
             child: Form(
               key: _formKey,
+              autovalidateMode: _hasAttemptedSubmit
+                  ? AutovalidateMode.onUserInteraction
+                  : AutovalidateMode.disabled,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1001,7 +1075,10 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                   const SizedBox(height: 16),
 
                   // 2. Unified Media & Verification Card (4 clear sections)
-                  _buildMediaAndVerificationCard(vm),
+                  KeyedSubtree(
+                    key: _mediaSectionKey,
+                    child: _buildMediaAndVerificationCard(vm),
+                  ),
                   const SizedBox(height: 16),
 
                   // 3. Basic Information Card
@@ -1009,15 +1086,24 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                   const SizedBox(height: 16),
 
                   // 4. Condition & Defect Info
-                  _buildConditionAndDefectSection(vm),
+                  KeyedSubtree(
+                    key: _defectSectionKey,
+                    child: _buildConditionAndDefectSection(vm),
+                  ),
                   const SizedBox(height: 16),
 
                   // 5. Location & Shipping Options
-                  _buildLocationAndShippingSection(vm),
+                  KeyedSubtree(
+                    key: _locationSectionKey,
+                    child: _buildLocationAndShippingSection(vm),
+                  ),
                   const SizedBox(height: 16),
 
                   // 6. Mandatory Authenticity Commitment Checkbox
-                  _buildAuthenticityCommitmentSection(vm),
+                  KeyedSubtree(
+                    key: _authenticitySectionKey,
+                    child: _buildAuthenticityCommitmentSection(vm),
+                  ),
                 ],
               ),
             ),
@@ -1800,20 +1886,23 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           const SizedBox(height: 14),
 
           // Title
-          _buildLabeledField(
-            label: 'Tên sản phẩm *',
-            child: TextFormField(
-              controller: _titleController,
-              decoration: _editorialInputDecoration(
-                hintText: 'VD: Áo khoác da Bomber Vintage thập niên 90s',
+          KeyedSubtree(
+            key: _titleFieldKey,
+            child: _buildLabeledField(
+              label: 'Tên sản phẩm *',
+              child: TextFormField(
+                controller: _titleController,
+                decoration: _editorialInputDecoration(
+                  hintText: 'VD: Áo khoác da Bomber Vintage thập niên 90s',
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().length < 5) {
+                    return 'Tên sản phẩm phải có ít nhất 5 ký tự';
+                  }
+                  return null;
+                },
+                onChanged: (v) => vm.title = v.trim(),
               ),
-              validator: (v) {
-                if (v == null || v.trim().length < 5) {
-                  return 'Tên sản phẩm phải có ít nhất 5 ký tự';
-                }
-                return null;
-              },
-              onChanged: (v) => vm.title = v.trim(),
             ),
           ),
           const SizedBox(height: 14),
@@ -1834,9 +1923,11 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           const SizedBox(height: 12),
 
           // Category Dropdown — active categories from taxonomy API with offline demo fallback.
-          _buildLabeledField(
-            label: 'Danh mục *',
-            child: Builder(
+          KeyedSubtree(
+            key: _categoryFieldKey,
+            child: _buildLabeledField(
+              label: 'Danh mục *',
+              child: Builder(
               builder: (context) {
                 final taxonomyVm = ref.watch(catalogSearchViewModelProvider);
                 final taxonomy = taxonomyVm.taxonomy;
@@ -1908,24 +1999,107 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                   },
                 );
               },
+              ),
             ),
           ),
           const SizedBox(height: 14),
 
-          // Brand (Optional)
-          _buildLabeledField(
-            label: 'Thương hiệu',
-            child: TextFormField(
-              controller: _brandController,
-              decoration: _editorialInputDecoration(
-                hintText: 'VD: Levi\'s, Burberry, Harley Davidson...',
+          // Brand (Mandatory — select existing from taxonomy or type custom name)
+          KeyedSubtree(
+            key: _brandFieldKey,
+            child: _buildLabeledField(
+              label: 'Thương hiệu *',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    controller: _brandController,
+                    decoration: _editorialInputDecoration(
+                      hintText:
+                          'Chọn thương hiệu có sẵn hoặc tự nhập tên thương hiệu...',
+                      prefixIcon: const Icon(Icons.verified_outlined, size: 20),
+                      suffixIcon: TextButton.icon(
+                        onPressed: () => _openBrandPickerSheet(vm),
+                        icon: const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'Chọn',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: activeColor,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                      ),
+                    ),
+                    validator: (v) {
+                      final trimmed = v?.trim() ?? '';
+                      if (trimmed.isEmpty) {
+                        return 'Vui lòng chọn thương hiệu có sẵn hoặc nhập tên thương hiệu';
+                      }
+                      if (trimmed.length < 2) {
+                        return 'Tên thương hiệu phải có ít nhất 2 ký tự';
+                      }
+                      return null;
+                    },
+                    onChanged: (v) => _syncBrandFromText(vm, v),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Vui lòng chọn đúng thương hiệu có sẵn hoặc nhập chính xác tên thương hiệu để sản phẩm được phân loại chuẩn và tăng độ tin cậy với người mua.',
+                    style: AppTypography.caption.copyWith(
+                      fontSize: 11.5,
+                      color: _textSecondary,
+                      height: 1.38,
+                    ),
+                  ),
+                  if (_brandController.text.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          vm.brandId != null
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.add_circle_outline_rounded,
+                          size: 14,
+                          color: vm.brandId != null
+                              ? AppColors.pineDeep
+                              : const Color(0xFF9A6700),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            vm.brandId != null
+                                ? 'Đã khớp thương hiệu có sẵn trên izithrift'
+                                : 'Thương hiệu mới — hệ thống sẽ tự động lưu khi đăng bài',
+                            style: AppTypography.caption.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: vm.brandId != null
+                                  ? AppColors.pineDeep
+                                  : const Color(0xFF9A6700),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
-              onChanged: (v) => vm.brandName = v.trim(),
             ),
           ),
           const SizedBox(height: 14),
 
           // Pricing and Quantity based on Listing Type
+          KeyedSubtree(
+            key: _priceFieldKey,
+            child: const SizedBox.shrink(),
+          ),
           if (!isAuction) ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -3018,11 +3192,13 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                     height: 48,
                     child: ElevatedButton(
                       key: const Key('btn_submit_for_review'),
-                      onPressed: canSubmitForReview
-                          ? () => _submitForm(vm, submitForReview: true)
-                          : null,
+                      onPressed: vm.isSubmitting
+                          ? null
+                          : () => _submitForm(vm, submitForReview: true),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: activeColor,
+                        backgroundColor: canSubmitForReview
+                            ? activeColor
+                            : activeColor.withValues(alpha: 0.78),
                         foregroundColor: Colors.white,
                         disabledBackgroundColor: _cardBorder,
                         disabledForegroundColor: const Color(0xFF94A3B8),
@@ -3058,13 +3234,147 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     );
   }
 
+  void _scrollToSection(GlobalKey targetKey) {
+    final targetContext = targetKey.currentContext;
+    if (targetContext == null) return;
+    Scrollable.ensureVisible(
+      targetContext,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+      alignment: 0.14,
+    );
+  }
+
+  void _showValidationSnackBar(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.priceCrimson,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          content: Text(message),
+        ),
+      );
+  }
+
+  ({String message, GlobalKey targetKey})? _findFirstValidationError(
+    SellerProductFormViewModel vm, {
+    required bool submitForReview,
+  }) {
+    if (submitForReview) {
+      if (vm.imageFiles.isEmpty && vm.imageUrls.isEmpty) {
+        return (
+          message:
+              'Vui lòng tải lên ít nhất 1 ảnh sản phẩm trước khi gửi phê duyệt.',
+          targetKey: _mediaSectionKey,
+        );
+      }
+      if (!vm.hasLabelImage) {
+        return (
+          message:
+              'Vui lòng tải lên ảnh tem, mác hoặc chi tiết nhận diện sản phẩm.',
+          targetKey: _mediaSectionKey,
+        );
+      }
+      if (!vm.hasVerificationImage) {
+        return (
+          message:
+              'Vui lòng tải lên ảnh định danh đặt cạnh giấy viết tay tên shop và ngày đăng.',
+          targetKey: _mediaSectionKey,
+        );
+      }
+    }
+
+    if (vm.title.trim().length < 5) {
+      return (
+        message: 'Tên sản phẩm phải có ít nhất 5 ký tự.',
+        targetKey: _titleFieldKey,
+      );
+    }
+
+    if (vm.categoryId <= 0) {
+      return (
+        message: 'Vui lòng chọn danh mục sản phẩm.',
+        targetKey: _categoryFieldKey,
+      );
+    }
+
+    final trimmedBrand = _brandController.text.trim();
+    if ((vm.brandId == null || vm.brandId! <= 0) && trimmedBrand.length < 2) {
+      return (
+        message:
+            'Vui lòng chọn thương hiệu có sẵn hoặc nhập tên thương hiệu (ít nhất 2 ký tự).',
+        targetKey: _brandFieldKey,
+      );
+    }
+
+    if (vm.listingType == 'AUCTION') {
+      if (vm.startingPrice == null || vm.startingPrice! <= 0) {
+        return (
+          message: 'Vui lòng nhập giá khởi điểm hợp lệ (> 0 VNĐ).',
+          targetKey: _priceFieldKey,
+        );
+      }
+      if (vm.minBidIncrement == null || vm.minBidIncrement! <= 0) {
+        return (
+          message: 'Vui lòng nhập bước giá tối thiểu hợp lệ (> 0 VNĐ).',
+          targetKey: _priceFieldKey,
+        );
+      }
+    } else {
+      if (vm.price <= 0) {
+        return (
+          message: 'Vui lòng nhập giá bán sản phẩm lớn hơn 0 VNĐ.',
+          targetKey: _priceFieldKey,
+        );
+      }
+      if (vm.quantity < 1) {
+        return (
+          message: 'Số lượng sản phẩm phải lớn hơn hoặc bằng 1.',
+          targetKey: _priceFieldKey,
+        );
+      }
+    }
+
+    if (vm.defectInfo.trim().length < 5) {
+      return (
+        message: 'Mô tả khuyết điểm là bắt buộc và phải có ít nhất 5 ký tự.',
+        targetKey: _defectSectionKey,
+      );
+    }
+
+    if ((_selectedProvince == null || _selectedProvince!.trim().isEmpty) ||
+        (_selectedWard == null || _selectedWard!.trim().isEmpty) ||
+        _streetAddressController.text.trim().isEmpty) {
+      return (
+        message:
+            'Vui lòng chọn đầy đủ Tỉnh/Thành phố, Phường/Xã và nhập địa chỉ chi tiết.',
+        targetKey: _locationSectionKey,
+      );
+    }
+
+    if (submitForReview && !vm.authenticityCommitted) {
+      return (
+        message: 'Vui lòng tích cam kết hàng thật trước khi gửi phê duyệt.',
+        targetKey: _authenticitySectionKey,
+      );
+    }
+
+    return null;
+  }
+
   Future<void> _submitForm(
     SellerProductFormViewModel vm, {
     required bool submitForReview,
   }) async {
+    if (!_hasAttemptedSubmit) {
+      setState(() => _hasAttemptedSubmit = true);
+    }
+
     vm.title = _titleController.text.trim();
     vm.description = _descriptionController.text.trim();
-    vm.brandName = _brandController.text.trim();
+    _syncBrandFromText(vm, _brandController.text);
     vm.defectInfo = _defectController.text.trim();
     vm.setLocation(_composeLocationString());
     vm.setShippingNote(_defaultShippingCarrier);
@@ -3085,67 +3395,26 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       vm.quantity = int.tryParse(_quantityController.text.trim()) ?? 1;
     }
 
-    if (submitForReview) {
-      if (!_formKey.currentState!.validate()) {
-        return;
-      }
-      if (vm.imageFiles.isEmpty && vm.imageUrls.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.priceCrimson,
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              'Vui lòng tải lên ít nhất 1 ảnh sản phẩm trước khi gửi phê duyệt.',
-            ),
-          ),
-        );
-        return;
-      }
-      if (!vm.hasLabelImage) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.priceCrimson,
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              'Vui lòng tải lên ảnh tem, mác hoặc chi tiết nhận diện sản phẩm.',
-            ),
-          ),
-        );
-        return;
-      }
-      if (!vm.hasVerificationImage) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.priceCrimson,
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              'Vui lòng tải lên ảnh định danh đặt cạnh giấy viết tay tên shop + ngày đăng.',
-            ),
-          ),
-        );
-        return;
-      }
-      if (!vm.authenticityCommitted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppColors.priceCrimson,
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              'Vui lòng tích cam kết hàng thật trước khi gửi đăng bán.',
-            ),
-          ),
-        );
-        return;
-      }
-    } else {
-      if (vm.title.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Vui lòng nhập tên sản phẩm trước khi lưu nháp.'),
-          ),
-        );
-        return;
-      }
+    // Always run Form validation for BOTH "Lưu bản nháp" and "Gửi phê duyệt ngay"
+    // so inline errors update/clear consistently.
+    final formValid = _formKey.currentState?.validate() ?? false;
+    final firstError = _findFirstValidationError(
+      vm,
+      submitForReview: submitForReview,
+    );
+
+    if (firstError != null) {
+      _scrollToSection(firstError.targetKey);
+      _showValidationSnackBar(firstError.message);
+      return;
+    }
+
+    if (!formValid) {
+      _scrollToSection(_titleFieldKey);
+      _showValidationSnackBar(
+        'Vui lòng kiểm tra lại các trường đang báo đỏ trên biểu mẫu.',
+      );
+      return;
     }
 
     final res = await vm.submit(submitForReview: submitForReview);
@@ -3155,9 +3424,15 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
       if (submitForReview) {
         await _showPendingModerationDialog(res);
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Đã lưu bản nháp "${res.title}".')),
-        );
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.pineDeep,
+              behavior: SnackBarBehavior.floating,
+              content: Text('Đã lưu bản nháp "${res.title}".'),
+            ),
+          );
         context.pushReplacement(AppRoutes.sellerListingsPath('DRAFT'));
       }
     } else {
@@ -3283,4 +3558,331 @@ class _OrderedPhotoEntry {
   });
 
   bool get isLocal => file != null;
+}
+
+class _BrandPickerBottomSheet extends StatefulWidget {
+  final List<BrandModel> brands;
+  final int? selectedBrandId;
+  final String initialQuery;
+
+  const _BrandPickerBottomSheet({
+    required this.brands,
+    this.selectedBrandId,
+    this.initialQuery = '',
+  });
+
+  @override
+  State<_BrandPickerBottomSheet> createState() =>
+      _BrandPickerBottomSheetState();
+}
+
+class _BrandPickerBottomSheetState extends State<_BrandPickerBottomSheet> {
+  late final TextEditingController _searchController;
+  late List<BrandModel> _filtered;
+  String _rawQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _rawQuery = widget.initialQuery.trim();
+    _searchController = TextEditingController(text: _rawQuery);
+    _filtered = _filterBrands(_rawQuery);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<BrandModel> _filterBrands(String query) {
+    final normalized = VnLocationService.normalizeVietnamese(query);
+    if (normalized.isEmpty) return widget.brands;
+    return widget.brands.where((brand) {
+      final key = VnLocationService.normalizeVietnamese(brand.name);
+      return VnLocationService.matchesNormalizedQuery(key, normalized);
+    }).toList(growable: false);
+  }
+
+  bool get _hasExactMatch {
+    final normalized = VnLocationService.normalizeVietnamese(_rawQuery);
+    if (normalized.isEmpty) return false;
+    return widget.brands.any(
+      (b) => VnLocationService.normalizeVietnamese(b.name) == normalized,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaQuery = MediaQuery.of(context);
+    final trimmedQuery = _rawQuery.trim();
+    final canUseCustomBrand = trimmedQuery.length >= 2 && !_hasExactMatch;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: mediaQuery.viewInsets.bottom),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: mediaQuery.size.height * 0.8),
+        decoration: const BoxDecoration(
+          color: AppColors.surfaceCard,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.borderWarm,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Chọn hoặc nhập Thương hiệu',
+                          style: AppTypography.headingSmall.copyWith(
+                            fontSize: 16.5,
+                            color: AppColors.textCharcoal,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Chọn thương hiệu có sẵn hoặc gõ tên thương hiệu mới',
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Đóng',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: TextField(
+                controller: _searchController,
+                textInputAction: TextInputAction.search,
+                onChanged: (value) {
+                  setState(() {
+                    _rawQuery = value;
+                    _filtered = _filterBrands(value);
+                  });
+                },
+                decoration: InputDecoration(
+                  hintText: 'Tìm thương hiệu (vd: Casio, Levi\'s, Coach...)',
+                  hintStyle: const TextStyle(
+                    fontSize: 14,
+                    color: AppColors.textMuted,
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: AppColors.textMuted,
+                  ),
+                  suffixIcon: _rawQuery.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'Xóa',
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() {
+                              _rawQuery = '';
+                              _filtered = widget.brands;
+                            });
+                          },
+                          icon: const Icon(
+                            Icons.cancel_rounded,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: AppColors.surfaceWarm,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: AppColors.borderWarm),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: AppColors.borderWarm),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(
+                      color: AppColors.pineDeep,
+                      width: 1.4,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (canUseCustomBrand)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Material(
+                  color: AppColors.creamBadgeBg,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => Navigator.of(context).pop(
+                      (id: null, name: trimmedQuery),
+                    ),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.creamBadgeBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.add_circle_outline_rounded,
+                            size: 18,
+                            color: AppColors.pineDeep,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Dùng tên thương hiệu mới: "$trimmedQuery"',
+                              style: AppTypography.bodySmall.copyWith(
+                                color: AppColors.pineDeep,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: AppColors.pineDeep,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            const Divider(height: 1, color: AppColors.borderWarm),
+            Flexible(
+              child: _filtered.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 28,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.storefront_outlined,
+                            size: 34,
+                            color: AppColors.textMuted,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Chưa có thương hiệu này trong danh sách gợi ý',
+                            textAlign: TextAlign.center,
+                            style: AppTypography.bodyMedium.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textCharcoal,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            trimmedQuery.length >= 2
+                                ? 'Bấm nút phía trên để dùng tên "$trimmedQuery" làm thương hiệu mới.'
+                                : 'Nhập ít nhất 2 ký tự để thêm thương hiệu mới.',
+                            textAlign: TextAlign.center,
+                            style: AppTypography.caption.copyWith(
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      itemCount: _filtered.length,
+                      separatorBuilder: (_, __) => const Divider(
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                        color: AppColors.borderWarm,
+                      ),
+                      itemBuilder: (context, index) {
+                        final brand = _filtered[index];
+                        final isSelected = widget.selectedBrandId == brand.id;
+                        return InkWell(
+                          onTap: () => Navigator.of(context).pop(
+                            (id: brand.id, name: brand.name),
+                          ),
+                          child: Container(
+                            color: isSelected
+                                ? AppColors.pineDeep.withValues(alpha: 0.08)
+                                : null,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    brand.name,
+                                    style: AppTypography.bodyMedium.copyWith(
+                                      color: isSelected
+                                          ? AppColors.pineDeep
+                                          : AppColors.textCharcoal,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                if (isSelected)
+                                  const Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 20,
+                                    color: AppColors.pineDeep,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            SizedBox(height: mediaQuery.padding.bottom > 0 ? 8 : 12),
+          ],
+        ),
+      ),
+    );
+  }
 }
