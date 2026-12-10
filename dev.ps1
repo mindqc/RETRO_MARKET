@@ -178,17 +178,28 @@ if (Test-PortInUse -Port 3001) {
     Write-Ok "Da mo cua so Flutter Web tren cong 3001 (device: $TargetDevice, che do: $FlutterModeLabel)."
 }
 
-# 8. Tu dong bat ngrok trong cua so PowerShell rieng (neu da cai dat trong PATH)
+# 8. Tu dong bat ngrok trong cua so PowerShell rieng (uu tien ngrok.exe o thu muc goc, sau do moi tim trong PATH)
 Write-Step "Kiem tra va khoi dong ngrok (https://$NgrokDomain -> cong $NgrokPort)..."
 $NgrokStarted = $false
-$NgrokCommand = Get-Command ngrok -ErrorAction SilentlyContinue
-if ($null -ne $NgrokCommand) {
-    $NgrokCmd = "Write-Host '=== NGROK TUNNEL (https://$NgrokDomain -> localhost:$NgrokPort) ===' -ForegroundColor Magenta; ngrok http --url=$NgrokDomain $NgrokPort"
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", $NgrokCmd
+$LocalNgrok = Join-Path $PSScriptRoot "ngrok.exe"
+
+if (Test-Path $LocalNgrok) {
+    $NgrokScript = "Write-Host '=== NGROK TUNNEL (https://$NgrokDomain -> localhost:$NgrokPort) ===' -ForegroundColor Magenta; & `"$LocalNgrok`" http --url=$NgrokDomain $NgrokPort"
+    $EncodedNgrokCmd = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($NgrokScript))
+    Start-Process powershell -ArgumentList "-NoExit", "-EncodedCommand", $EncodedNgrokCmd
     $NgrokStarted = $true
-    Write-Ok "Da mo cua so ngrok cho cong $NgrokPort. Link cong khai: https://$NgrokDomain"
+    Write-Ok "Da mo cua so ngrok tu thu muc goc cho cong $NgrokPort. Link cong khai: https://$NgrokDomain"
 } else {
-    Write-Warn "Khong tim thay lenh ngrok trong PATH. Bo qua buoc bat ngrok (hay cai ngrok neu muon chia se link cong khai)."
+    $NgrokCommand = Get-Command ngrok -ErrorAction SilentlyContinue
+    if ($null -ne $NgrokCommand) {
+        $NgrokScript = "Write-Host '=== NGROK TUNNEL (https://$NgrokDomain -> localhost:$NgrokPort) ===' -ForegroundColor Magenta; ngrok http --url=$NgrokDomain $NgrokPort"
+        $EncodedNgrokCmd = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($NgrokScript))
+        Start-Process powershell -ArgumentList "-NoExit", "-EncodedCommand", $EncodedNgrokCmd
+        $NgrokStarted = $true
+        Write-Ok "Da mo cua so ngrok tu PATH cho cong $NgrokPort. Link cong khai: https://$NgrokDomain"
+    } else {
+        Write-Warn "Khong tim thay ngrok.exe tai thu muc goc va khong co lenh ngrok trong PATH. Bo qua buoc bat ngrok."
+    }
 }
 
 Write-Host "`n==================================================" -ForegroundColor Green
@@ -200,7 +211,7 @@ Write-Host "  - Flutter Web : http://localhost:3001" -ForegroundColor White
 if ($NgrokStarted) {
     Write-Host "  - Ngrok URL   : https://$NgrokDomain (port $NgrokPort)" -ForegroundColor White
 } else {
-    Write-Host "  - Ngrok URL   : Chua cai dat ngrok trong PATH" -ForegroundColor Yellow
+    Write-Host "  - Ngrok URL   : Khong tim thay ngrok.exe tai thu muc goc hoac trong PATH" -ForegroundColor Yellow
 }
 Write-Host "  - Mailpit     : http://localhost:8025" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor Green
