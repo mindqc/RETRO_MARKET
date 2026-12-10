@@ -32,7 +32,7 @@ $ErrorActionPreference = "Stop"
 
 # Cau hinh ngrok (uu tien port 3001 cho Flutter Web)
 $NgrokDomain = "subject-breath-undertow.ngrok-free.dev"
-$NgrokPort   = 3001
+$NgrokPort   = 8000
 
 # Xac dinh duong dan goc dua tren vi tri dat file dev.ps1
 $RootDir    = $PSScriptRoot
