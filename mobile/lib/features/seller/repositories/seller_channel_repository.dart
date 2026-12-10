@@ -206,6 +206,42 @@ class SellerChannelRepository {
     );
   }
 
+  /// Fetches seller auction products (listing_type == 'AUCTION') across all statuses
+  /// (SCHEDULED, LIVE, PENDING_REVIEW, ENDED / SOLD) by reusing GET /api/v1/seller/products.
+  Future<List<SellerProductItemModel>> fetchSellerAuctionProducts({
+    int perPage = 50,
+  }) async {
+    final byId = <int, SellerProductItemModel>{};
+
+    final allPage = await fetchSellerProducts(
+      status: 'ALL',
+      page: 1,
+      perPage: perPage,
+    );
+    for (final item in allPage.items) {
+      if (item.isAuction) {
+        byId[item.id] = item;
+      }
+    }
+
+    // If seller has more products than a single page, also pull dedicated AUCTION & PENDING_REVIEW slices.
+    if (allPage.meta.hasMorePages) {
+      final extraPages = await Future.wait<PaginatedResponse<SellerProductItemModel>>([
+        fetchSellerProducts(status: 'AUCTION', page: 1, perPage: perPage),
+        fetchSellerProducts(status: 'PENDING_REVIEW', page: 1, perPage: perPage),
+      ]);
+      for (final pageRes in extraPages) {
+        for (final item in pageRes.items) {
+          if (item.isAuction) {
+            byId[item.id] = item;
+          }
+        }
+      }
+    }
+
+    return byId.values.toList();
+  }
+
   /// Creates a new product listing (M-SL-03)
   /// POST /api/v1/seller/products
   Future<SellerProductItemModel> createProduct(

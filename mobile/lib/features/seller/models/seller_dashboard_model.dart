@@ -18,6 +18,7 @@ class SellerDashboardModel {
   final int deliveredOrdersCount;
   final int ordersToProcessCount;
   final int disputedOrdersCount;
+  final int cancelledOrdersCount;
   final int pendingReviewCount;
   final int rejectedProductsCount;
   final int activeProductsCount;
@@ -42,6 +43,7 @@ class SellerDashboardModel {
     this.deliveredOrdersCount = 0,
     this.ordersToProcessCount = 0,
     this.disputedOrdersCount = 0,
+    this.cancelledOrdersCount = 0,
     this.pendingReviewCount = 0,
     this.rejectedProductsCount = 0,
     this.activeProductsCount = 0,
@@ -53,6 +55,8 @@ class SellerDashboardModel {
   /// Backward-compatible aliases
   int get paidOrdersCount => pendingShipmentCount;
   int get soldProductsCount => soldOutProductsCount;
+  int get cancelledOrDisputedOrdersCount =>
+      disputedOrdersCount + cancelledOrdersCount;
   double get availableBalance => walletBalance;
   double get effectiveTotalSales =>
       totalSales > 0 ? totalSales : totalRevenue;
@@ -115,6 +119,9 @@ class SellerDashboardModel {
       disputedOrdersCount: SafeJsonParser.toInt(
         actionCounters['open_disputes'] ?? json['disputed_orders_count'],
       ),
+      cancelledOrdersCount: SafeJsonParser.toInt(
+        json['cancelled_orders_count'] ?? actionCounters['orders_cancelled'],
+      ),
       pendingReviewCount: SafeJsonParser.toInt(
         actionCounters['products_pending_review'] ??
             json['pending_review_count'],
@@ -166,6 +173,7 @@ class SellerDashboardModel {
         'orders_delivered': deliveredOrdersCount,
         'orders_to_process': ordersToProcessCount,
         'open_disputes': disputedOrdersCount,
+        'orders_cancelled': cancelledOrdersCount,
         'products_pending_review': pendingReviewCount,
         'products_rejected': rejectedProductsCount,
         'products_approved': activeProductsCount,

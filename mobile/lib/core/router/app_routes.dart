@@ -72,6 +72,9 @@ class AppRoutes {
   static const String sellerListings = '/seller/listings';
   static String sellerListingsPath([String? status]) =>
       status != null ? '/seller/listings?status=$status' : '/seller/listings';
+  static const String sellerAuctions = '/seller/auctions';
+  static String sellerAuctionsPath({int? tabIndex}) =>
+      tabIndex != null ? '/seller/auctions?tab=$tabIndex' : '/seller/auctions';
   static const String sellerCreateListing = '/seller/create';
   static String sellerCreateListingPath({String tab = 'buy_now'}) =>
       '$sellerCreateListing?tab=$tab';

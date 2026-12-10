@@ -22,6 +22,7 @@ import '../../features/catalog/screens/product_detail_screen.dart';
 import '../../features/catalog/screens/public_seller_storefront_screen.dart';
 import '../../features/seller/screens/seller_hub_screen.dart';
 import '../../features/seller/screens/seller_listings_screen.dart';
+import '../../features/seller/screens/seller_auctions_screen.dart';
 import '../../features/seller/screens/create_listing_screen.dart';
 import '../../features/seller/screens/edit_resubmit_listing_screen.dart';
 import '../../features/seller/screens/seller_wallet_ledger_screen.dart';
@@ -266,6 +267,17 @@ class AppRouter {
         builder: (context, state) => SellerListingsScreen(
           initialStatus: state.uri.queryParameters['status'],
         ),
+      ),
+      GoRoute(
+        path: AppRoutes.sellerAuctions,
+        builder: (context, state) {
+          final rawTab = state.uri.queryParameters['tab']?.trim().toLowerCase();
+          int tabIndex = int.tryParse(rawTab ?? '') ?? 0;
+          if (rawTab == 'live') tabIndex = 1;
+          if (rawTab == 'pending') tabIndex = 2;
+          if (rawTab == 'ended') tabIndex = 3;
+          return SellerAuctionsScreen(initialTabIndex: tabIndex);
+        },
       ),
       GoRoute(
         path: AppRoutes.sellerCreateListing,

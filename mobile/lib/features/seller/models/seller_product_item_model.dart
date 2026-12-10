@@ -1,5 +1,13 @@
 import '../../../core/utils/safe_json_parser.dart';
 
+/// 4-tab buckets for Seller Auctions Manager.
+enum SellerAuctionTab {
+  scheduled, // Chờ mở phiên (APPROVED + SCHEDULED)
+  live, // Đang chạy (LIVE / ACTIVE)
+  pending, // Chờ duyệt (PENDING_REVIEW / PENDING_APPROVAL / PENDING)
+  ended, // Đã kết thúc (ENDED / SOLD / COMPLETED / UNSOLD / CANCELLED)
+}
+
 /// Model representing a product in the Seller Listings Manager (M-SL-02).
 /// Supports 7 product statuses, 5 condition ratings, rejection reasons (DEC-05), and relist flags (DEC-02).
 class SellerProductItemModel {
@@ -32,6 +40,10 @@ class SellerProductItemModel {
   final String? auctionLaunchMode;
   final int? auctionDurationMinutes;
   final double? startingPrice;
+  final double? currentBidPrice;
+  final int bidCount;
+  final int? winnerId;
+  final int? winningOrderId;
   final double? bidIncrement;
   final double? reservePrice;
   final DateTime? auctionStartsAt;
@@ -65,6 +77,10 @@ class SellerProductItemModel {
     this.auctionLaunchMode,
     this.auctionDurationMinutes,
     this.startingPrice,
+    this.currentBidPrice,
+    this.bidCount = 0,
+    this.winnerId,
+    this.winningOrderId,
     this.bidIncrement,
     this.reservePrice,
     this.auctionStartsAt,
@@ -103,6 +119,78 @@ class SellerProductItemModel {
 
   bool get canSellerStartAuction =>
       isAuction && status.trim().toUpperCase() == 'APPROVED' && isAuctionScheduled;
+
+  bool get isPendingModeration {
+    final normalized = status.trim().toUpperCase();
+    return normalized == 'PENDING_REVIEW' ||
+        normalized == 'PENDING_APPROVAL' ||
+        normalized == 'PENDING';
+  }
+
+  double get effectiveStartingPrice =>
+      (startingPrice != null && startingPrice! > 0) ? startingPrice! : price;
+
+  double get effectiveCurrentPrice =>
+      (currentBidPrice != null && currentBidPrice! > 0)
+          ? currentBidPrice!
+          : effectiveStartingPrice;
+
+  bool get hasWinningOrder {
+    final normalizedProductStatus = status.trim().toUpperCase();
+    final normalizedAuction = normalizedAuctionStatus;
+    return (winningOrderId != null && winningOrderId! > 0) ||
+        normalizedProductStatus == 'SOLD' ||
+        normalizedProductStatus == 'SOLD_OUT' ||
+        normalizedAuction == 'COMPLETED' ||
+        (isAuctionEnded && winnerId != null && winnerId! > 0);
+  }
+
+  /// Classifies an AUCTION product into one of the 4 Seller Auctions Manager tabs.
+  /// Returns null for non-auction products, drafts, archived, or rejected items.
+  SellerAuctionTab? get sellerAuctionTab {
+    if (!isAuction) return null;
+    final normalizedStatus = status.trim().toUpperCase();
+    if (normalizedStatus == 'DRAFT' ||
+        normalizedStatus == 'ARCHIVED' ||
+        normalizedStatus == 'REJECTED') {
+      return null;
+    }
+
+    if (isPendingModeration) {
+      return SellerAuctionTab.pending;
+    }
+
+    if (isAuctionEnded ||
+        normalizedStatus == 'SOLD' ||
+        normalizedStatus == 'SOLD_OUT' ||
+        normalizedStatus == 'AUCTION_ENDED') {
+      return SellerAuctionTab.ended;
+    }
+
+    if (isAuctionLive) {
+      return SellerAuctionTab.live;
+    }
+
+    if (canSellerStartAuction) {
+      return SellerAuctionTab.scheduled;
+    }
+
+    // Fallback when nested auction status is absent on an approved auction product
+    if (normalizedStatus == 'APPROVED') {
+      final now = DateTime.now();
+      if (auctionEndsAt != null && auctionEndsAt!.isBefore(now)) {
+        return SellerAuctionTab.ended;
+      }
+      if (auctionStartsAt != null && auctionStartsAt!.isAfter(now)) {
+        return SellerAuctionTab.scheduled;
+      }
+      if (auctionId != null && auctionId! > 0) {
+        return SellerAuctionTab.live;
+      }
+    }
+
+    return null;
+  }
 
   factory SellerProductItemModel.fromJson(Map<String, dynamic> json) {
     String? imgUrl = SafeJsonParser.toNullableString(
@@ -167,6 +255,21 @@ class SellerProductItemModel {
     double? startPrice = SafeJsonParser.toNullableDouble(
       json['starting_price'],
     );
+    double? currentBid = SafeJsonParser.toNullableDouble(
+      json['current_highest_bid'] ??
+          json['current_price'] ??
+          json['final_price'] ??
+          json['winning_bid'],
+    );
+    int parsedBidCount = SafeJsonParser.toInt(
+      json['bids_count'] ?? json['bid_count'] ?? json['total_bids'],
+    );
+    int? parsedWinnerId = SafeJsonParser.toNullableInt(
+      json['winner_id'] ?? json['highest_bidder_id'],
+    );
+    int? parsedWinningOrderId = SafeJsonParser.toNullableInt(
+      json['winning_order_id'] ?? json['order_id'],
+    );
     double? increment = SafeJsonParser.toNullableDouble(
       json['min_bid_increment'] ?? json['bid_increment'],
     );
@@ -197,6 +300,25 @@ class SellerProductItemModel {
       );
       startPrice ??= SafeJsonParser.toNullableDouble(
         rawAuctionMap['starting_price'],
+      );
+      currentBid ??= SafeJsonParser.toNullableDouble(
+        rawAuctionMap['current_highest_bid'] ??
+            rawAuctionMap['current_price'] ??
+            rawAuctionMap['final_price'] ??
+            rawAuctionMap['winning_bid'],
+      );
+      if (parsedBidCount == 0) {
+        parsedBidCount = SafeJsonParser.toInt(
+          rawAuctionMap['bids_count'] ??
+              rawAuctionMap['bid_count'] ??
+              rawAuctionMap['total_bids'],
+        );
+      }
+      parsedWinnerId ??= SafeJsonParser.toNullableInt(
+        rawAuctionMap['winner_id'] ?? rawAuctionMap['highest_bidder_id'],
+      );
+      parsedWinningOrderId ??= SafeJsonParser.toNullableInt(
+        rawAuctionMap['winning_order_id'] ?? rawAuctionMap['order_id'],
       );
       increment ??= SafeJsonParser.toNullableDouble(
         rawAuctionMap['min_bid_increment'],
@@ -270,6 +392,10 @@ class SellerProductItemModel {
       auctionLaunchMode: parsedLaunchMode,
       auctionDurationMinutes: parsedDurationMinutes,
       startingPrice: startPrice,
+      currentBidPrice: currentBid,
+      bidCount: parsedBidCount,
+      winnerId: parsedWinnerId,
+      winningOrderId: parsedWinningOrderId,
       bidIncrement: increment,
       reservePrice: reserve,
       auctionStartsAt: aStarts,
@@ -316,6 +442,10 @@ class SellerProductItemModel {
       auctionDurationMinutes:
           auctionDurationMinutes ?? this.auctionDurationMinutes,
       startingPrice: startingPrice,
+      currentBidPrice: currentBidPrice,
+      bidCount: bidCount,
+      winnerId: winnerId,
+      winningOrderId: winningOrderId,
       bidIncrement: bidIncrement,
       reservePrice: reservePrice,
       auctionStartsAt: auctionStartsAt,
