@@ -17,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\View\View;
 
 class ModerationController extends Controller
@@ -425,6 +426,8 @@ class ModerationController extends Controller
             }
         }
 
+        $this->clearMarketplaceCaches($product);
+
         $notificationMessage = "Sản phẩm {$product->title} đã được kiểm duyệt và đăng lên app.";
         $productsManageUrl = route('admin.products.index');
 
@@ -617,5 +620,39 @@ class ModerationController extends Controller
 
         return redirect()->route('admin.moderation.products.index')
             ->with('success', "Đã từ chối bài đăng '{$product->title}'. Lý do đã được gửi tới người bán.");
+    }
+
+    /**
+     * Invalidate marketplace feed, product listing, and auction caches immediately after moderation changes.
+     */
+    protected function clearMarketplaceCaches(Product $product): void
+    {
+        try {
+            $cacheKeys = [
+                'home_feed',
+                'home:feed',
+                'api:home',
+                'api:v1:home',
+                'products:latest',
+                'products:featured',
+                'products:list',
+                'catalog:taxonomy',
+                'auctions:live',
+                'auctions:hub',
+                'auctions:upcoming',
+                "product:{$product->id}",
+                "products:{$product->id}",
+            ];
+
+            foreach ($cacheKeys as $key) {
+                Cache::forget($key);
+            }
+
+            if (Cache::getStore() instanceof \Illuminate\Cache\TaggableStore) {
+                Cache::tags(['home', 'products', 'auctions', 'catalog'])->flush();
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 }

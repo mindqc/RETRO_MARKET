@@ -157,7 +157,91 @@
     $oldCriteriaEval = old('criteria_eval', []);
 @endphp
 
-<div class="space-y-6">
+<style>
+    .moderation-page-container {
+        padding-bottom: 48px;
+    }
+
+    .moderation-decision-card {
+        padding-bottom: 48px !important;
+    }
+
+    .moderation-criterion-row {
+        background-color: #ffffff !important;
+        border: 1px solid #e5e7eb !important;
+        border-radius: 12px;
+    }
+
+    .moderation-choice-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .moderation-choice-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 7px 13px;
+        border-radius: 8px;
+        border: 1px solid #d1d5db;
+        background-color: #ffffff;
+        color: #4b5563;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .moderation-choice-btn svg {
+        width: 14px;
+        height: 14px;
+        stroke: currentColor;
+        flex-shrink: 0;
+    }
+
+    .moderation-choice-btn:hover {
+        background-color: #f9fafb;
+        border-color: #9ca3af;
+    }
+
+    .moderation-choice-btn.is-selected-yes,
+    .moderation-choice-btn.is-selected-yes:hover {
+        background-color: #16a34a !important;
+        border-color: #15803d !important;
+        color: #ffffff !important;
+        font-weight: 700 !important;
+    }
+
+    .moderation-choice-btn.is-selected-no,
+    .moderation-choice-btn.is-selected-no:hover {
+        background-color: #dc2626 !important;
+        border-color: #b91c1c !important;
+        color: #ffffff !important;
+        font-weight: 700 !important;
+    }
+
+    .moderation-choice-btn:focus {
+        outline: none;
+    }
+
+    .moderation-choice-btn:focus-visible {
+        box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.18);
+    }
+
+    .moderation-text-yes {
+        color: #16a34a;
+    }
+
+    .moderation-text-no {
+        color: #dc2626;
+    }
+</style>
+
+<div class="moderation-page-container space-y-6">
     <!-- Breadcrumb & Status -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div class="flex items-center gap-2 text-xs text-[#64748B]">
@@ -460,12 +544,12 @@
             @endif
 
             <!-- Unified Action Desk (Single Panel) -->
-            <div class="bg-white rounded-xl p-6 border border-[#E2E8F0] space-y-5">
+            <div class="moderation-decision-card bg-white rounded-xl p-6 border border-[#E2E8F0] space-y-5">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
                     <div>
                         <h4 class="text-base font-bold text-[#0F172A]">Quyết định kiểm duyệt</h4>
                         <p class="text-xs text-[#64748B] mt-0.5">
-                            Đánh giá từng tiêu chuẩn bắt buộc bằng <strong class="text-[#0F7655]">Có (Đạt)</strong> hoặc <strong class="text-rose-600">Không (Không đạt)</strong>.
+                            Đánh giá từng tiêu chuẩn bắt buộc bằng <strong class="moderation-text-yes">Có (Đạt)</strong> hoặc <strong class="moderation-text-no">Không (Không đạt)</strong>.
                         </p>
                     </div>
                     <span id="criteria-progress-badge" class="inline-flex items-center px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-xs font-semibold text-[#475569] self-start sm:self-center tabular-nums">
@@ -489,15 +573,22 @@
                       class="space-y-5">
                     @csrf
 
-                    <!-- 5 Mandatory Criteria with Có / Không toggle radios -->
+                    <!-- 5 Mandatory Criteria with Có / Không buttons + hidden inputs -->
                     <div class="space-y-2.5">
                         @foreach ($criteriaList as $criterionKey => $criterionLabel)
                             @php
-                                $savedVal = $oldCriteriaEval[$criterionKey] ?? null;
+                                $savedVal = in_array($oldCriteriaEval[$criterionKey] ?? null, ['yes', 'no'], true)
+                                    ? $oldCriteriaEval[$criterionKey]
+                                    : '';
                             @endphp
-                            <div class="moderation-criterion-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] transition-colors"
+                            <div class="moderation-criterion-row flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5"
                                  data-criterion-key="{{ $criterionKey }}"
                                  data-criterion-label="{{ $criterionLabel }}">
+                                <input type="hidden"
+                                       name="criteria_eval[{{ $criterionKey }}]"
+                                       value="{{ $savedVal }}"
+                                       class="moderation-criterion-input">
+
                                 <div class="flex items-start gap-2.5 text-xs text-[#0F172A] leading-relaxed">
                                     <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white border border-[#CBD5E1] text-[11px] font-bold text-[#475569] shrink-0 mt-0.5">
                                         {{ $loop->iteration }}
@@ -505,34 +596,26 @@
                                     <span class="font-medium">{{ $criterionLabel }}</span>
                                 </div>
 
-                                <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                                    <label class="cursor-pointer select-none">
-                                        <input type="radio"
-                                               name="criteria_eval[{{ $criterionKey }}]"
-                                               value="yes"
-                                               @checked($savedVal === 'yes')
-                                               class="moderation-criterion-radio peer sr-only">
-                                        <span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold text-[#475569] hover:border-[#148F68] hover:text-[#0F7655] peer-checked:bg-[#148F68] peer-checked:border-[#148F68] peer-checked:text-white transition-colors">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M5 13l4 4L19 7"/>
-                                            </svg>
-                                            Có
-                                        </span>
-                                    </label>
+                                <div class="moderation-choice-group shrink-0 self-end sm:self-center">
+                                    <button type="button"
+                                            data-choice-value="yes"
+                                            aria-pressed="{{ $savedVal === 'yes' ? 'true' : 'false' }}"
+                                            class="moderation-choice-btn {{ $savedVal === 'yes' ? 'is-selected-yes' : '' }}">
+                                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M5 13l4 4L19 7"/>
+                                        </svg>
+                                        <span>Có</span>
+                                    </button>
 
-                                    <label class="cursor-pointer select-none">
-                                        <input type="radio"
-                                               name="criteria_eval[{{ $criterionKey }}]"
-                                               value="no"
-                                               @checked($savedVal === 'no')
-                                               class="moderation-criterion-radio peer sr-only">
-                                        <span class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold text-[#475569] hover:border-rose-500 hover:text-rose-600 peer-checked:bg-rose-600 peer-checked:border-rose-600 peer-checked:text-white transition-colors">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M6 18L18 6M6 6l12 12"/>
-                                            </svg>
-                                            Không
-                                        </span>
-                                    </label>
+                                    <button type="button"
+                                            data-choice-value="no"
+                                            aria-pressed="{{ $savedVal === 'no' ? 'true' : 'false' }}"
+                                            class="moderation-choice-btn {{ $savedVal === 'no' ? 'is-selected-no' : '' }}">
+                                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M6 18L18 6M6 6l12 12"/>
+                                        </svg>
+                                        <span>Không</span>
+                                    </button>
                                 </div>
                             </div>
                         @endforeach
@@ -693,19 +776,16 @@
                 });
             };
 
-            const applyRowHighlight = (row, value) => {
-                row.classList.remove(
-                    'border-[#E2E8F0]', 'bg-[#F8FAFC]',
-                    'border-emerald-200', 'bg-emerald-50/40',
-                    'border-rose-200', 'bg-rose-50/40'
-                );
-                if (value === 'yes') {
-                    row.classList.add('border-emerald-200', 'bg-emerald-50/40');
-                } else if (value === 'no') {
-                    row.classList.add('border-rose-200', 'bg-rose-50/40');
-                } else {
-                    row.classList.add('border-[#E2E8F0]', 'bg-[#F8FAFC]');
-                }
+            const applyChoiceButtonStyles = (row, value) => {
+                const buttons = row.querySelectorAll('.moderation-choice-btn');
+                buttons.forEach((btn) => {
+                    const choice = btn.getAttribute('data-choice-value');
+                    const isYesSelected = value === 'yes' && choice === 'yes';
+                    const isNoSelected = value === 'no' && choice === 'no';
+                    btn.classList.toggle('is-selected-yes', isYesSelected);
+                    btn.classList.toggle('is-selected-no', isNoSelected);
+                    btn.setAttribute('aria-pressed', (isYesSelected || isNoSelected) ? 'true' : 'false');
+                });
             };
 
             const updateDecisionState = () => {
@@ -717,10 +797,10 @@
                 rows.forEach((row) => {
                     const key = row.getAttribute('data-criterion-key') || '';
                     const label = row.getAttribute('data-criterion-label') || '';
-                    const checked = row.querySelector('.moderation-criterion-radio:checked');
-                    const value = checked ? checked.value : null;
+                    const hiddenInput = row.querySelector('.moderation-criterion-input');
+                    const value = hiddenInput ? hiddenInput.value : '';
 
-                    applyRowHighlight(row, value);
+                    applyChoiceButtonStyles(row, value);
 
                     if (value === 'yes') {
                         answeredCount++;
@@ -828,8 +908,8 @@
                 regenerateBtn.addEventListener('click', () => {
                     const failedLabels = [];
                     rows.forEach((row) => {
-                        const checked = row.querySelector('.moderation-criterion-radio:checked');
-                        if (checked && checked.value === 'no') {
+                        const hiddenInput = row.querySelector('.moderation-criterion-input');
+                        if (hiddenInput && hiddenInput.value === 'no') {
                             failedLabels.push(row.getAttribute('data-criterion-label') || '');
                         }
                     });
@@ -837,13 +917,18 @@
                     rejectReasonTextarea.value = suggestion;
                     lastAutoSuggestedReason = suggestion;
                     userEditedRejectReason = false;
-                    rejectReasonTextarea.focus();
                 });
             }
 
             rows.forEach((row) => {
-                row.querySelectorAll('.moderation-criterion-radio').forEach((radio) => {
-                    radio.addEventListener('change', updateDecisionState);
+                const hiddenInput = row.querySelector('.moderation-criterion-input');
+                row.querySelectorAll('.moderation-choice-btn').forEach((btn) => {
+                    btn.addEventListener('click', (event) => {
+                        event.preventDefault();
+                        if (!hiddenInput) return;
+                        hiddenInput.value = btn.getAttribute('data-choice-value') || '';
+                        updateDecisionState();
+                    });
                 });
             });
 

@@ -16,6 +16,8 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
   String _currentTab = 'live';
   PaginationMeta? _paginationMeta;
   bool _isLoadingMore = false;
+  bool _isRefreshing = false;
+  String? _inFlightTab;
   final List<AuctionCardModel> _items = [];
 
   AuctionHubViewModel({
@@ -28,27 +30,45 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
   List<AuctionCardModel> get items => List.unmodifiable(_items);
   PaginationMeta? get paginationMeta => _paginationMeta;
   bool get isLoadingMore => _isLoadingMore;
+  bool get isRefreshing => _isRefreshing;
   bool get hasMore => _paginationMeta?.hasMorePages ?? false;
 
   /// Loads initial list for the specified tab (live, ending_soon, upcoming, completed, all)
   Future<void> switchTab(String tab) async {
-    if (_currentTab == tab && _items.isNotEmpty) return;
+    if (_currentTab == tab && _items.isNotEmpty) {
+      await silentRefresh();
+      return;
+    }
     _currentTab = tab;
     await fetchInitial();
   }
 
   /// Fetches page 1 of current tab directly from GET /api/v1/auctions
   /// without mixing or falling back to demo data.
-  Future<void> fetchInitial() async {
-    setLoading();
+  /// When [silent] is true, refreshes in background without showing a loading
+  /// state or clearing the currently displayed items.
+  Future<void> fetchInitial({bool silent = false}) async {
+    if (silent && _isRefreshing) return;
+    if (!silent && _isRefreshing && _inFlightTab == _currentTab) return;
+
+    final requestedTab = _currentTab;
+    _isRefreshing = true;
+    _inFlightTab = requestedTab;
+
+    if (!silent) {
+      setLoading();
+    }
+
     try {
-      final apiTab = _currentTab == 'all' ? 'live' : _currentTab;
+      final apiTab = requestedTab == 'all' ? 'live' : requestedTab;
       final res = await repository.fetchHubAuctions(
         tab: apiTab,
         page: 1,
         perPage: 12,
         currentUserId: currentUserId,
       );
+
+      if (isDisposed || _currentTab != requestedTab) return;
 
       _items
         ..clear()
@@ -57,9 +77,20 @@ class AuctionHubViewModel extends BaseViewModel<List<AuctionCardModel>> {
 
       setSuccess(List.unmodifiable(_items));
     } catch (e) {
-      setError(e.toString());
+      if (isDisposed || _currentTab != requestedTab) return;
+      if (!silent && _items.isEmpty) {
+        setError(e.toString());
+      }
+    } finally {
+      if (_inFlightTab == requestedTab) {
+        _isRefreshing = false;
+        _inFlightTab = null;
+      }
     }
   }
+
+  /// Silent background refresh without loading overlay or list flash.
+  Future<void> silentRefresh() => fetchInitial(silent: true);
 
   /// Loads next page of current tab
   Future<void> loadMore() async {

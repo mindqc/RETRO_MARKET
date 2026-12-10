@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +10,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
+import '../../../core/widgets/main_navigation_shell.dart';
 import '../../../core/widgets/retro_auction_card.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/state_feedback_views.dart';
@@ -28,9 +31,10 @@ class ScheduledAuctionHubScreen extends ConsumerStatefulWidget {
 
 class _ScheduledAuctionHubScreenState
     extends ConsumerState<ScheduledAuctionHubScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
   final ScrollController _scrollController = ScrollController();
+  Timer? _autoRefreshTimer;
 
   final List<_HubTabDefinition> _tabs = const [
     _HubTabDefinition(key: 'live', label: '🔴 Đang diễn ra'),
@@ -40,12 +44,39 @@ class _ScheduledAuctionHubScreenState
     _HubTabDefinition(key: 'all', label: '✨ Tất cả'),
   ];
 
+  bool get _isTabVisible {
+    if (!mounted) return false;
+    if (ref.read(activeMainNavBranchProvider) != 2) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: _tabs.length, vsync: this);
     _tabController.addListener(_onTabChanged);
     _scrollController.addListener(_onScroll);
+    _startAutoRefreshPolling();
+  }
+
+  void _startAutoRefreshPolling() {
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) {
+        if (!_isTabVisible) return;
+        ref.read(auctionHubViewModelProvider.notifier).silentRefresh();
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isTabVisible) {
+      ref.read(auctionHubViewModelProvider.notifier).silentRefresh();
+    }
   }
 
   void _onTabChanged() {
@@ -64,6 +95,9 @@ class _ScheduledAuctionHubScreenState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = null;
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _scrollController.removeListener(_onScroll);
@@ -257,7 +291,7 @@ class _ScheduledAuctionHubScreenState
                     color: AppColors.ctaTerracotta,
                     onRefresh: () => innerRef
                         .read(auctionHubViewModelProvider.notifier)
-                        .fetchInitial(),
+                        .fetchInitial(silent: vm.items.isNotEmpty),
                     child: _buildBody(vm),
                   );
                 },

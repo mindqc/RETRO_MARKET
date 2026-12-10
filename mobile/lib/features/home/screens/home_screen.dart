@@ -11,6 +11,7 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/widgets/fashion_category_icon.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
+import '../../../core/widgets/main_navigation_shell.dart';
 import '../../../core/widgets/retro_auction_card.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/retro_product_card.dart';
@@ -235,7 +236,8 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   static const int _feedBatchSize = 14;
 
   final ScrollController _categoryScrollController = ScrollController();
@@ -243,6 +245,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   final PageController _bannerPageController = PageController();
   Timer? _bannerAutoScrollTimer;
+  Timer? _autoRefreshTimer;
   final ValueNotifier<int> _currentBannerIndex = ValueNotifier<int>(0);
   bool _isBannerUserInteracting = false;
 
@@ -258,15 +261,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     'Dưới 300K',
   ];
 
+  bool get _isTabVisible {
+    if (!mounted) return false;
+    if (ref.read(activeMainNavBranchProvider) != 0) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _categoryScrollController.addListener(_onCategoryScroll);
     _startBannerAutoScroll();
+    _startAutoRefreshPolling();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(homeViewModelProvider).loadHomeFeed();
       ref.read(catalogSearchViewModelProvider).loadTaxonomy();
     });
+  }
+
+  void _startAutoRefreshPolling() {
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) {
+        if (!_isTabVisible) return;
+        ref.read(homeViewModelProvider).silentRefresh();
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isTabVisible) {
+      ref.read(homeViewModelProvider).silentRefresh();
+    }
   }
 
   void _startBannerAutoScroll() {
@@ -316,6 +347,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = null;
     _bannerAutoScrollTimer?.cancel();
     _bannerAutoScrollTimer = null;
     _bannerPageController.dispose();

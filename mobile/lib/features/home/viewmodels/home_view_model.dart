@@ -81,6 +81,7 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   final Map<int, List<ProductSummaryModel>> _sellerPreviewProductsCache = {};
   final Set<int> _loadingSellerPreviewIds = {};
   final Set<int> _attemptedSellerPreviewIds = {};
+  bool _isRefreshing = false;
 
   HomeViewModel({
     required this.repository,
@@ -88,6 +89,7 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
   });
 
   List<HomeBannerModel> get banners => _banners;
+  bool get isRefreshing => _isRefreshing;
 
   bool _matchesSeller(ProductSummaryModel product, FeaturedSellerModel seller) {
     final targetId = seller.targetSellerId;
@@ -441,10 +443,11 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     return sellers;
   }
 
-  /// Loads all Home sections concurrently with isolated try/catch per API source.
-  /// Never falls back to hardcoded mock shops, categories, or products.
+  /// Loads all Home sections with isolated try/catch per API source.
+  /// When [silent] is true, runs lightweight sequential requests to avoid
+  /// saturating single-threaded `php artisan serve` and preserves existing data.
   Future<({HomeFeedModel feed, bool anySucceeded, bool hadTimeoutOrConnectionError})>
-      _fetchAggregatedHomeData() async {
+      _fetchAggregatedHomeData({bool silent = false}) async {
     var hadTimeoutOrConnectionError = false;
     void trackError(Object error) {
       if (_isTimeoutOrConnectionError(error)) {
@@ -452,41 +455,74 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
       }
     }
 
-    final bannersFuture = _loadBannersWithFallback();
-    final homeFuture = _fetchHomeEndpointSafely(onError: trackError);
-    final productsFuture = _fetchLatestFixedPriceProductsSafely(onError: trackError);
-    final taxonomyFuture = _fetchTaxonomyCategoriesSafely(onError: trackError);
-    final auctionsFuture = _fetchRealLiveAuctionsSafely(onError: trackError);
+    HomeFeedModel? homeFeed;
+    List<ProductSummaryModel>? catalogProducts;
+    List<CategoryModel>? taxonomyCategories;
+    List<AuctionSummaryModel>? hubLiveAuctions;
 
-    await bannersFuture;
-    final homeFeed = await homeFuture;
-    final catalogProducts = await productsFuture;
-    final taxonomyCategories = await taxonomyFuture;
-    final hubLiveAuctions = await auctionsFuture;
+    if (silent) {
+      // Sequential lightweight refresh for single-threaded backend safety.
+      homeFeed = await _fetchHomeEndpointSafely(onError: trackError);
+      catalogProducts = await _fetchLatestFixedPriceProductsSafely(
+        onError: trackError,
+      );
+      hubLiveAuctions = await _fetchRealLiveAuctionsSafely(
+        onError: trackError,
+      );
+      taxonomyCategories = state.data?.categories;
+    } else {
+      final bannersFuture = _loadBannersWithFallback();
+      final homeFuture = _fetchHomeEndpointSafely(onError: trackError);
+      final productsFuture =
+          _fetchLatestFixedPriceProductsSafely(onError: trackError);
+      final taxonomyFuture = _fetchTaxonomyCategoriesSafely(onError: trackError);
+      final auctionsFuture = _fetchRealLiveAuctionsSafely(onError: trackError);
+
+      await bannersFuture;
+      homeFeed = await homeFuture;
+      catalogProducts = await productsFuture;
+      taxonomyCategories = await taxonomyFuture;
+      hubLiveAuctions = await auctionsFuture;
+    }
 
     final anySucceeded = homeFeed != null ||
         catalogProducts != null ||
-        taxonomyCategories != null ||
+        (!silent && taxonomyCategories != null) ||
         hubLiveAuctions != null;
 
-    final categories = (taxonomyCategories != null && taxonomyCategories.isNotEmpty)
-        ? taxonomyCategories
-        : (homeFeed?.categories ?? const <CategoryModel>[]);
+    final existingFeed = state.data;
 
-    final liveAuctions = _mergeUniqueAuctions(
-      _filterActiveLiveAuctions(hubLiveAuctions ?? const <AuctionSummaryModel>[]),
-      _filterActiveLiveAuctions(homeFeed?.liveAuctions ?? const <AuctionSummaryModel>[]),
-    );
+    final categories =
+        (taxonomyCategories != null && taxonomyCategories.isNotEmpty)
+            ? taxonomyCategories
+            : (homeFeed != null && homeFeed.categories.isNotEmpty
+                ? homeFeed.categories
+                : (existingFeed?.categories ?? const <CategoryModel>[]));
 
-    final latestProducts = _mergeFixedPriceProducts(
-      catalogProducts ?? const <ProductSummaryModel>[],
-      homeFeed?.latestProducts ?? const <ProductSummaryModel>[],
-    );
+    final liveAuctions = (hubLiveAuctions != null || homeFeed != null)
+        ? _mergeUniqueAuctions(
+            _filterActiveLiveAuctions(
+              hubLiveAuctions ?? const <AuctionSummaryModel>[],
+            ),
+            _filterActiveLiveAuctions(
+              homeFeed?.liveAuctions ?? const <AuctionSummaryModel>[],
+            ),
+          )
+        : (existingFeed?.liveAuctions ?? const <AuctionSummaryModel>[]);
+
+    final latestProducts = (catalogProducts != null || homeFeed != null)
+        ? _mergeFixedPriceProducts(
+            catalogProducts ?? const <ProductSummaryModel>[],
+            homeFeed?.latestProducts ?? const <ProductSummaryModel>[],
+          )
+        : (existingFeed?.latestProducts ?? const <ProductSummaryModel>[]);
 
     final backendSellers = homeFeed?.featuredSellers ?? const <FeaturedSellerModel>[];
     final featuredSellers = backendSellers.isNotEmpty
         ? backendSellers
-        : _deriveRealSellersFromProducts(latestProducts);
+        : (latestProducts.isNotEmpty
+            ? _deriveRealSellersFromProducts(latestProducts)
+            : (existingFeed?.featuredSellers ?? const <FeaturedSellerModel>[]));
 
     return (
       feed: HomeFeedModel(
@@ -500,40 +536,67 @@ class HomeViewModel extends BaseViewModel<HomeFeedModel> {
     );
   }
 
-  /// Fetches real Home feed sections independently (categories, live auctions,
+  /// Fetches real Home feed sections (categories, live auctions,
   /// featured sellers, and approved fixed-price products).
-  /// Automatically retries once after 500ms if the initial load hits a timeout/connection error.
-  Future<void> loadHomeFeed() async {
-    setLoading();
-    var result = await _fetchAggregatedHomeData();
+  /// When [silent] is true, fetches fresh data in background without showing
+  /// a loading overlay or clearing the current list.
+  Future<void> loadHomeFeed({bool silent = false}) async {
+    if (_isRefreshing) return;
+    _isRefreshing = true;
 
-    if (!result.anySucceeded && result.hadTimeoutOrConnectionError) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (isDisposed) return;
-      result = await _fetchAggregatedHomeData();
+    if (!silent) {
+      setLoading();
     }
 
-    if (isDisposed) return;
-    if (result.anySucceeded) {
-      setSuccess(result.feed);
-    } else if (state.data != null) {
-      setSuccess(state.data!);
-    } else {
-      setError('Không thể tải dữ liệu Trang chủ. Vui lòng kiểm tra kết nối và thử lại.');
+    try {
+      var result = await _fetchAggregatedHomeData(silent: silent);
+
+      if (!silent && !result.anySucceeded && result.hadTimeoutOrConnectionError) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (isDisposed) return;
+        result = await _fetchAggregatedHomeData(silent: false);
+      }
+
+      if (isDisposed) return;
+      if (result.anySucceeded) {
+        if (silent) {
+          _sellerPreviewProductsCache.clear();
+          _attemptedSellerPreviewIds.clear();
+        }
+        setSuccess(result.feed);
+      } else if (state.data != null) {
+        if (!silent) {
+          setSuccess(state.data!);
+        }
+      } else if (!silent) {
+        setError('Không thể tải dữ liệu Trang chủ. Vui lòng kiểm tra kết nối và thử lại.');
+      }
+    } finally {
+      _isRefreshing = false;
     }
   }
 
+  /// Silent background refresh without loading overlay or list flash.
+  Future<void> silentRefresh() => loadHomeFeed(silent: true);
+
   /// Pull-to-refresh without clearing the screen
   Future<void> refresh() async {
-    _sellerPreviewProductsCache.clear();
-    _attemptedSellerPreviewIds.clear();
-    final result = await _fetchAggregatedHomeData();
-    if (result.anySucceeded) {
-      setSuccess(result.feed);
-    } else if (state.data != null) {
-      setSuccess(state.data!);
-    } else {
-      setError('Không thể làm mới dữ liệu Trang chủ. Vui lòng thử lại.');
+    if (_isRefreshing) return;
+    _isRefreshing = true;
+    try {
+      final result = await _fetchAggregatedHomeData(silent: false);
+      if (isDisposed) return;
+      if (result.anySucceeded) {
+        _sellerPreviewProductsCache.clear();
+        _attemptedSellerPreviewIds.clear();
+        setSuccess(result.feed);
+      } else if (state.data != null) {
+        setSuccess(state.data!);
+      } else {
+        setError('Không thể làm mới dữ liệu Trang chủ. Vui lòng thử lại.');
+      }
+    } finally {
+      _isRefreshing = false;
     }
   }
 

@@ -2,12 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auctions/viewmodels/auction_hub_view_model.dart';
 import '../../features/auth/widgets/auth_login_bottom_sheet.dart';
+import '../../features/home/viewmodels/home_view_model.dart';
 import '../router/app_routes.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import '../theme/design_tokens.dart';
 import 'sell_action_bottom_sheet.dart';
+
+/// Tracks the currently visible bottom navigation branch (0=Home, 1=Messages, 2=Auctions, 3=Profile)
+/// so background polling and lifecycle listeners only run on the active tab.
+final activeMainNavBranchProvider = StateProvider<int>((ref) => 0);
 
 /// 5-destination bottom navigation bar for izithrift:
 /// `Trang chủ` | `Tin nhắn` | **[+ Đăng bán]** | `Đấu giá` | `Cá nhân`
@@ -55,10 +61,24 @@ class MainNavigationShell extends ConsumerWidget {
       if (!allowed) return;
     }
 
+    ref.read(activeMainNavBranchProvider.notifier).state = branchIndex;
+
     navigationShell.goBranch(
       branchIndex,
       initialLocation: branchIndex == navigationShell.currentIndex,
     );
+
+    if (branchIndex == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        ref.read(homeViewModelProvider).silentRefresh();
+      });
+    } else if (branchIndex == 2) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        ref.read(auctionHubViewModelProvider.notifier).silentRefresh();
+      });
+    }
   }
 
   void _onSellTapped(BuildContext context, WidgetRef ref) {
@@ -82,6 +102,19 @@ class MainNavigationShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentIndex = navigationShell.currentIndex;
+    if (ref.read(activeMainNavBranchProvider) != currentIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        if (ref.read(activeMainNavBranchProvider) != currentIndex) {
+          ref.read(activeMainNavBranchProvider.notifier).state = currentIndex;
+          if (currentIndex == 0) {
+            ref.read(homeViewModelProvider).silentRefresh();
+          } else if (currentIndex == 2) {
+            ref.read(auctionHubViewModelProvider.notifier).silentRefresh();
+          }
+        }
+      });
+    }
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
