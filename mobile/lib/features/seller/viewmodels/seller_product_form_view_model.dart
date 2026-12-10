@@ -61,6 +61,8 @@ class SellerProductFormViewModel
   double? reservePrice;
   DateTime? auctionStartsAt;
   DateTime? auctionEndsAt;
+  String auctionLaunchMode = 'IMMEDIATE'; // IMMEDIATE / MANUAL
+  int auctionDurationMinutes = 15;
 
   bool isSubmitting = false;
 
@@ -98,10 +100,12 @@ class SellerProductFormViewModel
     startingPrice = null;
     minBidIncrement = listingType == 'AUCTION' ? 20000.0 : null;
     reservePrice = null;
+    auctionLaunchMode = 'IMMEDIATE';
+    auctionDurationMinutes = 15;
     if (listingType == 'AUCTION') {
-      final start = DateTime.now().add(const Duration(minutes: 30));
+      final start = DateTime.now();
       auctionStartsAt = start;
-      auctionEndsAt = start.add(const Duration(hours: 24));
+      auctionEndsAt = start.add(Duration(minutes: auctionDurationMinutes));
     } else {
       auctionStartsAt = null;
       auctionEndsAt = null;
@@ -142,6 +146,8 @@ class SellerProductFormViewModel
     reservePrice = product.reservePrice;
     auctionStartsAt = product.auctionStartsAt;
     auctionEndsAt = product.auctionEndsAt;
+    auctionLaunchMode = product.auctionLaunchMode ?? 'IMMEDIATE';
+    auctionDurationMinutes = product.auctionDurationMinutes ?? 15;
     isSubmitting = false;
     notifyListeners();
   }
@@ -167,6 +173,21 @@ class SellerProductFormViewModel
       // BR-PR-01: Auction total quantity must strictly be 1
       quantity = 1;
     }
+    notifyListeners();
+  }
+
+  void setAuctionLaunchMode(String mode) {
+    final normalized = mode.trim().toUpperCase();
+    auctionLaunchMode = normalized == 'MANUAL' ? 'MANUAL' : 'IMMEDIATE';
+    notifyListeners();
+  }
+
+  void setAuctionDurationMinutes(int minutes) {
+    final safeMinutes = minutes < 1 ? 15 : minutes;
+    auctionDurationMinutes = safeMinutes;
+    final now = DateTime.now();
+    auctionStartsAt = now;
+    auctionEndsAt = now.add(Duration(minutes: safeMinutes));
     notifyListeners();
   }
 
@@ -386,6 +407,8 @@ class SellerProductFormViewModel
       reservePrice: reservePrice,
       auctionStartsAt: auctionStartsAt,
       auctionEndsAt: auctionEndsAt,
+      launchMode: auctionLaunchMode,
+      durationMinutes: auctionDurationMinutes,
     );
 
     final validationError = payload.validate();

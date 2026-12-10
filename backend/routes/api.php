@@ -167,6 +167,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/products/{id}', [SellerProductController::class, 'update'])
             ->middleware('throttle:transactional');
         Route::patch('/products/{id}/status', [SellerProductController::class, 'updateStatus']);
+        Route::post('/products/{id}/start-auction', [SellerProductController::class, 'startAuction'])
+            ->middleware('throttle:transactional');
     });
 
     // 6. Cart, Checkout, QR/VNPay Payment & Order Cancellation Routes (P6-05)

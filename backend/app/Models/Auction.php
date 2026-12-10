@@ -21,6 +21,10 @@ class Auction extends Model
 
     public const ENDED_RETENTION_DAYS = 7;
 
+    public const LAUNCH_MODE_IMMEDIATE = 'IMMEDIATE';
+
+    public const LAUNCH_MODE_MANUAL = 'MANUAL';
+
     public const OPEN_STATUSES = [
         AuctionStatus::SCHEDULED->value,
         AuctionStatus::LIVE->value,
@@ -54,6 +58,8 @@ class Auction extends Model
         'watch_count',
         'auction_starts_at',
         'auction_ends_at',
+        'launch_mode',
+        'duration_minutes',
         'extended_count',
         'last_extended_at',
         'closed_early_by_seller',
@@ -76,6 +82,7 @@ class Auction extends Model
             'closed_early_by_seller' => 'boolean',
             'auction_starts_at' => 'datetime',
             'auction_ends_at' => 'datetime',
+            'duration_minutes' => 'integer',
             'last_extended_at' => 'datetime',
             'closed_at' => 'datetime',
             'deleted_at' => 'datetime',

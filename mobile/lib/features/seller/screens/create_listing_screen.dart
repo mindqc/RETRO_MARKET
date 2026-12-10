@@ -114,6 +114,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
     final now = DateTime.now();
     setState(() {
       _selectedAuctionPreset = duration;
+      vm.auctionDurationMinutes = duration.inMinutes;
       vm.auctionStartsAt = now;
       vm.auctionEndsAt = now.add(duration);
     });
@@ -2381,6 +2382,38 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 16),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Thời điểm mở phiên đấu giá',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: _textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                _buildAuctionLaunchModeCard(
+                  cardKey: const Key('auction_launch_mode_immediate'),
+                  selected: vm.auctionLaunchMode != 'MANUAL',
+                  title: 'Đăng ngay sau khi duyệt',
+                  description:
+                      'Hệ thống tự động mở phiên và đưa lên Trang chủ ngay khi quản trị viên phê duyệt.',
+                  onTap: () => vm.setAuctionLaunchMode('IMMEDIATE'),
+                ),
+                const SizedBox(height: 10),
+                _buildAuctionLaunchModeCard(
+                  cardKey: const Key('auction_launch_mode_manual'),
+                  selected: vm.auctionLaunchMode == 'MANUAL',
+                  title: 'Chủ động mở phiên',
+                  description:
+                      'Lưu sẵn sau khi duyệt, bạn tự bấm mở đấu giá bất cứ lúc nào tại mục Sản phẩm của tôi.',
+                  onTap: () => vm.setAuctionLaunchMode('MANUAL'),
+                ),
+              ],
+            ),
           ],
           const SizedBox(height: 14),
 
@@ -2424,6 +2457,72 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildAuctionLaunchModeCard({
+    required Key cardKey,
+    required bool selected,
+    required String title,
+    required String description,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: cardKey,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? activeLightBg : _pageBackground,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? activeColor : _inputBorder,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                selected
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+                size: 20,
+                color: selected ? activeColor : _textSecondary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? activeDarkText : _textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    description,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: _textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3556,6 +3655,7 @@ class _CreateListingScreenState extends ConsumerState<CreateListingScreen> {
           double.tryParse(_bidIncrementController.text.trim()) ?? 10000.0;
       final now = DateTime.now();
       final duration = _selectedAuctionDuration(vm);
+      vm.auctionDurationMinutes = duration.inMinutes;
       vm.auctionStartsAt = now;
       vm.auctionEndsAt = now.add(duration);
     } else {

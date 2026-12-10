@@ -34,6 +34,8 @@ class SellerProductFormPayload {
   final double? reservePrice;
   final DateTime? auctionStartsAt;
   final DateTime? auctionEndsAt;
+  final String launchMode; // IMMEDIATE / MANUAL
+  final int? durationMinutes;
 
   const SellerProductFormPayload({
     required this.title,
@@ -62,6 +64,8 @@ class SellerProductFormPayload {
     this.reservePrice,
     this.auctionStartsAt,
     this.auctionEndsAt,
+    this.launchMode = 'IMMEDIATE',
+    this.durationMinutes,
   });
 
   bool get hasLabelImage =>
@@ -227,13 +231,27 @@ class SellerProductFormPayload {
       if (auctionEndsAt != null) {
         map['auction_ends_at'] = auctionEndsAt!.toIso8601String();
       }
-      if (auctionStartsAt != null && auctionEndsAt != null) {
-        final durationMinutes =
-            auctionEndsAt!.difference(auctionStartsAt!).inMinutes;
-        if (durationMinutes > 0) {
-          map['auction_duration_minutes'] = durationMinutes;
+      final normalizedLaunchMode =
+          launchMode.trim().toUpperCase() == 'MANUAL' ? 'MANUAL' : 'IMMEDIATE';
+      map['launch_mode'] = normalizedLaunchMode;
+
+      int resolvedDurationMinutes =
+          (durationMinutes != null && durationMinutes! > 0)
+              ? durationMinutes!
+              : 0;
+      if (resolvedDurationMinutes <= 0 &&
+          auctionStartsAt != null &&
+          auctionEndsAt != null) {
+        final computed = auctionEndsAt!.difference(auctionStartsAt!).inMinutes;
+        if (computed > 0) {
+          resolvedDurationMinutes = computed;
         }
       }
+      if (resolvedDurationMinutes <= 0) {
+        resolvedDurationMinutes = 15;
+      }
+      map['duration_minutes'] = resolvedDurationMinutes;
+      map['auction_duration_minutes'] = resolvedDurationMinutes;
     }
 
     return map;

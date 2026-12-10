@@ -27,6 +27,10 @@ class SellerProductItemModel {
   final String? brandName;
 
   // Auction specific configuration
+  final int? auctionId;
+  final String? auctionStatus;
+  final String? auctionLaunchMode;
+  final int? auctionDurationMinutes;
   final double? startingPrice;
   final double? bidIncrement;
   final double? reservePrice;
@@ -56,12 +60,49 @@ class SellerProductItemModel {
     this.categoryName,
     this.brandId,
     this.brandName,
+    this.auctionId,
+    this.auctionStatus,
+    this.auctionLaunchMode,
+    this.auctionDurationMinutes,
     this.startingPrice,
     this.bidIncrement,
     this.reservePrice,
     this.auctionStartsAt,
     this.auctionEndsAt,
   });
+
+  bool get isAuction => listingType.trim().toUpperCase() == 'AUCTION';
+
+  bool get isPublishedAuction =>
+      isAuction && status.trim().toUpperCase() != 'DRAFT';
+
+  String? get normalizedAuctionStatus {
+    final raw = auctionStatus?.trim().toUpperCase();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
+  bool get isAuctionScheduled =>
+      isAuction && normalizedAuctionStatus == 'SCHEDULED';
+
+  bool get isAuctionLive =>
+      isAuction &&
+      (normalizedAuctionStatus == 'LIVE' ||
+          normalizedAuctionStatus == 'ACTIVE');
+
+  bool get isAuctionEnded {
+    if (!isAuction) return false;
+    final s = normalizedAuctionStatus;
+    return s == 'ENDED' ||
+        s == 'CLOSED' ||
+        s == 'COMPLETED' ||
+        s == 'UNSOLD' ||
+        s == 'ENDED_UNSOLD' ||
+        s == 'WINNER_DEFAULTED' ||
+        s == 'CANCELLED';
+  }
+
+  bool get canSellerStartAuction =>
+      isAuction && status.trim().toUpperCase() == 'APPROVED' && isAuctionScheduled;
 
   factory SellerProductItemModel.fromJson(Map<String, dynamic> json) {
     String? imgUrl = SafeJsonParser.toNullableString(
@@ -113,6 +154,16 @@ class SellerProductItemModel {
     }
 
     // Check auction info
+    int? parsedAuctionId = SafeJsonParser.toNullableInt(json['auction_id']);
+    String? parsedAuctionStatus = SafeJsonParser.toNullableString(
+      json['auction_status'],
+    )?.trim().toUpperCase();
+    String? parsedLaunchMode = SafeJsonParser.toNullableString(
+      json['auction_launch_mode'] ?? json['launch_mode'],
+    )?.trim().toUpperCase();
+    int? parsedDurationMinutes = SafeJsonParser.toNullableInt(
+      json['auction_duration_minutes'] ?? json['duration_minutes'],
+    );
     double? startPrice = SafeJsonParser.toNullableDouble(
       json['starting_price'],
     );
@@ -127,16 +178,37 @@ class SellerProductItemModel {
       json['auction_ends_at'],
     );
 
-    if (json['active_auction'] is Map<String, dynamic>) {
-      final auc = json['active_auction'] as Map<String, dynamic>;
-      startPrice ??= SafeJsonParser.toNullableDouble(auc['starting_price']);
-      increment ??= SafeJsonParser.toNullableDouble(auc['min_bid_increment']);
-      reserve ??= SafeJsonParser.toNullableDouble(auc['reserve_price']);
+    final rawAuctionMap = json['auction'] is Map
+        ? Map<String, dynamic>.from(json['auction'] as Map)
+        : (json['active_auction'] is Map
+              ? Map<String, dynamic>.from(json['active_auction'] as Map)
+              : null);
+
+    if (rawAuctionMap != null) {
+      parsedAuctionId ??= SafeJsonParser.toNullableInt(rawAuctionMap['id']);
+      parsedAuctionStatus ??= SafeJsonParser.toNullableString(
+        rawAuctionMap['status'],
+      )?.trim().toUpperCase();
+      parsedLaunchMode ??= SafeJsonParser.toNullableString(
+        rawAuctionMap['launch_mode'],
+      )?.trim().toUpperCase();
+      parsedDurationMinutes ??= SafeJsonParser.toNullableInt(
+        rawAuctionMap['duration_minutes'],
+      );
+      startPrice ??= SafeJsonParser.toNullableDouble(
+        rawAuctionMap['starting_price'],
+      );
+      increment ??= SafeJsonParser.toNullableDouble(
+        rawAuctionMap['min_bid_increment'],
+      );
+      reserve ??= SafeJsonParser.toNullableDouble(
+        rawAuctionMap['reserve_price'],
+      );
       aStarts ??= SafeJsonParser.toNullableDateTime(
-        auc['starts_at'] ?? auc['auction_starts_at'],
+        rawAuctionMap['starts_at'] ?? rawAuctionMap['auction_starts_at'],
       );
       aEnds ??= SafeJsonParser.toNullableDateTime(
-        auc['ends_at'] ?? auc['auction_ends_at'],
+        rawAuctionMap['ends_at'] ?? rawAuctionMap['auction_ends_at'],
       );
     }
 
@@ -193,6 +265,10 @@ class SellerProductItemModel {
       categoryName: catName,
       brandId: bId,
       brandName: bName,
+      auctionId: parsedAuctionId,
+      auctionStatus: parsedAuctionStatus,
+      auctionLaunchMode: parsedLaunchMode,
+      auctionDurationMinutes: parsedDurationMinutes,
       startingPrice: startPrice,
       bidIncrement: increment,
       reservePrice: reserve,
@@ -206,6 +282,10 @@ class SellerProductItemModel {
     String? rejectionReason,
     bool? canRelist,
     int? availableQuantity,
+    int? auctionId,
+    String? auctionStatus,
+    String? auctionLaunchMode,
+    int? auctionDurationMinutes,
   }) {
     return SellerProductItemModel(
       id: id,
@@ -230,6 +310,11 @@ class SellerProductItemModel {
       categoryName: categoryName,
       brandId: brandId,
       brandName: brandName,
+      auctionId: auctionId ?? this.auctionId,
+      auctionStatus: auctionStatus ?? this.auctionStatus,
+      auctionLaunchMode: auctionLaunchMode ?? this.auctionLaunchMode,
+      auctionDurationMinutes:
+          auctionDurationMinutes ?? this.auctionDurationMinutes,
       startingPrice: startingPrice,
       bidIncrement: bidIncrement,
       reservePrice: reservePrice,

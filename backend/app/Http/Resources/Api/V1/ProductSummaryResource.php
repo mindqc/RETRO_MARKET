@@ -23,6 +23,19 @@ class ProductSummaryResource extends JsonResource
         $auctionStatus = $auction ? ($auction->status?->value ?? (string) $auction->status) : null;
         $isAuction = strtoupper((string) $this->listing_type) === 'AUCTION' || $auction !== null;
 
+        $auctionPayload = $auction ? [
+            'id' => $auction->id,
+            'auction_code' => $auction->auction_code,
+            'starting_price' => (float) $auction->starting_price,
+            'current_highest_bid' => (float) ($auction->current_highest_bid ?? $auction->starting_price),
+            'bid_count' => (int) $auction->bid_count,
+            'auction_starts_at' => $auction->auction_starts_at?->toIso8601String(),
+            'auction_ends_at' => $auction->auction_ends_at?->toIso8601String(),
+            'status' => $auctionStatus,
+            'launch_mode' => strtoupper((string) ($auction->launch_mode ?? 'IMMEDIATE')),
+            'duration_minutes' => (int) ($auction->duration_minutes ?? 15),
+        ] : null;
+
         return [
             'id' => $this->id,
             'product_code' => $this->product_code,
@@ -32,15 +45,8 @@ class ProductSummaryResource extends JsonResource
             'is_auction' => $isAuction,
             'auction_id' => $auction?->id,
             'auction_status' => $auctionStatus,
-            'active_auction' => $auction ? [
-                'id' => $auction->id,
-                'auction_code' => $auction->auction_code,
-                'starting_price' => (float) $auction->starting_price,
-                'current_highest_bid' => (float) ($auction->current_highest_bid ?? $auction->starting_price),
-                'bid_count' => (int) $auction->bid_count,
-                'auction_ends_at' => $auction->auction_ends_at?->toIso8601String(),
-                'status' => $auctionStatus,
-            ] : null,
+            'auction' => $auctionPayload,
+            'active_auction' => $auctionPayload,
             'condition' => $this->condition?->value ?? (string) $this->condition,
             'condition_percent' => $this->condition_percent !== null ? (int) $this->condition_percent : null,
             'color' => $this->color,

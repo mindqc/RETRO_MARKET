@@ -309,6 +309,22 @@ class SellerChannelRepository {
     return response.data?['data'] as Map<String, dynamic>? ?? {};
   }
 
+  /// Manually starts an approved SCHEDULED auction by its seller.
+  /// POST /api/v1/seller/products/{id}/start-auction
+  Future<Map<String, dynamic>> startSellerAuction(int productId) async {
+    final response = await dioClient.post<Map<String, dynamic>>(
+      '${ApiEndpoints.sellerProducts}/$productId/start-auction',
+    );
+    final rawData = response.data?['data'];
+    if (rawData is Map<String, dynamic>) {
+      return rawData;
+    }
+    if (rawData is Map) {
+      return Map<String, dynamic>.from(rawData);
+    }
+    return <String, dynamic>{};
+  }
+
   /// Fetches seller wallet balance, escrow held funds, and append-only ledger (M-SL-08)
   /// GET /api/v1/seller/wallet
   Future<SellerWalletOverviewModel> fetchWalletLedger({

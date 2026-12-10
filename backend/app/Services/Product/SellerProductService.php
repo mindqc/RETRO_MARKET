@@ -2,6 +2,7 @@
 
 namespace App\Services\Product;
 
+use App\Enums\AuctionStatus;
 use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
 use App\Exceptions\InvalidStateTransitionException;
@@ -17,6 +18,7 @@ use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -374,6 +376,16 @@ class SellerProductService
                     ? Auction::AUCTION_TIMEZONE
                     : 'Asia/Ho_Chi_Minh';
 
+                $rawLaunchMode = strtoupper(trim((string) ($data['launch_mode'] ?? $data['auction_launch_mode'] ?? Auction::LAUNCH_MODE_IMMEDIATE)));
+                $launchMode = in_array($rawLaunchMode, [Auction::LAUNCH_MODE_IMMEDIATE, Auction::LAUNCH_MODE_MANUAL], true)
+                    ? $rawLaunchMode
+                    : Auction::LAUNCH_MODE_IMMEDIATE;
+
+                $rawDurationMinutes = $data['duration_minutes'] ?? $data['auction_duration_minutes'] ?? null;
+                $explicitDurationMinutes = (is_numeric($rawDurationMinutes) && (int) $rawDurationMinutes > 0)
+                    ? (int) $rawDurationMinutes
+                    : null;
+
                 $explicitSession = null;
                 if (! empty($data['session_id']) && is_numeric($data['session_id'])) {
                     $explicitSession = AuctionSession::find((int) $data['session_id']);
@@ -385,7 +397,9 @@ class SellerProductService
                         : Carbon::parse($explicitSession->starts_at)->timezone($auctionTz);
                     $endsAt = ! empty($data['auction_ends_at'])
                         ? Carbon::parse($data['auction_ends_at'])->timezone($auctionTz)
-                        : Carbon::parse($explicitSession->ends_at)->timezone($auctionTz);
+                        : ($explicitDurationMinutes !== null
+                            ? $startsAt->copy()->addMinutes($explicitDurationMinutes)
+                            : Carbon::parse($explicitSession->ends_at)->timezone($auctionTz));
                 } else {
                     $startsAt = ! empty($data['auction_starts_at'])
                         ? Carbon::parse($data['auction_starts_at'])->timezone($auctionTz)
@@ -394,13 +408,15 @@ class SellerProductService
                     if (! empty($data['auction_ends_at'])) {
                         $endsAt = Carbon::parse($data['auction_ends_at'])->timezone($auctionTz);
                     } else {
-                        $durationMinutes = max(1, (int) ($data['auction_duration_minutes'] ?? 15));
-                        $endsAt = $startsAt->copy()->addMinutes($durationMinutes);
+                        $endsAt = $startsAt->copy()->addMinutes($explicitDurationMinutes ?? 15);
                     }
                 }
 
+                $computedDurationMinutes = (int) round($startsAt->diffInMinutes($endsAt, false));
+                $durationMinutes = $explicitDurationMinutes ?? ($computedDurationMinutes > 0 ? $computedDurationMinutes : 15);
+
                 if (! $endsAt->gt($startsAt)) {
-                    $endsAt = $startsAt->copy()->addMinutes(15);
+                    $endsAt = $startsAt->copy()->addMinutes($durationMinutes);
                 }
 
                 $session = $explicitSession ?? $this->resolveOrCreateAuctionSession(
@@ -440,6 +456,8 @@ class SellerProductService
                     'watch_count' => 0,
                     'auction_starts_at' => $startsAt,
                     'auction_ends_at' => $endsAt,
+                    'launch_mode' => $launchMode,
+                    'duration_minutes' => $durationMinutes,
                     'extended_count' => 0,
                     'closed_early_by_seller' => false,
                     'status' => 'SCHEDULED',
@@ -460,6 +478,10 @@ class SellerProductService
     {
         if ($product->seller_id !== $seller->id) {
             throw new RolePermissionDeniedException('Bạn không có quyền chỉnh sửa bài đăng này.');
+        }
+
+        if ($product->isLockedAuctionListing()) {
+            throw new InvalidStateTransitionException('Sản phẩm đấu giá đã đăng không thể chỉnh sửa hoặc ẩn.');
         }
 
         // BR-PR-05: Lock editing if sold, in active order, or live auction with bids
@@ -590,6 +612,10 @@ class SellerProductService
             throw new RolePermissionDeniedException('Bạn không có quyền thay đổi sản phẩm này.');
         }
 
+        if ($product->isLockedAuctionListing()) {
+            throw new InvalidStateTransitionException('Sản phẩm đấu giá đã đăng không thể chỉnh sửa hoặc ẩn.');
+        }
+
         $currentStatus = $product->status instanceof ProductStatus
             ? $product->status->value
             : (string) $product->status;
@@ -650,6 +676,128 @@ class SellerProductService
 
             return $lockedProduct->fresh(['images', 'primaryImage', 'category', 'brand', 'activeAuction', 'latestAuction']);
         });
+    }
+
+    /**
+     * Manually launch an approved SCHEDULED auction by its seller.
+     *
+     * @throws RolePermissionDeniedException
+     * @throws InvalidStateTransitionException
+     */
+    public function startSellerAuction(User $seller, int $productId): Auction
+    {
+        $result = DB::transaction(function () use ($seller, $productId): array {
+            $product = Product::query()
+                ->where('id', $productId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ((int) $product->seller_id !== (int) $seller->id) {
+                throw new RolePermissionDeniedException('Bạn không có quyền mở phiên đấu giá cho sản phẩm này.');
+            }
+
+            if (strtoupper((string) $product->listing_type) !== 'AUCTION') {
+                throw new InvalidStateTransitionException('Sản phẩm này không thuộc hình thức đấu giá.');
+            }
+
+            $productStatus = $product->status instanceof ProductStatus
+                ? $product->status->value
+                : (string) $product->status;
+
+            if (strtoupper($productStatus) !== ProductStatus::APPROVED->value) {
+                throw new InvalidStateTransitionException('Sản phẩm phải ở trạng thái đã duyệt (APPROVED) mới có thể mở phiên đấu giá.');
+            }
+
+            $auction = Auction::query()
+                ->where('product_id', $product->id)
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($auction === null) {
+                throw new InvalidStateTransitionException('Không tìm thấy phiên đấu giá tương ứng cho sản phẩm này.');
+            }
+
+            $auctionStatus = $auction->status instanceof AuctionStatus
+                ? $auction->status->value
+                : (string) $auction->status;
+
+            if (strtoupper($auctionStatus) !== AuctionStatus::SCHEDULED->value) {
+                throw new InvalidStateTransitionException('Phiên đấu giá không ở trạng thái chờ mở (SCHEDULED).');
+            }
+
+            $durationMinutes = (int) ($auction->duration_minutes ?? 0);
+            if ($durationMinutes <= 0 && $auction->auction_starts_at && $auction->auction_ends_at) {
+                $computedMinutes = (int) round(
+                    Carbon::parse($auction->auction_starts_at)
+                        ->diffInMinutes(Carbon::parse($auction->auction_ends_at), false)
+                );
+                if ($computedMinutes > 0) {
+                    $durationMinutes = $computedMinutes;
+                }
+            }
+            if ($durationMinutes <= 0) {
+                $durationMinutes = 15;
+            }
+
+            $activatedAt = now(Auction::AUCTION_TIMEZONE);
+            $auction->status = AuctionStatus::LIVE;
+            $auction->auction_starts_at = $activatedAt;
+            $auction->auction_ends_at = $activatedAt->copy()->addMinutes($durationMinutes);
+            $auction->duration_minutes = $durationMinutes;
+            $auction->save();
+
+            return [
+                'product' => $product,
+                'auction' => $auction->fresh(['product']),
+            ];
+        });
+
+        $this->clearMarketplaceCaches($result['product'], $result['auction']);
+
+        return $result['auction'];
+    }
+
+    /**
+     * Invalidate marketplace feed, product listing, and auction caches immediately after auction launch.
+     */
+    protected function clearMarketplaceCaches(Product $product, ?Auction $auction = null): void
+    {
+        try {
+            $cacheKeys = [
+                'home_feed',
+                'home:feed',
+                'home:auctions',
+                'home:live_auctions',
+                'api:home',
+                'api:v1:home',
+                'products:latest',
+                'products:featured',
+                'products:list',
+                'catalog:taxonomy',
+                'auctions:live',
+                'auctions:list',
+                'auctions:hub',
+                'auctions:upcoming',
+                "product:{$product->id}",
+                "products:{$product->id}",
+            ];
+
+            if ($auction !== null) {
+                $cacheKeys[] = "auction:{$auction->id}";
+                $cacheKeys[] = "auctions:{$auction->id}";
+            }
+
+            foreach ($cacheKeys as $key) {
+                Cache::forget($key);
+            }
+
+            if (Cache::getStore() instanceof \Illuminate\Cache\TaggableStore) {
+                Cache::tags(['home', 'products', 'auctions', 'catalog'])->flush();
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**

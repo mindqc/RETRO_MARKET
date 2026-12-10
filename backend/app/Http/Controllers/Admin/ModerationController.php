@@ -404,8 +404,10 @@ class ModerationController extends Controller
                 ->first();
 
             if ($auction !== null) {
-                $durationMinutes = 15;
-                if ($auction->auction_starts_at && $auction->auction_ends_at) {
+                $launchMode = strtoupper(trim((string) ($auction->launch_mode ?? Auction::LAUNCH_MODE_IMMEDIATE)));
+
+                $durationMinutes = (int) ($auction->duration_minutes ?? 0);
+                if ($durationMinutes <= 0 && $auction->auction_starts_at && $auction->auction_ends_at) {
                     $computedMinutes = (int) round(
                         Carbon::parse($auction->auction_starts_at)
                             ->diffInMinutes(Carbon::parse($auction->auction_ends_at), false)
@@ -414,12 +416,22 @@ class ModerationController extends Controller
                         $durationMinutes = $computedMinutes;
                     }
                 }
+                if ($durationMinutes <= 0) {
+                    $durationMinutes = 15;
+                }
 
-                $activatedAt = now(Auction::AUCTION_TIMEZONE);
-                $auction->status = AuctionStatus::LIVE;
-                $auction->auction_starts_at = $activatedAt;
-                $auction->auction_ends_at = $activatedAt->copy()->addMinutes($durationMinutes);
-                $auction->save();
+                if ($launchMode === Auction::LAUNCH_MODE_MANUAL) {
+                    $auction->status = AuctionStatus::SCHEDULED;
+                    $auction->duration_minutes = $durationMinutes;
+                    $auction->save();
+                } else {
+                    $activatedAt = now(Auction::AUCTION_TIMEZONE);
+                    $auction->status = AuctionStatus::LIVE;
+                    $auction->auction_starts_at = $activatedAt;
+                    $auction->auction_ends_at = $activatedAt->copy()->addMinutes($durationMinutes);
+                    $auction->duration_minutes = $durationMinutes;
+                    $auction->save();
+                }
 
                 $activatedAuction = $auction;
             }

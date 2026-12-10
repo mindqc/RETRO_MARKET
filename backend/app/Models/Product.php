@@ -288,6 +288,16 @@ class Product extends Model
         return $this->hasMany(ProductModerationLog::class, 'product_id');
     }
 
+    public function isLockedAuctionListing(): bool
+    {
+        $status = $this->status instanceof ProductStatus
+            ? $this->status->value
+            : (string) $this->status;
+
+        return strtoupper((string) $this->listing_type) === 'AUCTION'
+            && strtoupper($status) !== ProductStatus::DRAFT->value;
+    }
+
     public function auctions(): HasMany
     {
         return $this->hasMany(Auction::class, 'product_id');
@@ -295,7 +305,7 @@ class Product extends Model
 
     public function activeAuction(): HasOne
     {
-        return $this->hasOne(Auction::class, 'product_id')->whereIn('status', ['SCHEDULED', 'LIVE']);
+        return $this->hasOne(Auction::class, 'product_id')->whereIn('status', ['SCHEDULED', 'LIVE', 'ACTIVE']);
     }
 
     public function latestAuction(): HasOne

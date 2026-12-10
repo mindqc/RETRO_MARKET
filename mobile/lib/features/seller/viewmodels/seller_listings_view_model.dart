@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/error/api_exception.dart';
 import '../../../core/state/base_view_model.dart';
+import '../../../core/utils/safe_json_parser.dart';
 import '../models/seller_product_item_model.dart';
 import '../repositories/seller_channel_repository.dart';
 
@@ -15,6 +17,7 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   bool _hasLoadedOnce = false;
   String? _inFlightStatus;
   String? actionErrorMessage;
+  final Set<int> _startingAuctionProductIds = <int>{};
 
   SellerListingsViewModel({required this.repository});
 
@@ -23,6 +26,8 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
   bool get isLoadingMore => _isLoadingMore;
   bool get isLoadingProducts => _isLoadingProducts;
   bool get hasLoadedOnce => _hasLoadedOnce;
+  bool isStartingAuction(int productId) =>
+      _startingAuctionProductIds.contains(productId);
 
   String _normalizeStatus(String status) {
     final upper = status.trim().toUpperCase();
@@ -176,6 +181,40 @@ class SellerListingsViewModel extends BaseViewModel<List<SellerProductItemModel>
       return true;
     } catch (e) {
       return false;
+    }
+  }
+
+  /// Manually starts an approved SCHEDULED auction via POST /api/v1/seller/products/{id}/start-auction.
+  /// Returns the started auction ID on success, or null on failure.
+  Future<int?> startAuction(int productId, {int? fallbackAuctionId}) async {
+    if (_startingAuctionProductIds.contains(productId)) {
+      return null;
+    }
+
+    actionErrorMessage = null;
+    _startingAuctionProductIds.add(productId);
+    notifyListeners();
+
+    try {
+      final data = await repository.startSellerAuction(productId);
+      final nestedAuction = data['auction'] is Map
+          ? Map<String, dynamic>.from(data['auction'] as Map)
+          : null;
+      final startedAuctionId =
+          SafeJsonParser.toNullableInt(nestedAuction?['id'] ?? data['id']) ??
+          fallbackAuctionId;
+
+      await loadProducts(refresh: true, force: true);
+      return startedAuctionId;
+    } catch (e) {
+      actionErrorMessage = e is ApiException
+          ? e.message
+          : 'Không thể mở phiên đấu giá: $e';
+      notifyListeners();
+      return null;
+    } finally {
+      _startingAuctionProductIds.remove(productId);
+      notifyListeners();
     }
   }
 

@@ -65,6 +65,17 @@ class StoreProductRequest extends FormRequest
             }
         }
 
+        $rawLaunchMode = $this->filled('launch_mode')
+            ? $this->input('launch_mode')
+            : $this->input('auction_launch_mode');
+        if (is_string($rawLaunchMode) && trim($rawLaunchMode) !== '') {
+            $normalized['launch_mode'] = strtoupper(trim($rawLaunchMode));
+        }
+
+        if (! $this->filled('duration_minutes') && $this->filled('auction_duration_minutes')) {
+            $normalized['duration_minutes'] = $this->input('auction_duration_minutes');
+        }
+
         if ($normalized !== []) {
             $this->merge($normalized);
         }
@@ -144,6 +155,8 @@ class StoreProductRequest extends FormRequest
             'buy_now_price' => ['nullable', 'numeric', 'gt:0'],
             'auction_starts_at' => ['nullable', 'date'],
             'auction_ends_at' => ['nullable', 'date', 'after:auction_starts_at'],
+            'launch_mode' => ['nullable', 'string', 'in:IMMEDIATE,MANUAL'],
+            'duration_minutes' => ['nullable', 'integer', 'min:1', 'max:43200'],
             'auction_duration_minutes' => ['nullable', 'integer', 'min:1', 'max:43200'],
         ];
     }
@@ -204,6 +217,10 @@ class StoreProductRequest extends FormRequest
             'verification_image.max' => 'Dung lượng ảnh định danh sản phẩm không được vượt quá 5MB.',
             'authenticity_committed.required' => 'Người bán bắt buộc phải cam kết sản phẩm là hàng thật.',
             'authenticity_committed.accepted' => 'Người bán bắt buộc phải cam kết sản phẩm là hàng thật.',
+            'launch_mode.in' => 'Chế độ mở phiên đấu giá phải là IMMEDIATE hoặc MANUAL.',
+            'duration_minutes.integer' => 'Thời lượng phiên đấu giá phải là số nguyên (phút).',
+            'duration_minutes.min' => 'Thời lượng phiên đấu giá tối thiểu là 1 phút.',
+            'duration_minutes.max' => 'Thời lượng phiên đấu giá không được vượt quá 43200 phút.',
         ];
     }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/error/api_exception.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/services/server_time_service.dart';
 import '../../../core/theme/app_colors.dart';
@@ -23,6 +24,7 @@ import '../../cart/viewmodels/cart_view_model.dart';
 import '../../engagement/models/chat_context_card_model.dart';
 import '../../engagement/repositories/communication_engagement_repository.dart';
 import '../../engagement/viewmodels/notification_view_model.dart';
+import '../../seller/repositories/seller_channel_repository.dart';
 import '../models/auction_detail_model.dart';
 import '../viewmodels/live_auction_view_model.dart';
 import 'bid_placement_bottom_sheet.dart';
@@ -45,6 +47,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   int _currentPhotoIndex = 0;
   int _lastSeenAntiSnipingVersion = 0;
   bool _isNavigatingToPayment = false;
+  bool _isStartingAuction = false;
   LiveAuctionViewModel? _boundAuctionVm;
 
   // Locks bidding the exact moment the live auction countdown reaches 00:00:00
@@ -586,6 +589,52 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     );
   }
 
+  Future<void> _handleStartScheduledAuction(
+    BuildContext context,
+    LiveAuctionViewModel vm,
+    AuctionDetailModel auction,
+  ) async {
+    if (_isStartingAuction) return;
+    setState(() => _isStartingAuction = true);
+
+    try {
+      await ref
+          .read(sellerChannelRepositoryProvider)
+          .startSellerAuction(auction.productId);
+      if (!mounted) return;
+      setState(() {
+        _expiredForAuctionEndsAt = null;
+      });
+      await vm.loadAuction();
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Đã mở phiên đấu giá thành công!'),
+            backgroundColor: AppColors.pineDeep,
+          ),
+        );
+    } catch (e) {
+      if (!context.mounted) return;
+      final message = e is ApiException
+          ? e.message
+          : 'Không thể mở phiên đấu giá lúc này. Vui lòng thử lại.';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: AppColors.priceCrimson,
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _isStartingAuction = false);
+      }
+    }
+  }
+
   Future<void> _confirmAndSubmitQuickBid(
     BuildContext context,
     LiveAuctionViewModel vm,
@@ -1085,7 +1134,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
     final String statusTag;
     final Color statusTagBg;
     if (auction.isScheduled) {
-      statusTag = '⏰ SẮP DIỄN RA';
+      statusTag = '⏳ CHỜ MỞ PHIÊN';
       statusTagBg = AppColors.ctaTerracotta;
     } else if (isEndingSoon) {
       statusTag = '⚡ SẮP KẾT THÚC';
@@ -1158,56 +1207,82 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                auction.isLive
-                    ? Icons.gavel_rounded
-                    : Icons.lock_clock_outlined,
-                size: 17,
-                color: AppColors.starGold,
-              ),
-              const SizedBox(width: 7),
-              Text(
-                auction.isLive
-                    ? 'Thời gian còn lại của phiên đấu giá:'
-                    : (auction.isScheduled
-                          ? 'Thời gian mở phiên:'
-                          : 'Phiên đấu giá đã kết thúc:'),
-                style: AppTypography.bodySmall.copyWith(
-                  color: Colors.white.withValues(alpha: 0.9),
-                  fontWeight: FontWeight.w700,
+          if (auction.isScheduled) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: AppColors.starGold.withValues(alpha: 0.45),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ServerCountdownTimer(
-            endsAt: targetTime,
-            extendedCount: auction.extendedCount,
-            customClock: () => ServerTimeService.instance.now(),
-            onExpired: () {
-              if (!auction.isCompleted) {
-                if (auction.isLive && mounted) {
-                  setState(() {
-                    _wasLiveInCurrentSession = true;
-                    _expiredForAuctionEndsAt = auction.auctionEndsAt;
-                    _selectedQuickBidStep = null;
-                  });
-                }
-                unawaited(vm.refreshAfterExpiry(retryAttempt: 0, force: true));
-              }
-            },
-          ),
-          if (auction.isScheduled && auction.auctionStartsAt != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Khởi tranh lúc ${_formatDateTime(auction.auctionStartsAt!)}',
-              style: AppTypography.caption.copyWith(
-                color: AppColors.creamBadgeBg,
-                fontWeight: FontWeight.w600,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(
+                      Icons.hourglass_top_rounded,
+                      size: 18,
+                      color: AppColors.starGold,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Phiên đấu giá đã được duyệt và đang chờ người bán mở phiên',
+                      style: AppTypography.bodySmall.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
               ),
+            ),
+          ] else ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  auction.isLive
+                      ? Icons.gavel_rounded
+                      : Icons.lock_clock_outlined,
+                  size: 17,
+                  color: AppColors.starGold,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  auction.isLive
+                      ? 'Thời gian còn lại của phiên đấu giá:'
+                      : 'Phiên đấu giá đã kết thúc:',
+                  style: AppTypography.bodySmall.copyWith(
+                    color: Colors.white.withValues(alpha: 0.9),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ServerCountdownTimer(
+              endsAt: targetTime,
+              extendedCount: auction.extendedCount,
+              customClock: () => ServerTimeService.instance.now(),
+              onExpired: () {
+                if (auction.isLive && !auction.isCompleted) {
+                  if (mounted) {
+                    setState(() {
+                      _wasLiveInCurrentSession = true;
+                      _expiredForAuctionEndsAt = auction.auctionEndsAt;
+                      _selectedQuickBidStep = null;
+                    });
+                  }
+                  unawaited(vm.refreshAfterExpiry(retryAttempt: 0, force: true));
+                }
+              },
             ),
           ],
         ],
@@ -2333,8 +2408,10 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
         auction.isLive &&
         (_expiredForAuctionEndsAt == auction.auctionEndsAt ||
             !auction.auctionEndsAt.isAfter(ServerTimeService.instance.now()));
-    final isSettling = !auction.isCompleted && vm.isSettlingAfterExpiry;
+    final isSettling =
+        auction.isLive && !auction.isCompleted && vm.isSettlingAfterExpiry;
     final needsSettlementRetry =
+        auction.isLive &&
         !auction.isCompleted &&
         (vm.settlementFailed || (isLiveCountdownZero && !isSettling));
     final canPlaceBid =
@@ -2394,6 +2471,145 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                 _buildLoserEndedCard(context, auction)
               else
                 _buildViewerEndedCard(context, auction),
+            ] else if (auction.isScheduled) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.creamBadgeSoft,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.creamBadgeBorder),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.schedule_rounded,
+                      size: 18,
+                      color: AppColors.pineDeep,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Phiên đấu giá đã được duyệt và đang chờ người bán mở phiên',
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.pineDeep,
+                          fontWeight: FontWeight.w700,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isCurrentUserSeller) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    key: const Key('btn_start_scheduled_auction_now'),
+                    onPressed: _isStartingAuction
+                        ? null
+                        : () =>
+                            _handleStartScheduledAuction(context, vm, auction),
+                    icon: _isStartingAuction
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.play_arrow_rounded,
+                            color: Colors.white,
+                          ),
+                    label: Text(
+                      _isStartingAuction
+                          ? 'Đang mở phiên đấu giá...'
+                          : 'Mở đấu giá ngay',
+                      style: AppTypography.bodyMedium.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.ctaTerracotta,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 10),
+                if (auction.isWatching) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () =>
+                              _handleToggleReservation(context, vm, true),
+                          icon: const Icon(
+                            Icons.notifications_off_outlined,
+                            size: 17,
+                          ),
+                          label: const Text('Hủy giữ chỗ'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.textMuted,
+                            side: const BorderSide(color: AppColors.borderWarm),
+                            shape: const StadiumBorder(),
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => context.push(AppRoutes.myAuctions),
+                          icon: const Icon(Icons.gavel_rounded, size: 17),
+                          label: const Text('Đấu giá của tôi'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.pineBanner,
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      onPressed: () =>
+                          _handleToggleReservation(context, vm, true),
+                      icon: const Icon(
+                        Icons.notifications_active_outlined,
+                        color: Colors.white,
+                      ),
+                      label: Text(
+                        'Nhận thông báo khi mở phiên',
+                        style: AppTypography.bodyMedium.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.pineBanner,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ] else if (isCurrentUserSeller) ...[
               if (needsSettlementRetry)
                 SizedBox(
@@ -2473,103 +2689,6 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.pineDeep,
                       side: const BorderSide(color: AppColors.pineDeep),
-                      shape: const StadiumBorder(),
-                    ),
-                  ),
-                ),
-              ],
-            ] else if (auction.isScheduled) ...[
-              if (auction.isWatching) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.verifiedLeafBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.verifiedLeaf),
-                  ),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.check_circle_rounded,
-                        size: 18,
-                        color: AppColors.verifiedLeaf,
-                      ),
-                      SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          'Đã giữ chỗ tham gia • Sẽ nhắc trước giờ mở',
-                          style: TextStyle(
-                            color: AppColors.verifiedLeaf,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            _handleToggleReservation(context, vm, true),
-                        icon: const Icon(
-                          Icons.notifications_off_outlined,
-                          size: 17,
-                        ),
-                        label: const Text('Hủy giữ chỗ'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.textMuted,
-                          side: const BorderSide(color: AppColors.borderWarm),
-                          shape: const StadiumBorder(),
-                          minimumSize: const Size.fromHeight(44),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => context.push(AppRoutes.myAuctions),
-                        icon: const Icon(Icons.gavel_rounded, size: 17),
-                        label: const Text('Đấu giá của tôi'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.pineBanner,
-                          foregroundColor: Colors.white,
-                          shape: const StadiumBorder(),
-                          minimumSize: const Size.fromHeight(44),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: () =>
-                        _handleToggleReservation(context, vm, true),
-                    icon: const Icon(
-                      Icons.notifications_active_outlined,
-                      color: Colors.white,
-                    ),
-                    label: Text(
-                      'Đăng ký tham gia đấu giá',
-                      style: AppTypography.bodyMedium.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.pineBanner,
-                      foregroundColor: Colors.white,
                       shape: const StadiumBorder(),
                     ),
                   ),

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\InvalidStateTransitionException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\Product\StoreProductRequest;
 use App\Http\Requests\Api\V1\Product\UpdateProductRequest;
@@ -109,6 +110,15 @@ class SellerProductController extends Controller
     public function update(UpdateProductRequest $request, int $id): JsonResponse
     {
         $product = Product::with('images')->findOrFail($id);
+
+        if ((int) $product->seller_id !== (int) $request->user()->id) {
+            return ApiResponse::error('Bạn không có quyền chỉnh sửa bài đăng này.', 403);
+        }
+
+        if ($product->isLockedAuctionListing()) {
+            return ApiResponse::error('Sản phẩm đấu giá đã đăng không thể chỉnh sửa hoặc ẩn.', 422);
+        }
+
         $validated = $request->validated();
         if (! array_key_exists('brand_name', $validated) && $request->filled('brand_name')) {
             $validated['brand_name'] = trim((string) $request->input('brand_name'));
@@ -215,6 +225,14 @@ class SellerProductController extends Controller
 
         $product = Product::findOrFail($id);
 
+        if ((int) $product->seller_id !== (int) $request->user()->id) {
+            return ApiResponse::error('Bạn không có quyền thay đổi sản phẩm này.', 403);
+        }
+
+        if ($product->isLockedAuctionListing()) {
+            return ApiResponse::error('Sản phẩm đấu giá đã đăng không thể chỉnh sửa hoặc ẩn.', 422);
+        }
+
         $updated = $this->sellerProductService->quickUpdateSellerProduct(
             $request->user(),
             $product,
@@ -224,6 +242,49 @@ class SellerProductController extends Controller
         return ApiResponse::success(
             new ProductDetailResource($updated),
             'Cập nhật sản phẩm thành công.'
+        );
+    }
+
+    /**
+     * Allow seller to manually start an approved SCHEDULED auction.
+     * POST /api/v1/seller/products/{id}/start-auction
+     */
+    public function startAuction(Request $request, int $id): JsonResponse
+    {
+        try {
+            $auction = $this->sellerProductService->startSellerAuction($request->user(), $id);
+        } catch (InvalidStateTransitionException $e) {
+            return ApiResponse::error($e->getMessage(), 422);
+        }
+
+        $auctionStatus = $auction->status instanceof \BackedEnum
+            ? (string) $auction->status->value
+            : (string) $auction->status;
+
+        $auctionData = [
+            'id' => $auction->id,
+            'auction_code' => $auction->auction_code,
+            'product_id' => $auction->product_id,
+            'seller_id' => $auction->seller_id,
+            'session_id' => $auction->session_id,
+            'status' => $auctionStatus,
+            'launch_mode' => strtoupper((string) ($auction->launch_mode ?? 'IMMEDIATE')),
+            'duration_minutes' => (int) ($auction->duration_minutes ?? 15),
+            'starting_price' => (float) $auction->starting_price,
+            'min_bid_increment' => (float) $auction->min_bid_increment,
+            'reserve_price' => $auction->reserve_price !== null ? (float) $auction->reserve_price : null,
+            'current_highest_bid' => (float) ($auction->current_highest_bid ?? $auction->starting_price),
+            'bid_count' => (int) $auction->bid_count,
+            'auction_starts_at' => $auction->auction_starts_at?->toIso8601String(),
+            'auction_ends_at' => $auction->auction_ends_at?->toIso8601String(),
+        ];
+
+        return ApiResponse::success(
+            [
+                'auction' => $auctionData,
+                ...$auctionData,
+            ],
+            'Mở phiên đấu giá thành công.'
         );
     }
 

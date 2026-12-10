@@ -370,10 +370,33 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
                             conditionPercent: item.conditionPercent,
                             isCompact: true,
                           ),
-                          StatusPillBadge(
-                            status: item.status,
-                            isCompact: true,
-                          ),
+                          if (item.canSellerStartAuction)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF7ED),
+                                borderRadius: DesignTokens.borderRadiusFull,
+                                border: Border.all(
+                                  color: const Color(0xFFFDBA74),
+                                ),
+                              ),
+                              child: Text(
+                                'Đã duyệt • Chờ mở phiên',
+                                style: AppTypography.caption.copyWith(
+                                  color: const Color(0xFF9A3412),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            )
+                          else
+                            StatusPillBadge(
+                              status: item.status,
+                              isCompact: true,
+                            ),
                           if (!isAuction)
                             Text(
                               'Kho: ${item.availableQuantity}',
@@ -411,10 +434,221 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     );
   }
 
+  Future<void> _handleStartAuction(
+    SellerProductItemModel item,
+    SellerListingsViewModel vm,
+  ) async {
+    final startedAuctionId = await vm.startAuction(
+      item.id,
+      fallbackAuctionId: item.auctionId,
+    );
+    if (!mounted) return;
+
+    if (startedAuctionId != null && startedAuctionId > 0) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.pineDeep,
+            behavior: SnackBarBehavior.floating,
+            content: Text('Đã mở phiên đấu giá thành công!'),
+          ),
+        );
+      await context.push(AppRoutes.auctionRoomPath(startedAuctionId));
+      if (mounted) {
+        vm.loadProducts(refresh: true, force: true);
+      }
+    } else {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.priceCrimson,
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              vm.actionErrorMessage ?? 'Không thể mở phiên đấu giá lúc này.',
+            ),
+          ),
+        );
+    }
+  }
+
   Widget _buildContextActions(
     SellerProductItemModel item,
     SellerListingsViewModel vm,
   ) {
+    // Published AUCTION listings (status != DRAFT): completely lock Hide / Quick Edit / Edit
+    if (item.isPublishedAuction) {
+      final isStarting = vm.isStartingAuction(item.id);
+
+      // APPROVED + SCHEDULED: show primary "Mở đấu giá ngay" button
+      if (item.canSellerStartAuction) {
+        return Row(
+          children: [
+            const Icon(
+              Icons.schedule_rounded,
+              size: 15,
+              color: Color(0xFF9A3412),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Đã duyệt • Chờ mở phiên',
+                style: AppTypography.caption.copyWith(
+                  color: const Color(0xFF9A3412),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              key: Key('btn_start_auction_${item.id}'),
+              onPressed: isStarting ? null : () => _handleStartAuction(item, vm),
+              icon: isStarting
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.play_arrow_rounded, size: 17),
+              label: Text(
+                isStarting ? 'Đang mở...' : 'Mở đấu giá ngay',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.ctaTerracotta,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ],
+        );
+      }
+
+      // LIVE or ENDED auction: show only "Xem phiên đấu giá"
+      if ((item.isAuctionLive || item.isAuctionEnded) &&
+          item.auctionId != null &&
+          item.auctionId! > 0) {
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            ElevatedButton.icon(
+              key: Key('btn_view_auction_${item.id}'),
+              onPressed: () async {
+                await context.push(AppRoutes.auctionRoomPath(item.auctionId!));
+                if (mounted) {
+                  vm.loadProducts(refresh: true, force: true);
+                }
+              },
+              icon: const Icon(Icons.gavel_rounded, size: 15),
+              label: const Text(
+                'Xem phiên đấu giá',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.pineDeep,
+                foregroundColor: AppColors.textLight,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ],
+        );
+      }
+
+      // PENDING_REVIEW / PENDING_APPROVAL auction: waiting indicator only (no edit/hide)
+      if (item.status == 'PENDING_REVIEW' ||
+          item.status == 'PENDING_APPROVAL') {
+        return Row(
+          children: [
+            const Icon(
+              Icons.hourglass_top_rounded,
+              size: 15,
+              color: AppColors.creamBadgeText,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Đang chờ kiểm duyệt • Không thể chỉnh sửa',
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.creamBadgeText,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+
+      // Fallback for other published auction states (e.g. REJECTED/SOLD): view auction if available, never edit/hide
+      if (item.auctionId != null && item.auctionId! > 0) {
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            ElevatedButton.icon(
+              key: Key('btn_view_auction_${item.id}'),
+              onPressed: () async {
+                await context.push(AppRoutes.auctionRoomPath(item.auctionId!));
+                if (mounted) {
+                  vm.loadProducts(refresh: true, force: true);
+                }
+              },
+              icon: const Icon(Icons.gavel_rounded, size: 15),
+              label: const Text(
+                'Xem phiên đấu giá',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.pineDeep,
+                foregroundColor: AppColors.textLight,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ],
+        );
+      }
+
+      return Row(
+        children: [
+          const Icon(
+            Icons.lock_outline_rounded,
+            size: 15,
+            color: AppColors.textMuted,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Sản phẩm đấu giá đã đăng không thể chỉnh sửa hoặc ẩn',
+              style: AppTypography.caption.copyWith(
+                color: AppColors.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     final editButton = ElevatedButton.icon(
       key: Key('btn_edit_listing_${item.id}'),
       onPressed: () => _openEditListing(item, vm),
@@ -712,6 +946,9 @@ class _SellerListingsScreenState extends ConsumerState<SellerListingsScreen>
     SellerProductItemModel item,
     SellerListingsViewModel vm,
   ) async {
+    if (item.isPublishedAuction) {
+      return;
+    }
     final isAuction = item.listingType == 'AUCTION';
     final priceController = TextEditingController(
       text: item.price.toStringAsFixed(0),
