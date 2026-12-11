@@ -57,17 +57,15 @@ class DisputeService
                 throw new RolePermissionDeniedException('Bạn không có quyền mở khiếu nại cho đơn hàng này.');
             }
 
-            $referenceTimestamp = $lockedOrder->completed_at
-                ?? $lockedOrder->delivered_at
-                ?? $lockedOrder->shipment?->delivered_at;
+            if ($lockedOrder->created_at !== null) {
+                $deadlineAt = Carbon::parse($lockedOrder->created_at)
+                    ->copy()
+                    ->setTimezone('Asia/Ho_Chi_Minh')
+                    ->addDays(15);
 
-            if ($referenceTimestamp !== null) {
-                $referenceAt = Carbon::parse($referenceTimestamp)->setTimezone('Asia/Ho_Chi_Minh');
-                $now = now('Asia/Ho_Chi_Minh');
-
-                if ($referenceAt->copy()->addDays(14)->lt($now)) {
+                if (now('Asia/Ho_Chi_Minh')->greaterThan($deadlineAt)) {
                     throw ValidationException::withMessages([
-                        'order_id' => 'Đơn hàng đã quá 14 ngày kể từ khi giao/hoàn tất nên không còn hỗ trợ yêu cầu trả hàng hoàn tiền.',
+                        'order_id' => 'Đơn hàng đã quá thời hạn 15 ngày kể từ ngày mua nên không còn được yêu cầu Trả hàng / Hoàn tiền.',
                     ]);
                 }
             }

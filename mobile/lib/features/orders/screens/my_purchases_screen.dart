@@ -92,6 +92,16 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     }
   }
 
+  String _formatOrderTime(DateTime dateTime) {
+    final local = dateTime.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final year = local.year.toString();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day/$month/$year $hour:$minute';
+  }
+
   void _openOrderDetail(OrderModel order) {
     context
         .push(AppRoutes.orderDetailPath(order.id), extra: order)
@@ -448,6 +458,12 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
   Widget _buildOrderHeader(OrderModel order) {
     final String badgeStatus =
         order.isDisputed ? 'DISPUTED' : order.orderStatus;
+    final String? formattedCreatedAt =
+        order.createdAt != null ? _formatOrderTime(order.createdAt!) : null;
+    final String orderMetaText = [
+      if (order.orderCode.isNotEmpty) order.orderCode,
+      if (formattedCreatedAt != null) formattedCreatedAt,
+    ].join(' • ');
 
     return Row(
       children: [
@@ -484,9 +500,9 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              if (order.orderCode.isNotEmpty)
+              if (orderMetaText.isNotEmpty)
                 Text(
-                  order.orderCode,
+                  orderMetaText,
                   style: AppTypography.caption.copyWith(
                     color: AppColors.textMuted,
                   ),
@@ -640,6 +656,12 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
   }
 
   Widget _buildOrderFooter(OrderModel order, BuyerOrderViewModel vm) {
+    final Widget? actionButtons = _buildContextualButtons(order, vm);
+    final bool showDeliveredNotice = order.isDelivered && !order.hasDispute;
+    final bool showDisputeBanner = order.hasDispute;
+    final bool hasFooterExtras =
+        showDeliveredNotice || showDisputeBanner || actionButtons != null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -669,12 +691,12 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        if (order.isDelivered && !order.hasDispute) ...[
+        if (hasFooterExtras) const SizedBox(height: 12),
+        if (showDeliveredNotice) ...[
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 10),
+            margin: EdgeInsets.only(bottom: actionButtons != null ? 10 : 0),
             decoration: BoxDecoration(
               color: AppColors.verifiedLeafBg,
               borderRadius: DesignTokens.borderRadiusMd,
@@ -706,11 +728,11 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
             ),
           ),
         ],
-        if (order.hasDispute) ...[
+        if (showDisputeBanner) ...[
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 10),
+            margin: EdgeInsets.only(bottom: actionButtons != null ? 10 : 0),
             decoration: BoxDecoration(
               color: AppColors.priceCrimsonSoft,
               borderRadius: DesignTokens.borderRadiusMd,
@@ -744,15 +766,39 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
             ),
           ),
         ],
-        Align(
-          alignment: Alignment.centerRight,
-          child: _buildContextualButtons(order, vm),
-        ),
+        if (actionButtons != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: actionButtons,
+          ),
       ],
     );
   }
 
-  Widget _buildContextualButtons(OrderModel order, BuyerOrderViewModel vm) {
+  Widget _buildRebuyButton(OrderModel order) {
+    final isRebuying = _rebuyingOrderId == order.id;
+    return ElevatedButton.icon(
+      key: Key('btn_rebuy_order_${order.id}'),
+      style: _primaryActionStyle(),
+      onPressed: isRebuying ? null : () => _handleRebuyOrder(order),
+      icon: isRebuying
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            )
+          : const Icon(Icons.replay_rounded, size: 16),
+      label: Text(
+        isRebuying ? 'Đang xử lý...' : 'Mua lại',
+        style: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  Widget? _buildContextualButtons(OrderModel order, BuyerOrderViewModel vm) {
     if (order.hasDispute) {
       return Wrap(
         alignment: WrapAlignment.end,
@@ -806,11 +852,6 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
             style: _outlinedActionStyle(),
             onPressed: () => _handleCancelOrder(order, vm),
             child: const Text('Hủy'),
-          ),
-          OutlinedButton(
-            style: _outlinedActionStyle(),
-            onPressed: () => _openOrderDetail(order),
-            child: const Text('Chi tiết'),
           ),
         ],
       );
@@ -876,41 +917,28 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
     }
 
     if (order.isCancelled) {
-      final isRebuying = _rebuyingOrderId == order.id;
       return Wrap(
         alignment: WrapAlignment.end,
         spacing: 8,
         runSpacing: 8,
         children: [
-          OutlinedButton(
-            style: _outlinedActionStyle(),
-            onPressed: () => _openOrderDetail(order),
-            child: const Text('Chi tiết'),
-          ),
-          ElevatedButton.icon(
-            key: Key('btn_rebuy_order_${order.id}'),
-            style: _primaryActionStyle(),
-            onPressed: isRebuying ? null : () => _handleRebuyOrder(order),
-            icon: isRebuying
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.replay_rounded, size: 16),
-            label: Text(
-              isRebuying ? 'Đang xử lý...' : 'Mua lại',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
+          _buildRebuyButton(order),
         ],
       );
     }
 
     if (order.isCompleted) {
+      if (!order.canDispute) {
+        return Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildRebuyButton(order),
+          ],
+        );
+      }
+
       return Wrap(
         alignment: WrapAlignment.end,
         spacing: 8,
@@ -937,11 +965,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
       );
     }
 
-    return OutlinedButton(
-      style: _outlinedActionStyle(),
-      onPressed: () => _openOrderDetail(order),
-      child: const Text('Chi tiết'),
-    );
+    return null;
   }
 
   ButtonStyle _outlinedActionStyle() {

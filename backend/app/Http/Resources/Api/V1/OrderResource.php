@@ -78,6 +78,10 @@ class OrderResource extends JsonResource
             'completed_at' => $this->completed_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'cancelled_at' => $this->cancelled_at?->copy()->setTimezone($appTz)->toIso8601String(),
             'created_at' => $this->created_at?->copy()->setTimezone($appTz)->toIso8601String(),
+            'dispute_deadline_at' => $this->created_at?->copy()->setTimezone($appTz)->addDays(15)->toIso8601String(),
+            'can_dispute' => $this->resource instanceof \App\Models\Order
+                ? $this->resource->canOpenDispute()
+                : false,
             'items' => OrderItemResource::collection($this->whenLoaded('items')),
             'seller' => $this->whenLoaded('seller', function () {
                 return [

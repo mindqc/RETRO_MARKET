@@ -84,17 +84,15 @@ class DisputeController extends Controller
             throw new RolePermissionDeniedException('Bạn không có quyền mở khiếu nại cho đơn hàng này.');
         }
 
-        $referenceTimestamp = $order->completed_at
-            ?? $order->delivered_at
-            ?? $order->shipment?->delivered_at;
+        if ($order->created_at !== null) {
+            $deadlineAt = Carbon::parse($order->created_at)
+                ->copy()
+                ->setTimezone('Asia/Ho_Chi_Minh')
+                ->addDays(15);
 
-        if ($referenceTimestamp !== null) {
-            $referenceAt = Carbon::parse($referenceTimestamp)->setTimezone('Asia/Ho_Chi_Minh');
-            $now = now('Asia/Ho_Chi_Minh');
-
-            if ($referenceAt->copy()->addDays(14)->lt($now)) {
+            if (now('Asia/Ho_Chi_Minh')->greaterThan($deadlineAt)) {
                 return ApiResponse::error(
-                    'Đơn hàng đã quá 14 ngày kể từ khi giao/hoàn tất nên không còn hỗ trợ yêu cầu trả hàng hoàn tiền.',
+                    'Đơn hàng đã quá thời hạn 15 ngày kể từ ngày mua nên không còn được yêu cầu Trả hàng / Hoàn tiền.',
                     422
                 );
             }

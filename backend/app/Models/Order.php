@@ -113,6 +113,77 @@ class Order extends Model
             ->toIso8601String();
     }
 
+    /**
+     * Deadline for Return / Refund dispute requests: 15 days from order creation.
+     */
+    public function disputeDeadlineAt(): ?Carbon
+    {
+        if ($this->created_at === null) {
+            return null;
+        }
+
+        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+
+        return Carbon::instance($this->created_at)
+            ->copy()
+            ->setTimezone($tz)
+            ->addDays(15);
+    }
+
+    /**
+     * Determine whether the 15-day Return / Refund window from order creation has expired.
+     */
+    public function isDisputeWindowExpired(): bool
+    {
+        $deadline = $this->disputeDeadlineAt();
+        if ($deadline === null) {
+            return false;
+        }
+
+        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+
+        return now($tz)->greaterThan($deadline);
+    }
+
+    /**
+     * True only when order is COMPLETED, has no existing dispute, and now <= created_at + 15 days.
+     */
+    public function canOpenDispute(): bool
+    {
+        $orderStatus = $this->order_status instanceof OrderStatus
+            ? $this->order_status->value
+            : (string) $this->order_status;
+
+        if ($orderStatus !== OrderStatus::COMPLETED->value) {
+            return false;
+        }
+
+        $disputeStatus = $this->dispute_status instanceof DisputeStatus
+            ? $this->dispute_status->value
+            : (string) $this->dispute_status;
+
+        if ($disputeStatus !== '' && $disputeStatus !== DisputeStatus::NONE->value) {
+            return false;
+        }
+
+        $hasDisputeRecord = $this->relationLoaded('dispute')
+            ? $this->dispute !== null
+            : $this->dispute()->exists();
+
+        if ($hasDisputeRecord) {
+            return false;
+        }
+
+        $deadline = $this->disputeDeadlineAt();
+        if ($deadline === null) {
+            return false;
+        }
+
+        $tz = config('app.timezone') ?: 'Asia/Ho_Chi_Minh';
+
+        return now($tz)->lessThanOrEqualTo($deadline);
+    }
+
     // Relationships
     public function buyer(): BelongsTo
     {

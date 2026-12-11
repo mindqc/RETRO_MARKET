@@ -52,6 +52,7 @@ class OrderModel {
   final DateTime? completedAt;
   final DateTime? cancelledAt;
   final DateTime? createdAt;
+  final DateTime? disputeDeadlineAt;
 
   // Auxiliary IDs & Flags
   final int? paymentId;
@@ -61,6 +62,7 @@ class OrderModel {
   final String? shippingMethod;
   final int? activeDisputeId;
   final bool canReview;
+  final bool canDispute;
 
   // Relational Collections
   final List<OrderItemSnapshotModel> items;
@@ -107,6 +109,7 @@ class OrderModel {
     this.completedAt,
     this.cancelledAt,
     this.createdAt,
+    this.disputeDeadlineAt,
     this.paymentId,
     this.auctionId,
     this.orderSource,
@@ -114,6 +117,7 @@ class OrderModel {
     this.shippingMethod,
     this.activeDisputeId,
     this.canReview = false,
+    this.canDispute = false,
     this.items = const [],
     this.shipment,
     this.dispute,
@@ -170,8 +174,19 @@ class OrderModel {
   bool get canSellerRespondCancel => isPreparing && cancellationRequested;
 
   // Completion & Dispute Capabilities
+  DateTime? get effectiveDisputeDeadlineAt =>
+      disputeDeadlineAt ?? createdAt?.add(const Duration(days: 15));
+  bool get isDisputeWindowExpired {
+    final deadline = effectiveDisputeDeadlineAt;
+    if (deadline == null) {
+      return isCompleted && !hasDispute && !canDispute;
+    }
+    return DateTime.now().isAfter(deadline) ||
+        (isCompleted && !hasDispute && !canDispute);
+  }
+
   bool get canBuyerConfirmDelivery => isDelivered && !hasDispute;
-  bool get canBuyerOpenDispute => isCompleted && !hasDispute;
+  bool get canBuyerOpenDispute => isCompleted && !hasDispute && canDispute;
 
   OrderModel copyWith({
     String? orderStatus,
@@ -179,7 +194,23 @@ class OrderModel {
     int? activeDisputeId,
     DisputeModel? dispute,
     bool? canReview,
+    DateTime? disputeDeadlineAt,
+    bool? canDispute,
   }) {
+    final nextOrderStatus = orderStatus ?? this.orderStatus;
+    final nextDisputeStatus = disputeStatus ?? this.disputeStatus;
+    final nextActiveDisputeId = activeDisputeId ?? this.activeDisputeId;
+    final nextDispute = dispute ?? this.dispute;
+    final nextHasDispute =
+        nextDispute != null ||
+        (nextActiveDisputeId != null && nextActiveDisputeId > 0) ||
+        (nextDisputeStatus != 'NONE' && nextDisputeStatus.isNotEmpty);
+    final nextCanDispute =
+        canDispute ??
+        (nextHasDispute
+            ? false
+            : (nextOrderStatus == 'COMPLETED' ? this.canDispute : false));
+
     return OrderModel(
       id: id,
       orderCode: orderCode,
@@ -194,10 +225,10 @@ class OrderModel {
       recipientPhone: recipientPhone,
       fullAddress: fullAddress,
       shippingAddressSnapshot: shippingAddressSnapshot,
-      orderStatus: orderStatus ?? this.orderStatus,
+      orderStatus: nextOrderStatus,
       paymentStatus: paymentStatus,
       escrowStatus: escrowStatus,
-      disputeStatus: disputeStatus ?? this.disputeStatus,
+      disputeStatus: nextDisputeStatus,
       itemSubtotal: itemSubtotal,
       shippingFee: shippingFee,
       buyerProtectionFee: buyerProtectionFee,
@@ -217,16 +248,18 @@ class OrderModel {
       completedAt: completedAt,
       cancelledAt: cancelledAt,
       createdAt: createdAt,
+      disputeDeadlineAt: disputeDeadlineAt ?? this.disputeDeadlineAt,
       paymentId: paymentId,
       auctionId: auctionId,
       orderSource: orderSource,
       paymentMethod: paymentMethod,
       shippingMethod: shippingMethod,
-      activeDisputeId: activeDisputeId ?? this.activeDisputeId,
+      activeDisputeId: nextActiveDisputeId,
       canReview: canReview ?? this.canReview,
+      canDispute: nextCanDispute,
       items: items,
       shipment: shipment,
-      dispute: dispute ?? this.dispute,
+      dispute: nextDispute,
       trackingStep: trackingStep,
       nextTrackingLabel: nextTrackingLabel,
       trackingEvents: trackingEvents,
@@ -450,6 +483,41 @@ class OrderModel {
       );
     }
 
+    final DateTime? parsedCreatedAt = SafeJsonParser.toNullableDateTime(
+      json['created_at'],
+    );
+    final DateTime? parsedDisputeDeadlineAt =
+        SafeJsonParser.toNullableDateTime(json['dispute_deadline_at']) ??
+        parsedCreatedAt?.add(const Duration(days: 15));
+    final DisputeModel? parsedDispute = json['dispute'] is Map<String, dynamic>
+        ? DisputeModel.fromJson(json['dispute'] as Map<String, dynamic>)
+        : (json['dispute'] is Map
+            ? DisputeModel.fromJson(
+                Map<String, dynamic>.from(json['dispute'] as Map),
+              )
+            : null);
+    final int? parsedActiveDisputeId = SafeJsonParser.toNullableInt(
+      json['active_dispute_id'] ??
+          json['dispute_id'] ??
+          (json['dispute'] is Map ? (json['dispute'] as Map)['id'] : null),
+    );
+    final bool hasExistingDispute =
+        parsedDispute != null ||
+        (parsedActiveDisputeId != null && parsedActiveDisputeId > 0) ||
+        (dStatus != 'NONE' && dStatus.isNotEmpty);
+    final bool fallbackCanDispute =
+        oStatus == 'COMPLETED' &&
+        !hasExistingDispute &&
+        parsedDisputeDeadlineAt != null &&
+        !DateTime.now().isAfter(parsedDisputeDeadlineAt);
+    final bool parsedCanDispute =
+        json.containsKey('can_dispute') && json['can_dispute'] != null
+            ? SafeJsonParser.toBool(
+                json['can_dispute'],
+                defaultValue: fallbackCanDispute,
+              )
+            : fallbackCanDispute;
+
     return OrderModel(
       id: SafeJsonParser.toInt(json['id']),
       orderCode: SafeJsonParser.toStringValue(
@@ -502,30 +570,22 @@ class OrderModel {
       ),
       completedAt: SafeJsonParser.toNullableDateTime(json['completed_at']),
       cancelledAt: SafeJsonParser.toNullableDateTime(json['cancelled_at']),
-      createdAt: SafeJsonParser.toNullableDateTime(json['created_at']),
+      createdAt: parsedCreatedAt,
+      disputeDeadlineAt: parsedDisputeDeadlineAt,
       paymentId: pId,
       auctionId: parsedAuctionId,
       orderSource: SafeJsonParser.toNullableString(json['order_source']),
       paymentMethod: parsedPaymentMethod,
       shippingMethod: SafeJsonParser.toNullableString(json['shipping_method']),
-      activeDisputeId: SafeJsonParser.toNullableInt(
-        json['active_dispute_id'] ??
-            json['dispute_id'] ??
-            (json['dispute'] is Map ? (json['dispute'] as Map)['id'] : null),
-      ),
+      activeDisputeId: parsedActiveDisputeId,
       canReview: SafeJsonParser.toBool(
         json['can_review'],
         defaultValue: oStatus == 'COMPLETED',
       ),
+      canDispute: parsedCanDispute,
       items: itemsList,
       shipment: shipmentObj,
-      dispute: json['dispute'] is Map<String, dynamic>
-          ? DisputeModel.fromJson(json['dispute'] as Map<String, dynamic>)
-          : (json['dispute'] is Map
-              ? DisputeModel.fromJson(
-                  Map<String, dynamic>.from(json['dispute'] as Map),
-                )
-              : null),
+      dispute: parsedDispute,
       trackingStep: parsedTrackingStep,
       nextTrackingLabel: parsedNextTrackingLabel,
       trackingEvents: effectiveTrackingEvents,

@@ -381,6 +381,9 @@ class _PurchaseOrderDetailScreenState
   Widget _buildOrderHero(OrderModel order) {
     final String badgeStatus =
         order.isDisputed ? 'DISPUTED' : order.orderStatus;
+    final DateTime? disputeDeadline = order.effectiveDisputeDeadlineAt;
+    final bool showCompletedReturnPolicyNote =
+        order.isCompleted && !order.hasDispute;
 
     return RetroPineSpotlightContainer(
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
@@ -433,6 +436,72 @@ class _PurchaseOrderDetailScreenState
               StatusPillBadge(status: badgeStatus, isCompact: true),
             ],
           ),
+          if (order.createdAt != null || showCompletedReturnPolicyNote) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: DesignTokens.borderRadiusMd,
+                border: Border.all(
+                  color: AppColors.creamBadgeBg.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (order.createdAt != null)
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.schedule_rounded,
+                          size: 14,
+                          color: AppColors.creamBadgeBg,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Thời gian đặt hàng: ${_formatTimestamp(order.createdAt!)}',
+                            style: AppTypography.caption.copyWith(
+                              color: Colors.white.withValues(alpha: 0.94),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (showCompletedReturnPolicyNote) ...[
+                    if (order.createdAt != null) const SizedBox(height: 5),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          order.canDispute
+                              ? Icons.verified_user_outlined
+                              : Icons.info_outline_rounded,
+                          size: 14,
+                          color: AppColors.creamBadgeBg,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            order.canDispute && disputeDeadline != null
+                                ? 'Hỗ trợ Trả hàng / Hoàn tiền đến hết ${_formatTimestamp(disputeDeadline)}'
+                                : 'Đã quá hạn 15 ngày Trả hàng / Hoàn tiền',
+                            style: AppTypography.caption.copyWith(
+                              color: AppColors.creamBadgeBg,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1301,23 +1370,150 @@ class _PurchaseOrderDetailScreenState
     );
   }
 
-  bool _isOver14DaysSinceDeliveryOrCompletion(OrderModel order) {
-    final DateTime? referenceAt =
-        order.completedAt ?? order.deliveredAt ?? order.shipment?.deliveredAt;
-    if (referenceAt == null) return false;
-    final DateTime now = ServerTimeService.instance.now();
-    return now.difference(referenceAt) > const Duration(days: 14);
-  }
-
   Widget _buildBottomActionBar(OrderModel order, BuyerOrderViewModel vm) {
-    final bool isReturnWindowExpired =
-        _isOver14DaysSinceDeliveryOrCompletion(order);
-    final bool canRequestReturnOrDispute =
-        order.canBuyerOpenDispute && !isReturnWindowExpired;
-    final bool showReturnExpiredNote =
-        (order.isDelivered || order.isCompleted) &&
-        isReturnWindowExpired &&
-        order.activeDisputeId == null;
+    final bool canRequestReturnOrDispute = order.canBuyerOpenDispute;
+    final bool isCompletedReturnExpired =
+        order.isCompleted && !order.hasDispute && !order.canDispute;
+    final bool showReturnExpiredNote = isCompletedReturnExpired;
+    final bool showRebuyButton = order.isCancelled || isCompletedReturnExpired;
+
+    final List<Widget> wrapActions = [
+      if (order.canBuyerCancelImmediately || order.canBuyerRequestCancel)
+        OutlinedButton(
+          key: const Key('btn_cancel_order_cta'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.priceCrimson,
+            side: const BorderSide(color: AppColors.priceCrimson),
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () => _handleCancelOrder(order, vm),
+          child: Text(
+            order.isPreparing ? 'Xin hủy đơn' : 'Hủy đơn hàng',
+          ),
+        ),
+      if (canRequestReturnOrDispute)
+        OutlinedButton(
+          key: const Key('btn_open_dispute_cta'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.textCharcoal,
+            backgroundColor: AppColors.surfaceWarm,
+            side: const BorderSide(
+              color: AppColors.borderWarm,
+              width: 1.2,
+            ),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 11,
+            ),
+          ),
+          onPressed: () => _openReturnRefundRequest(order),
+          child: const Text(
+            'Trả hàng / Hoàn tiền',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      if (order.activeDisputeId != null)
+        ElevatedButton.icon(
+          icon: const Icon(Icons.gavel_rounded, size: 16),
+          label: const Text('Xem hồ sơ khiếu nại'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.priceCrimson,
+            foregroundColor: AppColors.textLight,
+            elevation: 0,
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () => context.push(
+            AppRoutes.disputeDetailPath(order.activeDisputeId!),
+            extra: order.dispute,
+          ),
+        ),
+      if (order.isCompleted &&
+          order.canDispute &&
+          order.canReview &&
+          !order.hasDispute)
+        ElevatedButton.icon(
+          key: const Key('btn_review_order_cta'),
+          icon: const Icon(Icons.star_rounded, size: 18),
+          label: const Text(
+            'Đánh giá Shop',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.ctaTerracotta,
+            foregroundColor: AppColors.textLight,
+            elevation: 0,
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 11,
+            ),
+          ),
+          onPressed: () => _openShopReviewSheet(order, vm),
+        ),
+      if (order.isPendingPayment)
+        ElevatedButton.icon(
+          icon: const Icon(Icons.qr_code_rounded, size: 18),
+          label: const Text(
+            'Thanh toán QR ngay',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.ctaTerracotta,
+            foregroundColor: AppColors.textLight,
+            shape: const StadiumBorder(),
+          ),
+          onPressed: () {
+            context
+                .push(
+                  AppRoutes.paymentQrPath(
+                    order.paymentId ?? order.id,
+                  ),
+                )
+                .then((_) {
+                  if (mounted) {
+                    ref
+                        .read(buyerOrderViewModelProvider)
+                        .loadOrderDetail(widget.orderId);
+                  }
+                });
+          },
+        ),
+      if (showRebuyButton)
+        ElevatedButton.icon(
+          key: const Key('btn_rebuy_order_detail'),
+          icon: _isRebuying
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.replay_rounded, size: 18),
+          label: Text(
+            _isRebuying ? 'Đang xử lý...' : 'Mua lại',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.ctaTerracotta,
+            foregroundColor: AppColors.textLight,
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 11,
+            ),
+          ),
+          onPressed: _isRebuying ? null : () => _handleRebuyOrder(order),
+        ),
+    ];
+
+    if (!showReturnExpiredNote &&
+        !order.canBuyerConfirmDelivery &&
+        wrapActions.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -1350,7 +1546,7 @@ class _PurchaseOrderDetailScreenState
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Đã quá thời hạn 14 ngày hỗ trợ trả hàng hoàn tiền.',
+                        'Đã quá hạn 15 ngày Trả hàng / Hoàn tiền',
                         style: AppTypography.caption.copyWith(
                           color: AppColors.textMuted,
                           fontStyle: FontStyle.italic,
@@ -1418,143 +1614,14 @@ class _PurchaseOrderDetailScreenState
                     : () => _handleConfirmReceived(order, vm),
               ),
             ],
-            Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (order.canBuyerCancelImmediately ||
-                    order.canBuyerRequestCancel)
-                  OutlinedButton(
-                    key: const Key('btn_cancel_order_cta'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.priceCrimson,
-                      side: const BorderSide(color: AppColors.priceCrimson),
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: () => _handleCancelOrder(order, vm),
-                    child: Text(
-                      order.isPreparing ? 'Xin hủy đơn' : 'Hủy đơn hàng',
-                    ),
-                  ),
-                if (canRequestReturnOrDispute)
-                  OutlinedButton(
-                    key: const Key('btn_open_dispute_cta'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.textCharcoal,
-                      backgroundColor: AppColors.surfaceWarm,
-                      side: const BorderSide(
-                        color: AppColors.borderWarm,
-                        width: 1.2,
-                      ),
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 11,
-                      ),
-                    ),
-                    onPressed: () => _openReturnRefundRequest(order),
-                    child: const Text(
-                      'Trả hàng / Hoàn tiền',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                if (order.activeDisputeId != null)
-                  ElevatedButton.icon(
-                    icon: const Icon(Icons.gavel_rounded, size: 16),
-                    label: const Text('Xem hồ sơ khiếu nại'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.priceCrimson,
-                      foregroundColor: AppColors.textLight,
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: () => context.push(
-                      AppRoutes.disputeDetailPath(order.activeDisputeId!),
-                      extra: order.dispute,
-                    ),
-                  ),
-                if (order.isCompleted && order.canReview && !order.hasDispute)
-                  ElevatedButton.icon(
-                    key: const Key('btn_review_order_cta'),
-                    icon: const Icon(Icons.star_rounded, size: 18),
-                    label: const Text(
-                      'Đánh giá Shop',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.ctaTerracotta,
-                      foregroundColor: AppColors.textLight,
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 11,
-                      ),
-                    ),
-                    onPressed: () => _openShopReviewSheet(order, vm),
-                  ),
-                if (order.isPendingPayment)
-                  ElevatedButton.icon(
-                    icon: const Icon(Icons.qr_code_rounded, size: 18),
-                    label: const Text(
-                      'Thanh toán QR ngay',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.ctaTerracotta,
-                      foregroundColor: AppColors.textLight,
-                      shape: const StadiumBorder(),
-                    ),
-                    onPressed: () {
-                      context
-                          .push(
-                            AppRoutes.paymentQrPath(
-                              order.paymentId ?? order.id,
-                            ),
-                          )
-                          .then((_) {
-                            if (mounted) {
-                              ref
-                                  .read(buyerOrderViewModelProvider)
-                                  .loadOrderDetail(widget.orderId);
-                            }
-                          });
-                    },
-                  ),
-                if (order.isCancelled)
-                  ElevatedButton.icon(
-                    key: const Key('btn_rebuy_order_detail'),
-                    icon: _isRebuying
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.replay_rounded, size: 18),
-                    label: Text(
-                      _isRebuying ? 'Đang xử lý...' : 'Mua lại',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.ctaTerracotta,
-                      foregroundColor: AppColors.textLight,
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 11,
-                      ),
-                    ),
-                    onPressed: _isRebuying
-                        ? null
-                        : () => _handleRebuyOrder(order),
-                  ),
-              ],
-            ),
+            if (wrapActions.isNotEmpty)
+              Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: wrapActions,
+              ),
           ],
         ),
       ),

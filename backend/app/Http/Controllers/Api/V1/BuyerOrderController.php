@@ -305,7 +305,7 @@ class BuyerOrderController extends Controller
             ? 'Xác nhận nhận hàng thành công. Đơn hàng COD đã hoàn tất và doanh số đã được ghi nhận cho người bán.'
             : 'Xác nhận nhận hàng thành công. Tiền hàng đã được giải ngân vào số dư khả dụng của người bán.';
 
-        $completedOrder->loadMissing(['items.product.primaryImage', 'items.product.images']);
+        $completedOrder->loadMissing(['items.product.primaryImage', 'items.product.images', 'dispute']);
 
         return ApiResponse::success(
             new OrderResource($completedOrder),
