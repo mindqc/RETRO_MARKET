@@ -33,13 +33,17 @@ class SellerWalletOverviewModel {
     final double balance = SafeJsonParser.toDouble(
       json['available_balance'] ?? json['wallet_balance'],
     );
-    final double escrow = SafeJsonParser.toDouble(json['escrow_held_balance']);
+    final double escrow = SafeJsonParser.toDouble(
+      json['pending_balance'] ??
+          json['escrow_holding'] ??
+          json['escrow_held_balance'],
+    );
     final double earned = SafeJsonParser.toDouble(
       json['total_earned'],
       defaultValue: balance + escrow,
     );
     final double sales = SafeJsonParser.toDouble(
-      json['total_sales'],
+      json['total_sales'] ?? json['revenue'] ?? json['total_revenue'],
       defaultValue: earned,
     );
 

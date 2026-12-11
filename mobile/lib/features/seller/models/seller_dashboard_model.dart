@@ -19,6 +19,7 @@ class SellerDashboardModel {
   final int ordersToProcessCount;
   final int disputedOrdersCount;
   final int cancelledOrdersCount;
+  final int cancelledDisputedCount;
   final int pendingReviewCount;
   final int rejectedProductsCount;
   final int activeProductsCount;
@@ -44,20 +45,26 @@ class SellerDashboardModel {
     this.ordersToProcessCount = 0,
     this.disputedOrdersCount = 0,
     this.cancelledOrdersCount = 0,
+    int? cancelledDisputedCount,
     this.pendingReviewCount = 0,
     this.rejectedProductsCount = 0,
     this.activeProductsCount = 0,
     this.hiddenProductsCount = 0,
     this.soldOutProductsCount = 0,
     this.activeAuctionsCount = 0,
-  });
+  }) : cancelledDisputedCount =
+            cancelledDisputedCount ?? (disputedOrdersCount + cancelledOrdersCount);
 
-  /// Backward-compatible aliases
+  /// Backward-compatible & canonical aliases
   int get paidOrdersCount => pendingShipmentCount;
   int get soldProductsCount => soldOutProductsCount;
-  int get cancelledOrDisputedOrdersCount =>
-      disputedOrdersCount + cancelledOrdersCount;
+  int get preparingCount => ordersToProcessCount;
+  int get shippingCount => shippingOrdersCount;
+  int get completedCount => completedOrdersCount;
+  int get cancelledOrDisputedOrdersCount => cancelledDisputedCount;
   double get availableBalance => walletBalance;
+  double get pendingBalance => escrowHeldBalance;
+  double get revenue => effectiveTotalSales;
   double get effectiveTotalSales =>
       totalSales > 0 ? totalSales : totalRevenue;
 
@@ -79,16 +86,51 @@ class SellerDashboardModel {
           actionCounters['orders_pending_shipment'] ??
           json['paid_orders_count'],
     );
-    final preparing = SafeJsonParser.toInt(
+    final preparingOnly = SafeJsonParser.toInt(
       json['preparing_orders_count'] ?? actionCounters['orders_preparing'],
     );
     final toProcess = SafeJsonParser.toInt(
-      json['orders_to_process_count'] ?? actionCounters['orders_to_process'],
-      defaultValue: pendingShip + preparing,
+      json['preparing_count'] ??
+          json['orders_to_process_count'] ??
+          actionCounters['orders_to_process'],
+      defaultValue: pendingShip + preparingOnly,
     );
-    final parsedRevenue = SafeJsonParser.toDouble(json['total_revenue']);
+
+    final deliveredCount = SafeJsonParser.toInt(
+      json['delivered_orders_count'] ?? actionCounters['orders_delivered'],
+    );
+    final rawShippingCount = json['shipping_count'] ??
+        json['shipping_orders_count'] ??
+        actionCounters['orders_shipping'];
+    final shippingCombined = rawShippingCount != null
+        ? SafeJsonParser.toInt(rawShippingCount)
+        : deliveredCount;
+
+    final completedCount = SafeJsonParser.toInt(
+      json['completed_count'] ??
+          json['completed_orders_count'] ??
+          actionCounters['orders_completed'],
+    );
+
+    final disputedCount = SafeJsonParser.toInt(
+      json['disputed_orders_count'] ??
+          actionCounters['orders_disputed'] ??
+          actionCounters['open_disputes'],
+    );
+    final cancelledCount = SafeJsonParser.toInt(
+      json['cancelled_orders_count'] ?? actionCounters['orders_cancelled'],
+    );
+    final rawCancelledDisputed = json['cancelled_disputed_count'] ??
+        actionCounters['orders_cancelled_disputed'];
+    final cancelledDisputed = rawCancelledDisputed != null
+        ? SafeJsonParser.toInt(rawCancelledDisputed)
+        : (cancelledCount + disputedCount);
+
+    final parsedRevenue = SafeJsonParser.toDouble(
+      json['revenue'] ?? json['total_revenue'] ?? json['total_sales'],
+    );
     final parsedSales = SafeJsonParser.toDouble(
-      json['total_sales'],
+      json['total_sales'] ?? json['revenue'] ?? json['total_revenue'],
       defaultValue: parsedRevenue,
     );
 
@@ -100,28 +142,25 @@ class SellerDashboardModel {
       walletBalance: SafeJsonParser.toDouble(
         json['available_balance'] ?? json['wallet_balance'],
       ),
-      escrowHeldBalance: SafeJsonParser.toDouble(json['escrow_held_balance']),
+      escrowHeldBalance: SafeJsonParser.toDouble(
+        json['pending_balance'] ??
+            json['escrow_holding'] ??
+            json['escrow_held_balance'],
+      ),
       totalRevenue: parsedRevenue,
       totalSales: parsedSales > 0 ? parsedSales : parsedRevenue,
       averageRating:
           SafeJsonParser.toDouble(json['average_rating'], defaultValue: 0.0),
       reviewCount: SafeJsonParser.toInt(json['review_count']),
-      completedOrdersCount: SafeJsonParser.toInt(json['completed_orders_count']),
+      completedOrdersCount: completedCount,
       pendingShipmentCount: pendingShip,
-      preparingOrdersCount: preparing,
-      shippingOrdersCount: SafeJsonParser.toInt(
-        json['shipping_orders_count'] ?? actionCounters['orders_shipping'],
-      ),
-      deliveredOrdersCount: SafeJsonParser.toInt(
-        json['delivered_orders_count'] ?? actionCounters['orders_delivered'],
-      ),
+      preparingOrdersCount: preparingOnly,
+      shippingOrdersCount: shippingCombined,
+      deliveredOrdersCount: deliveredCount,
       ordersToProcessCount: toProcess,
-      disputedOrdersCount: SafeJsonParser.toInt(
-        actionCounters['open_disputes'] ?? json['disputed_orders_count'],
-      ),
-      cancelledOrdersCount: SafeJsonParser.toInt(
-        json['cancelled_orders_count'] ?? actionCounters['orders_cancelled'],
-      ),
+      disputedOrdersCount: disputedCount,
+      cancelledOrdersCount: cancelledCount,
+      cancelledDisputedCount: cancelledDisputed,
       pendingReviewCount: SafeJsonParser.toInt(
         actionCounters['products_pending_review'] ??
             json['pending_review_count'],
@@ -151,12 +190,21 @@ class SellerDashboardModel {
       'trust_score': trustScore,
       'wallet_balance': walletBalance,
       'available_balance': walletBalance,
+      'pending_balance': escrowHeldBalance,
+      'escrow_holding': escrowHeldBalance,
       'escrow_held_balance': escrowHeldBalance,
+      'revenue': effectiveTotalSales,
       'total_revenue': totalRevenue,
       'total_sales': effectiveTotalSales,
       'average_rating': averageRating,
       'review_count': reviewCount,
+      'completed_count': completedOrdersCount,
       'completed_orders_count': completedOrdersCount,
+      'preparing_count': ordersToProcessCount,
+      'shipping_count': shippingOrdersCount,
+      'cancelled_disputed_count': cancelledDisputedCount,
+      'cancelled_orders_count': cancelledOrdersCount,
+      'disputed_orders_count': disputedOrdersCount,
       'pending_shipment_count': pendingShipmentCount,
       'preparing_orders_count': preparingOrdersCount,
       'shipping_orders_count': shippingOrdersCount,
@@ -172,8 +220,11 @@ class SellerDashboardModel {
         'orders_shipping': shippingOrdersCount,
         'orders_delivered': deliveredOrdersCount,
         'orders_to_process': ordersToProcessCount,
-        'open_disputes': disputedOrdersCount,
+        'orders_completed': completedOrdersCount,
         'orders_cancelled': cancelledOrdersCount,
+        'orders_disputed': disputedOrdersCount,
+        'orders_cancelled_disputed': cancelledDisputedCount,
+        'open_disputes': disputedOrdersCount,
         'products_pending_review': pendingReviewCount,
         'products_rejected': rejectedProductsCount,
         'products_approved': activeProductsCount,

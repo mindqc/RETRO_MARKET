@@ -164,7 +164,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               key: const Key('shortcut_order_preparing'),
               icon: Icons.inventory_2_outlined,
               label: 'Chuẩn bị đơn',
-              count: data.ordersToProcessCount,
+              count: data.preparingCount,
               accentColor: AppColors.ctaTerracotta,
               onTap: () => _navigateAndRefresh(
                 AppRoutes.sellerOrdersPath('PREPARING'),
@@ -174,7 +174,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               key: const Key('shortcut_order_shipping'),
               icon: Icons.local_shipping_outlined,
               label: 'Theo dõi đơn',
-              count: data.shippingOrdersCount,
+              count: data.shippingCount,
               accentColor: AppColors.pineDeep,
               onTap: () => _navigateAndRefresh(
                 AppRoutes.sellerOrdersPath('SHIPPING'),
@@ -184,7 +184,7 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               key: const Key('shortcut_order_completed'),
               icon: Icons.task_alt_rounded,
               label: 'Đơn đã bán',
-              count: data.completedOrdersCount,
+              count: data.completedCount,
               accentColor: AppColors.verifiedLeaf,
               onTap: () => _navigateAndRefresh(
                 AppRoutes.sellerOrdersPath('COMPLETED'),
@@ -333,25 +333,36 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                   ],
                 ),
               ),
-              OutlinedButton(
+              OutlinedButton.icon(
                 key: const Key('btn_open_wallet_ledger'),
                 onPressed: () => _navigateAndRefresh(AppRoutes.sellerWallet),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.creamBadgeBg,
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF0F766E),
                   side: BorderSide(
-                    color: AppColors.creamBadgeBg.withValues(alpha: 0.55),
+                    color: const Color(0xFF0F766E).withValues(alpha: 0.35),
+                    width: 1.2,
                   ),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 11,
-                    vertical: 6,
+                    vertical: 7,
                   ),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   shape: const StadiumBorder(),
                 ),
-                child: const Text(
+                icon: const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  size: 14,
+                  color: Color(0xFF0F766E),
+                ),
+                label: const Text(
                   'Sổ cái ví',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F766E),
+                  ),
                 ),
               ),
             ],
@@ -622,11 +633,11 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
               width: cardWidth,
               title: 'Đơn cần xử lý',
               subtitle:
-                  'Chuẩn bị: ${data.ordersToProcessCount} • Đang giao: ${data.shippingOrdersCount}',
-              count: data.ordersToProcessCount,
+                  'Chuẩn bị: ${data.preparingCount} • Theo dõi: ${data.shippingCount}',
+              count: data.preparingCount,
               icon: Icons.local_shipping_outlined,
               accentColor: AppColors.ctaTerracotta,
-              highlight: data.ordersToProcessCount > 0,
+              highlight: data.preparingCount > 0,
               onTap: () => _navigateAndRefresh(
                 AppRoutes.sellerOrdersPath('PREPARING'),
               ),

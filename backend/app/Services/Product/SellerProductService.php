@@ -3,6 +3,8 @@
 namespace App\Services\Product;
 
 use App\Enums\AuctionStatus;
+use App\Enums\DisputeStatus;
+use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
 use App\Exceptions\InvalidStateTransitionException;
@@ -15,6 +17,7 @@ use App\Models\Product;
 use App\Models\ProductImage;
 use App\Models\ProductModerationLog;
 use App\Models\User;
+use App\Models\WalletTransaction;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -33,43 +36,130 @@ class SellerProductService
         $seller->loadMissing('sellerProfile');
         $sellerProfile = $seller->sellerProfile;
 
-        // Action & Quick Counters
-        $ordersPendingShipment = Order::query()
+        $netAmountExpr = 'COALESCE(SUM(CASE WHEN COALESCE(seller_net_amount, 0) > 0 THEN seller_net_amount ELSE COALESCE(item_subtotal, 0) END), 0) as total';
+
+        // 1. Order group counters strictly scoped to authenticated seller_id
+        $ordersPendingShipment = (int) Order::query()
             ->where('seller_id', $seller->id)
-            ->whereIn('order_status', [OrderStatus::PAID, OrderStatus::CONFIRMED])
+            ->whereIn('order_status', [
+                OrderStatus::PAID->value,
+                OrderStatus::CONFIRMED->value,
+            ])
             ->count();
 
-        $ordersPreparingCount = Order::query()
+        $ordersPreparingOnly = (int) Order::query()
             ->where('seller_id', $seller->id)
-            ->where('order_status', OrderStatus::PREPARING)
+            ->where('order_status', OrderStatus::PREPARING->value)
             ->count();
 
-        $ordersShippingCount = Order::query()
+        $preparingCount = $ordersPendingShipment + $ordersPreparingOnly;
+
+        $ordersShippingOnly = (int) Order::query()
             ->where('seller_id', $seller->id)
-            ->whereIn('order_status', [OrderStatus::SHIPPING, OrderStatus::SHIPPED])
+            ->whereIn('order_status', [
+                OrderStatus::SHIPPING->value,
+                OrderStatus::SHIPPED->value,
+            ])
             ->count();
 
-        $ordersDeliveredCount = Order::query()
+        $ordersDeliveredCount = (int) Order::query()
             ->where('seller_id', $seller->id)
-            ->where('order_status', OrderStatus::DELIVERED)
+            ->where('order_status', OrderStatus::DELIVERED->value)
             ->count();
 
-        $ordersToProcessCount = $ordersPendingShipment + $ordersPreparingCount;
+        $shippingCount = $ordersShippingOnly + $ordersDeliveredCount;
 
-        $totalRevenue = (float) Order::query()
+        $completedOrdersQuery = Order::query()
             ->where('seller_id', $seller->id)
-            ->where('order_status', OrderStatus::COMPLETED)
-            ->sum('seller_net_amount');
+            ->where('order_status', OrderStatus::COMPLETED->value)
+            ->where(function ($q) {
+                $q->whereNull('escrow_status')
+                    ->orWhereNotIn('escrow_status', [
+                        EscrowStatus::REFUNDED->value,
+                        EscrowStatus::REFUND_PENDING->value,
+                    ]);
+            });
 
-        $cancellationRequests = Order::query()
+        $completedCount = (int) (clone $completedOrdersQuery)->count();
+
+        $cancelledOrdersCount = (int) Order::query()
             ->where('seller_id', $seller->id)
-            ->where('order_status', OrderStatus::PREPARING)
+            ->whereIn('order_status', [
+                OrderStatus::CANCELLED->value,
+                OrderStatus::REFUNDED->value,
+                OrderStatus::REFUND_PENDING->value,
+            ])
+            ->count();
+
+        $openDisputes = (int) Order::query()
+            ->where('seller_id', $seller->id)
+            ->whereIn('dispute_status', [
+                DisputeStatus::OPEN->value,
+                DisputeStatus::NEED_MORE_INFO->value,
+            ])
+            ->count();
+
+        $disputedOrdersCount = (int) Order::query()
+            ->where('seller_id', $seller->id)
+            ->whereNotNull('dispute_status')
+            ->where('dispute_status', '!=', DisputeStatus::NONE->value)
+            ->count();
+
+        // Deduplicated count of cancelled, refunded, or disputed orders
+        $cancelledDisputedCount = (int) Order::query()
+            ->where('seller_id', $seller->id)
+            ->where(function ($q) {
+                $q->whereIn('order_status', [
+                    OrderStatus::CANCELLED->value,
+                    OrderStatus::REFUNDED->value,
+                    OrderStatus::REFUND_PENDING->value,
+                ])->orWhere(function ($disputeQ) {
+                    $disputeQ->whereNotNull('dispute_status')
+                        ->where('dispute_status', '!=', DisputeStatus::NONE->value);
+                });
+            })
+            ->count();
+
+        // 2. Synchronized Financial Metrics computed directly from orders & wallet ledger
+        // Doanh số: sum of seller net / item subtotal from COMPLETED orders (excluding CANCELLED & REFUNDED)
+        $totalRevenue = round((float) (clone $completedOrdersQuery)
+            ->selectRaw($netAmountExpr)
+            ->value('total'), 2);
+
+        // Tiền chờ giải ngân: active/confirmed/paid/in-progress orders (both COD and VNPay/QR) awaiting completion
+        $pendingBalance = round((float) Order::query()
+            ->where('seller_id', $seller->id)
+            ->whereIn('order_status', [
+                OrderStatus::CONFIRMED->value,
+                OrderStatus::PAID->value,
+                OrderStatus::PREPARING->value,
+                OrderStatus::SHIPPING->value,
+                OrderStatus::SHIPPED->value,
+                OrderStatus::DELIVERED->value,
+            ])
+            ->where(function ($q) {
+                $q->whereNull('escrow_status')
+                    ->orWhereNotIn('escrow_status', [
+                        EscrowStatus::RELEASED->value,
+                        EscrowStatus::REFUNDED->value,
+                        EscrowStatus::REFUND_PENDING->value,
+                    ]);
+            })
+            ->selectRaw($netAmountExpr)
+            ->value('total'), 2);
+
+        // Số dư khả dụng: synchronized with funds released from COMPLETED orders minus any DEBIT ledger entries
+        $walletDebits = round((float) WalletTransaction::query()
+            ->where('seller_id', $seller->id)
+            ->where('entry_type', 'DEBIT')
+            ->sum('amount'), 2);
+
+        $availableBalance = round(max(0.0, $totalRevenue - $walletDebits), 2);
+
+        $cancellationRequests = (int) Order::query()
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::PREPARING->value)
             ->where('cancellation_requested', true)
-            ->count();
-
-        $openDisputes = Order::query()
-            ->where('seller_id', $seller->id)
-            ->where('dispute_status', 'OPEN')
             ->count();
 
         $productsPendingReview = Product::query()
@@ -119,30 +209,44 @@ class SellerProductService
 
         return [
             'shop_slug' => $sellerProfile?->shop_slug,
-            'wallet_balance' => (float) ($sellerProfile?->wallet_balance ?? 0.0),
-            'available_balance' => (float) ($sellerProfile?->wallet_balance ?? 0.0),
-            'escrow_held_balance' => (float) ($sellerProfile?->escrow_held_balance ?? 0.0),
+            'wallet_balance' => $availableBalance,
+            'available_balance' => $availableBalance,
+            'pending_balance' => $pendingBalance,
+            'escrow_holding' => $pendingBalance,
+            'escrow_held_balance' => $pendingBalance,
+            'revenue' => $totalRevenue,
             'total_revenue' => $totalRevenue,
-            'total_sales' => max($totalRevenue, (float) ($sellerProfile?->total_sales ?? 0.0)),
+            'total_sales' => $totalRevenue,
             'trust_score' => (float) ($sellerProfile?->trust_score ?? 100.0),
             'average_rating' => (float) ($sellerProfile?->average_rating ?? 0.0),
             'review_count' => (int) ($sellerProfile?->review_count ?? 0),
-            'completed_orders_count' => (int) ($sellerProfile?->completed_orders_count ?? 0),
+            'completed_orders_count' => $completedCount,
+            'completed_count' => $completedCount,
+            'preparing_count' => $preparingCount,
+            'shipping_count' => $shippingCount,
+            'cancelled_disputed_count' => $cancelledDisputedCount,
+            'cancelled_orders_count' => $cancelledOrdersCount,
+            'disputed_orders_count' => $disputedOrdersCount,
             'pending_shipment_count' => $ordersPendingShipment,
-            'preparing_orders_count' => $ordersPreparingCount,
-            'shipping_orders_count' => $ordersShippingCount,
+            'preparing_orders_count' => $ordersPreparingOnly,
+            'shipping_orders_count' => $shippingCount,
             'delivered_orders_count' => $ordersDeliveredCount,
-            'orders_to_process_count' => $ordersToProcessCount,
+            'orders_to_process_count' => $preparingCount,
             'active_products_count' => $activeProductsCount,
             'hidden_products_count' => $productsHidden,
             'sold_out_products_count' => $soldOutProductsCount,
             'active_auctions_count' => $activeAuctionsCount,
             'action_counters' => [
                 'orders_pending_shipment' => $ordersPendingShipment,
-                'orders_preparing' => $ordersPreparingCount,
-                'orders_shipping' => $ordersShippingCount,
+                'orders_preparing' => $ordersPreparingOnly,
+                'orders_shipping' => $shippingCount,
+                'orders_shipping_in_transit' => $ordersShippingOnly,
                 'orders_delivered' => $ordersDeliveredCount,
-                'orders_to_process' => $ordersToProcessCount,
+                'orders_to_process' => $preparingCount,
+                'orders_completed' => $completedCount,
+                'orders_cancelled' => $cancelledOrdersCount,
+                'orders_disputed' => $disputedOrdersCount,
+                'orders_cancelled_disputed' => $cancelledDisputedCount,
                 'cancellation_requests' => $cancellationRequests,
                 'open_disputes' => $openDisputes,
                 'products_pending_review' => $productsPendingReview,

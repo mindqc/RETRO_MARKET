@@ -131,9 +131,12 @@ class EscrowReleaseService
                 return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'shipment', 'escrowTransactions', 'walletTransaction', 'review']);
             }
 
-            /** @var SellerProfile $sellerProfile */
-            $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->firstOrFail();
-            $salesAmount = round((float) $lockedOrder->item_subtotal, 2);
+            $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
+            if (! $sellerProfile) {
+                SellerProfile::firstOrCreate(['user_id' => $lockedOrder->seller_id]);
+                $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->firstOrFail();
+            }
+            $salesAmount = round((float) ((float) $lockedOrder->seller_net_amount > 0 ? $lockedOrder->seller_net_amount : $lockedOrder->item_subtotal), 2);
             $formattedAmount = number_format($salesAmount, 0, ',', '.');
 
             $isEscrowPaidOrder = ($paymentStatus === PaymentStatus::PAID->value && $escrowStatus === EscrowStatus::HELD->value);
@@ -212,7 +215,45 @@ class EscrowReleaseService
             }
 
             if ($isCod) {
+                $balanceBefore = round((float) $sellerProfile->wallet_balance, 2);
+                $balanceAfter = $balanceBefore;
+
+                if (! WalletTransaction::where('order_id', $lockedOrder->id)->exists()) {
+                    $escrowTx = EscrowTransaction::create([
+                        'transaction_code' => 'ESC-COD-' . strtoupper(Str::random(10)),
+                        'order_id' => $lockedOrder->id,
+                        'payment_id' => null,
+                        'buyer_id' => $lockedOrder->buyer_id,
+                        'seller_id' => $lockedOrder->seller_id,
+                        'transaction_type' => 'RELEASE',
+                        'gross_amount' => $lockedOrder->total_amount,
+                        'item_subtotal_amount' => $lockedOrder->item_subtotal,
+                        'buyer_protection_fee_amount' => $lockedOrder->buyer_protection_fee,
+                        'seller_released_amount' => $salesAmount,
+                        'buyer_refunded_amount' => 0.00,
+                        'platform_fee_retained' => $lockedOrder->buyer_protection_fee,
+                        'triggered_by_user_id' => $triggeredBy?->id,
+                        'note' => $note ?: 'Ghi nhận doanh thu và giải ngân tiền hàng đơn COD hoàn tất.',
+                    ]);
+
+                    $balanceAfter = round($balanceBefore + $salesAmount, 2);
+
+                    WalletTransaction::create([
+                        'wallet_tx_code' => 'WTX-' . $now->format('Y') . '-' . strtoupper(Str::random(8)),
+                        'seller_id' => $lockedOrder->seller_id,
+                        'order_id' => $lockedOrder->id,
+                        'escrow_transaction_id' => $escrowTx->id,
+                        'entry_type' => 'CREDIT',
+                        'amount' => $salesAmount,
+                        'balance_before' => $balanceBefore,
+                        'balance_after' => $balanceAfter,
+                        'description' => 'Giải ngân tiền hàng COD từ đơn ' . $lockedOrder->order_code,
+                    ]);
+                }
+
                 $profileUpdates = [
+                    'wallet_balance' => $balanceAfter,
+                    'escrow_held_balance' => max(0.00, round((float) $sellerProfile->escrow_held_balance - $salesAmount, 2)),
                     'completed_orders_count' => (int) $sellerProfile->completed_orders_count + 1,
                 ];
                 if ($this->sellerProfileHasTotalSalesColumn()) {
@@ -232,7 +273,7 @@ class EscrowReleaseService
                     'user_id' => $lockedOrder->seller_id,
                     'type' => 'ORDER_COMPLETED',
                     'title' => 'Đơn hàng COD đã hoàn tất',
-                    'body' => "Đơn hàng COD #{$lockedOrder->order_code} đã hoàn tất. Doanh số bán hàng của bạn vừa được cộng thêm {$formattedAmount}đ.",
+                    'body' => "Đơn hàng COD #{$lockedOrder->order_code} đã hoàn tất. Số tiền {$formattedAmount}đ đã được cộng vào số dư khả dụng và doanh số bán hàng của bạn.",
                     'target_type' => 'orders',
                     'target_id' => $lockedOrder->id,
                     'deep_link_route' => "/seller/orders/{$lockedOrder->id}",
@@ -277,18 +318,60 @@ class EscrowReleaseService
             ->limit(10)
             ->get();
 
-        $totalSales = ($sellerProfile && $this->sellerProfileHasTotalSalesColumn() && (float) $sellerProfile->total_sales > 0)
-            ? (float) $sellerProfile->total_sales
-            : (float) Order::where('seller_id', $seller->id)
-                ->where('order_status', OrderStatus::COMPLETED)
-                ->sum('seller_net_amount');
+        $netAmountExpr = 'COALESCE(SUM(CASE WHEN COALESCE(seller_net_amount, 0) > 0 THEN seller_net_amount ELSE COALESCE(item_subtotal, 0) END), 0) as total';
+
+        $completedOrdersQuery = Order::query()
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::COMPLETED->value)
+            ->where(function ($q) {
+                $q->whereNull('escrow_status')
+                    ->orWhereNotIn('escrow_status', [
+                        EscrowStatus::REFUNDED->value,
+                        EscrowStatus::REFUND_PENDING->value,
+                    ]);
+            });
+
+        $completedOrdersCount = (int) (clone $completedOrdersQuery)->count();
+        $totalSales = round((float) (clone $completedOrdersQuery)
+            ->selectRaw($netAmountExpr)
+            ->value('total'), 2);
+
+        $pendingBalance = round((float) Order::query()
+            ->where('seller_id', $seller->id)
+            ->whereIn('order_status', [
+                OrderStatus::CONFIRMED->value,
+                OrderStatus::PAID->value,
+                OrderStatus::PREPARING->value,
+                OrderStatus::SHIPPING->value,
+                OrderStatus::SHIPPED->value,
+                OrderStatus::DELIVERED->value,
+            ])
+            ->where(function ($q) {
+                $q->whereNull('escrow_status')
+                    ->orWhereNotIn('escrow_status', [
+                        EscrowStatus::RELEASED->value,
+                        EscrowStatus::REFUNDED->value,
+                        EscrowStatus::REFUND_PENDING->value,
+                    ]);
+            })
+            ->selectRaw($netAmountExpr)
+            ->value('total'), 2);
+
+        $walletDebits = round((float) WalletTransaction::query()
+            ->where('seller_id', $seller->id)
+            ->where('entry_type', 'DEBIT')
+            ->sum('amount'), 2);
+
+        $availableBalance = round(max(0.0, $totalSales - $walletDebits), 2);
 
         return [
             'seller_profile' => $sellerProfile,
-            'wallet_balance' => $sellerProfile?->wallet_balance ?? '0.00',
-            'available_balance' => $sellerProfile?->wallet_balance ?? '0.00',
-            'escrow_held_balance' => $sellerProfile?->escrow_held_balance ?? '0.00',
-            'completed_orders_count' => $sellerProfile?->completed_orders_count ?? 0,
+            'wallet_balance' => number_format($availableBalance, 2, '.', ''),
+            'available_balance' => number_format($availableBalance, 2, '.', ''),
+            'pending_balance' => number_format($pendingBalance, 2, '.', ''),
+            'escrow_holding' => number_format($pendingBalance, 2, '.', ''),
+            'escrow_held_balance' => number_format($pendingBalance, 2, '.', ''),
+            'completed_orders_count' => $completedOrdersCount,
             'total_sales' => number_format($totalSales, 2, '.', ''),
             'wallet_transactions' => $walletTransactions,
             'recent_escrow_transactions' => $recentEscrowTransactions,
