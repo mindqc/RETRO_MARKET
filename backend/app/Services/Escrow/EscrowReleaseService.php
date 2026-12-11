@@ -12,12 +12,16 @@ use App\Models\EscrowTransaction;
 use App\Models\Notification;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\SellerBankAccount;
 use App\Models\SellerProfile;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class EscrowReleaseService
 {
@@ -309,8 +313,9 @@ class EscrowReleaseService
         $sellerProfile = SellerProfile::where('user_id', $seller->id)->first();
 
         $walletTransactions = WalletTransaction::where('seller_id', $seller->id)
-            ->with(['order', 'escrowTransaction'])
+            ->with(['order', 'escrowTransaction', 'bankAccount'])
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->paginate($perPage);
 
         $recentEscrowTransactions = EscrowTransaction::where('seller_id', $seller->id)
@@ -357,12 +362,8 @@ class EscrowReleaseService
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);
 
-        $walletDebits = round((float) WalletTransaction::query()
-            ->where('seller_id', $seller->id)
-            ->where('entry_type', 'DEBIT')
-            ->sum('amount'), 2);
-
-        $availableBalance = round(max(0.0, $totalSales - $walletDebits), 2);
+        $walletOutflows = $this->calculateSellerWalletOutflows($seller->id);
+        $availableBalance = round(max(0.0, $totalSales - $walletOutflows), 2);
 
         return [
             'seller_profile' => $sellerProfile,
@@ -373,9 +374,369 @@ class EscrowReleaseService
             'escrow_held_balance' => number_format($pendingBalance, 2, '.', ''),
             'completed_orders_count' => $completedOrdersCount,
             'total_sales' => number_format($totalSales, 2, '.', ''),
+            'withdrawn_total' => number_format($walletOutflows, 2, '.', ''),
             'wallet_transactions' => $walletTransactions,
             'recent_escrow_transactions' => $recentEscrowTransactions,
         ];
+    }
+
+    /**
+     * List all linked bank accounts belonging to the authenticated seller.
+     *
+     * @return Collection<int, SellerBankAccount>
+     */
+    public function listSellerBankAccounts(User $seller): Collection
+    {
+        return SellerBankAccount::query()
+            ->where('user_id', $seller->id)
+            ->orderByDesc('is_default')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    /**
+     * Link a new bank account for the authenticated seller.
+     * Automatically sets is_default = true for the seller's first bank account.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws ValidationException
+     */
+    public function createSellerBankAccount(User $seller, array $data): SellerBankAccount
+    {
+        return DB::transaction(function () use ($seller, $data): SellerBankAccount {
+            $bankCode = strtoupper(trim((string) $data['bank_code']));
+            $bankName = trim((string) $data['bank_name']);
+            $accountNumber = preg_replace('/\s+/', '', trim((string) $data['account_number'])) ?: '';
+            $accountHolder = mb_strtoupper(trim((string) $data['account_holder']), 'UTF-8');
+
+            $duplicateExists = SellerBankAccount::query()
+                ->where('user_id', $seller->id)
+                ->where('bank_code', $bankCode)
+                ->where('account_number', $accountNumber)
+                ->exists();
+
+            if ($duplicateExists) {
+                throw ValidationException::withMessages([
+                    'account_number' => ['Tài khoản ngân hàng này đã được liên kết trước đó.'],
+                ]);
+            }
+
+            $hasExisting = SellerBankAccount::query()
+                ->where('user_id', $seller->id)
+                ->exists();
+
+            $isDefault = ! $hasExisting ? true : (bool) ($data['is_default'] ?? false);
+
+            if ($isDefault && $hasExisting) {
+                SellerBankAccount::query()
+                    ->where('user_id', $seller->id)
+                    ->where('is_default', true)
+                    ->update(['is_default' => false]);
+            }
+
+            return SellerBankAccount::create([
+                'user_id' => $seller->id,
+                'bank_code' => $bankCode,
+                'bank_name' => $bankName,
+                'account_number' => $accountNumber,
+                'account_holder' => $accountHolder,
+                'is_default' => $isDefault,
+            ]);
+        });
+    }
+
+    /**
+     * Delete a bank account owned by the authenticated seller.
+     * Promotes the latest remaining account to default if the deleted one was default.
+     */
+    public function deleteSellerBankAccount(User $seller, int $bankAccountId): void
+    {
+        DB::transaction(function () use ($seller, $bankAccountId): void {
+            /** @var SellerBankAccount $account */
+            $account = SellerBankAccount::query()
+                ->where('id', $bankAccountId)
+                ->where('user_id', $seller->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $wasDefault = (bool) $account->is_default;
+            $account->delete();
+
+            if ($wasDefault) {
+                $nextDefault = SellerBankAccount::query()
+                    ->where('user_id', $seller->id)
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($nextDefault !== null) {
+                    $nextDefault->update(['is_default' => true]);
+                }
+            }
+        });
+    }
+
+    /**
+     * Atomically withdraw funds from seller's available balance to a linked bank account
+     * and append an immutable WITHDRAWAL entry to wallet_transactions.
+     *
+     * @return array{
+     *     available_balance: float,
+     *     wallet_balance: float,
+     *     withdrawn_amount: float,
+     *     bank_account: SellerBankAccount,
+     *     transaction: WalletTransaction
+     * }
+     *
+     * @throws ValidationException
+     */
+    public function withdrawToBankAccount(User $seller, int $bankAccountId, float $amount): array
+    {
+        return DB::transaction(function () use ($seller, $bankAccountId, $amount): array {
+            $bankAccount = SellerBankAccount::query()
+                ->where('id', $bankAccountId)
+                ->where('user_id', $seller->id)
+                ->first();
+
+            if (! $bankAccount) {
+                throw ValidationException::withMessages([
+                    'bank_account_id' => ['Tài khoản ngân hàng không tồn tại hoặc không thuộc quyền sở hữu của bạn.'],
+                ]);
+            }
+
+            // Acquire pessimistic row lock on SellerProfile to prevent concurrent double-withdrawal races
+            $sellerProfile = SellerProfile::where('user_id', $seller->id)->lockForUpdate()->first();
+            if (! $sellerProfile) {
+                SellerProfile::firstOrCreate(['user_id' => $seller->id]);
+                $sellerProfile = SellerProfile::where('user_id', $seller->id)->lockForUpdate()->firstOrFail();
+            }
+
+            $netAmountExpr = 'COALESCE(SUM(CASE WHEN COALESCE(seller_net_amount, 0) > 0 THEN seller_net_amount ELSE COALESCE(item_subtotal, 0) END), 0) as total';
+
+            $totalSales = round((float) Order::query()
+                ->where('seller_id', $seller->id)
+                ->where('order_status', OrderStatus::COMPLETED->value)
+                ->where(function ($q) {
+                    $q->whereNull('escrow_status')
+                        ->orWhereNotIn('escrow_status', [
+                            EscrowStatus::REFUNDED->value,
+                            EscrowStatus::REFUND_PENDING->value,
+                        ]);
+                })
+                ->selectRaw($netAmountExpr)
+                ->value('total'), 2);
+
+            $walletOutflows = $this->calculateSellerWalletOutflows($seller->id);
+            $availableBalance = round(max(0.0, $totalSales - $walletOutflows), 2);
+            $withdrawAmount = round($amount, 2);
+
+            if ($withdrawAmount < 10000.00) {
+                throw ValidationException::withMessages([
+                    'amount' => ['Số tiền rút tối thiểu là 10.000đ.'],
+                ]);
+            }
+
+            if ($withdrawAmount > $availableBalance) {
+                throw ValidationException::withMessages([
+                    'amount' => [
+                        'Số tiền rút vượt quá số dư ví khả dụng hiện tại (' . number_format($availableBalance, 0, ',', '.') . 'đ).',
+                    ],
+                ]);
+            }
+
+            $now = now(self::TIMEZONE);
+            $balanceBefore = $availableBalance;
+            $balanceAfter = round(max(0.0, $balanceBefore - $withdrawAmount), 2);
+
+            $sellerProfile->update([
+                'wallet_balance' => $balanceAfter,
+            ]);
+
+            $walletTx = WalletTransaction::create([
+                'wallet_tx_code' => 'WDR-' . $now->format('Y') . '-' . strtoupper(Str::random(8)),
+                'seller_id' => $seller->id,
+                'order_id' => null,
+                'escrow_transaction_id' => null,
+                'bank_account_id' => $bankAccount->id,
+                'entry_type' => 'WITHDRAWAL',
+                'status' => 'COMPLETED',
+                'amount' => -$withdrawAmount,
+                'balance_before' => $balanceBefore,
+                'balance_after' => $balanceAfter,
+                'description' => "Rút tiền về {$bankAccount->bank_name} •••• {$bankAccount->last4}",
+            ]);
+
+            $formattedAmount = number_format($withdrawAmount, 0, ',', '.');
+            Notification::create([
+                'user_id' => $seller->id,
+                'type' => 'WALLET_WITHDRAWAL',
+                'title' => 'Rút tiền về ngân hàng thành công',
+                'body' => "Yêu cầu rút {$formattedAmount}đ về {$bankAccount->bank_name} •••• {$bankAccount->last4} đã hoàn tất.",
+                'target_type' => 'wallet',
+                'target_id' => $walletTx->id,
+                'deep_link_route' => '/seller/wallet',
+                'is_read' => false,
+            ]);
+
+            return [
+                'available_balance' => $balanceAfter,
+                'wallet_balance' => $balanceAfter,
+                'withdrawn_amount' => $withdrawAmount,
+                'bank_account' => $bankAccount,
+                'transaction' => $walletTx->load('bankAccount'),
+            ];
+        });
+    }
+
+    /**
+     * Compute seller revenue, completed order count, withdrawn total, and bar chart series
+     * for the requested period (month | quarter | year) in Asia/Ho_Chi_Minh timezone.
+     *
+     * @return array<string, mixed>
+     */
+    public function getSellerWalletStats(User $seller, string $period = 'month'): array
+    {
+        $normalizedPeriod = in_array(strtolower(trim($period)), ['month', 'quarter', 'year'], true)
+            ? strtolower(trim($period))
+            : 'month';
+
+        $now = now(self::TIMEZONE);
+
+        if ($normalizedPeriod === 'quarter') {
+            $start = $now->copy()->firstOfQuarter()->startOfDay();
+            $end = $now->copy()->lastOfQuarter()->endOfDay();
+            $quarterStartMonth = (int) $start->month;
+            $periodLabel = 'Quý ' . $now->quarter . '/' . $now->year;
+
+            $buckets = [];
+            for ($i = 0; $i < 3; $i++) {
+                $monthNum = $quarterStartMonth + $i;
+                $buckets[$monthNum] = [
+                    'label' => 'T' . $monthNum,
+                    'revenue' => 0.0,
+                    'withdrawn' => 0.0,
+                ];
+            }
+        } elseif ($normalizedPeriod === 'year') {
+            $start = $now->copy()->startOfYear();
+            $end = $now->copy()->endOfYear();
+            $periodLabel = 'Năm ' . $now->year;
+
+            $buckets = [
+                1 => ['label' => 'Q1', 'revenue' => 0.0, 'withdrawn' => 0.0],
+                2 => ['label' => 'Q2', 'revenue' => 0.0, 'withdrawn' => 0.0],
+                3 => ['label' => 'Q3', 'revenue' => 0.0, 'withdrawn' => 0.0],
+                4 => ['label' => 'Q4', 'revenue' => 0.0, 'withdrawn' => 0.0],
+            ];
+        } else {
+            $start = $now->copy()->startOfMonth();
+            $end = $now->copy()->endOfMonth();
+            $periodLabel = 'Tháng ' . $now->format('m/Y');
+
+            $buckets = [
+                1 => ['label' => 'T1', 'revenue' => 0.0, 'withdrawn' => 0.0],
+                2 => ['label' => 'T2', 'revenue' => 0.0, 'withdrawn' => 0.0],
+                3 => ['label' => 'T3', 'revenue' => 0.0, 'withdrawn' => 0.0],
+                4 => ['label' => 'T4', 'revenue' => 0.0, 'withdrawn' => 0.0],
+            ];
+        }
+
+        $resolveBucketKey = static function (Carbon $dt) use ($normalizedPeriod): int {
+            $local = $dt->copy()->setTimezone(self::TIMEZONE);
+            if ($normalizedPeriod === 'quarter') {
+                return (int) $local->month;
+            }
+            if ($normalizedPeriod === 'year') {
+                return (int) $local->quarter;
+            }
+
+            // Month: 4 weeks (days 1-7 => T1, 8-14 => T2, 15-21 => T3, 22-end => T4)
+            return min(4, (int) floor(((int) $local->day - 1) / 7) + 1);
+        };
+
+        $completedOrders = Order::query()
+            ->select(['id', 'seller_net_amount', 'item_subtotal', 'completed_at', 'updated_at', 'created_at'])
+            ->where('seller_id', $seller->id)
+            ->where('order_status', OrderStatus::COMPLETED->value)
+            ->where(function ($q) {
+                $q->whereNull('escrow_status')
+                    ->orWhereNotIn('escrow_status', [
+                        EscrowStatus::REFUNDED->value,
+                        EscrowStatus::REFUND_PENDING->value,
+                    ]);
+            })
+            ->whereRaw('COALESCE(completed_at, updated_at, created_at) BETWEEN ? AND ?', [$start, $end])
+            ->get();
+
+        $salesRevenue = 0.0;
+        foreach ($completedOrders as $order) {
+            $net = (float) $order->seller_net_amount > 0
+                ? (float) $order->seller_net_amount
+                : (float) ($order->item_subtotal ?? 0.0);
+            $net = round($net, 2);
+            $salesRevenue = round($salesRevenue + $net, 2);
+
+            $effectiveTimestamp = $order->completed_at ?? $order->updated_at ?? $order->created_at;
+            if ($effectiveTimestamp !== null) {
+                $key = $resolveBucketKey(Carbon::parse($effectiveTimestamp));
+                if (isset($buckets[$key])) {
+                    $buckets[$key]['revenue'] = round($buckets[$key]['revenue'] + $net, 2);
+                }
+            }
+        }
+
+        $withdrawals = WalletTransaction::query()
+            ->select(['id', 'amount', 'created_at'])
+            ->where('seller_id', $seller->id)
+            ->where('entry_type', 'WITHDRAWAL')
+            ->where(function ($q) {
+                $q->whereNull('status')
+                    ->orWhere('status', 'COMPLETED');
+            })
+            ->whereBetween('created_at', [$start, $end])
+            ->get();
+
+        $withdrawnTotal = 0.0;
+        foreach ($withdrawals as $tx) {
+            $amt = round(abs((float) $tx->amount), 2);
+            $withdrawnTotal = round($withdrawnTotal + $amt, 2);
+
+            if ($tx->created_at !== null) {
+                $key = $resolveBucketKey(Carbon::parse($tx->created_at));
+                if (isset($buckets[$key])) {
+                    $buckets[$key]['withdrawn'] = round($buckets[$key]['withdrawn'] + $amt, 2);
+                }
+            }
+        }
+
+        return [
+            'period' => $normalizedPeriod,
+            'period_label' => $periodLabel,
+            'range' => [
+                'start' => $start->toIso8601String(),
+                'end' => $end->toIso8601String(),
+            ],
+            'sales_revenue' => $salesRevenue,
+            'completed_orders_count' => $completedOrders->count(),
+            'withdrawn_total' => $withdrawnTotal,
+            'chart_series' => array_values($buckets),
+        ];
+    }
+
+    /**
+     * Sum completed WITHDRAWAL & DEBIT ledger entries for a seller (positive magnitude).
+     */
+    protected function calculateSellerWalletOutflows(int $sellerId): float
+    {
+        return round((float) WalletTransaction::query()
+            ->where('seller_id', $sellerId)
+            ->whereIn('entry_type', ['DEBIT', 'WITHDRAWAL'])
+            ->where(function ($q) {
+                $q->whereNull('status')
+                    ->orWhere('status', 'COMPLETED');
+            })
+            ->selectRaw('COALESCE(SUM(ABS(amount)), 0) as total')
+            ->value('total'), 2);
     }
 
     /**

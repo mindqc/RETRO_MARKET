@@ -166,6 +166,11 @@ class User extends Authenticatable implements FilamentUser, HasName
         return $this->hasMany(WalletTransaction::class, 'seller_id');
     }
 
+    public function bankAccounts(): HasMany
+    {
+        return $this->hasMany(SellerBankAccount::class, 'user_id');
+    }
+
     public function favorites(): HasMany
     {
         return $this->hasMany(Favorite::class, 'user_id');

@@ -20,7 +20,9 @@ class WalletTransaction extends Model
         'seller_id',
         'order_id',
         'escrow_transaction_id',
+        'bank_account_id',
         'entry_type',
+        'status',
         'amount',
         'balance_before',
         'balance_after',
@@ -49,5 +51,10 @@ class WalletTransaction extends Model
     public function escrowTransaction(): BelongsTo
     {
         return $this->belongsTo(EscrowTransaction::class, 'escrow_transaction_id');
+    }
+
+    public function bankAccount(): BelongsTo
+    {
+        return $this->belongsTo(SellerBankAccount::class, 'bank_account_id');
     }
 }

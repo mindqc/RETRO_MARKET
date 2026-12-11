@@ -148,13 +148,18 @@ class SellerProductService
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);
 
-        // Số dư khả dụng: synchronized with funds released from COMPLETED orders minus any DEBIT ledger entries
-        $walletDebits = round((float) WalletTransaction::query()
+        // Số dư khả dụng: synchronized with funds released from COMPLETED orders minus any COMPLETED WITHDRAWAL / DEBIT ledger entries
+        $walletOutflows = round((float) WalletTransaction::query()
             ->where('seller_id', $seller->id)
-            ->where('entry_type', 'DEBIT')
-            ->sum('amount'), 2);
+            ->whereIn('entry_type', ['DEBIT', 'WITHDRAWAL'])
+            ->where(function ($q) {
+                $q->whereNull('status')
+                    ->orWhere('status', 'COMPLETED');
+            })
+            ->selectRaw('COALESCE(SUM(ABS(amount)), 0) as total')
+            ->value('total'), 2);
 
-        $availableBalance = round(max(0.0, $totalRevenue - $walletDebits), 2);
+        $availableBalance = round(max(0.0, $totalRevenue - $walletOutflows), 2);
 
         $cancellationRequests = (int) Order::query()
             ->where('seller_id', $seller->id)

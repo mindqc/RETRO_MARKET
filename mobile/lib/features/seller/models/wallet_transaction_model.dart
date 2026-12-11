@@ -4,13 +4,15 @@ import '../../../core/utils/safe_json_parser.dart';
 class WalletTransactionModel {
   final int id;
   final String transactionCode;
-  final String type; // CREDIT or DEBIT
+  final String type; // CREDIT, WITHDRAWAL, or DEBIT
+  final String status; // COMPLETED, PENDING, FAILED
   final double amount;
   final double balanceBefore;
   final double balanceAfter;
   final String? referenceType;
   final String? referenceCode;
   final int? orderId;
+  final int? bankAccountId;
   final String? description;
   final DateTime? createdAt;
 
@@ -18,31 +20,65 @@ class WalletTransactionModel {
     required this.id,
     required this.transactionCode,
     required this.type,
+    this.status = 'COMPLETED',
     required this.amount,
     this.balanceBefore = 0.0,
     required this.balanceAfter,
     this.referenceType,
     this.referenceCode,
     this.orderId,
+    this.bankAccountId,
     this.description,
     this.createdAt,
   });
 
   bool get isCredit => type == 'CREDIT';
+  bool get isWithdrawal => type == 'WITHDRAWAL';
   String get walletTxCode => transactionCode;
+  double get displayAmount => amount.abs();
+
+  String get titleLabel {
+    if (isCredit) return 'Cộng tiền vào ví';
+    if (isWithdrawal) return 'Rút tiền về ngân hàng';
+    return 'Trừ tiền ví';
+  }
+
+  String get statusLabel {
+    switch (status.toUpperCase()) {
+      case 'PENDING':
+        return 'Đang xử lý';
+      case 'FAILED':
+        return 'Thất bại';
+      default:
+        return 'Thành công';
+    }
+  }
 
   factory WalletTransactionModel.fromJson(Map<String, dynamic> json) {
     String entryType = SafeJsonParser.toStringValue(
-      json['type'] ?? json['entry_type'],
+      json['entry_type'] ?? json['type'],
       defaultValue: 'CREDIT',
     ).toUpperCase();
 
-    // In some backend representations, entry_type could be ESCROW_RELEASE, ORDER_PAYOUT, etc.
-    if (entryType.contains('CREDIT') || entryType.contains('RELEASE') || entryType.contains('PAYOUT')) {
+    if (entryType.contains('WITHDRAW')) {
+      entryType = 'WITHDRAWAL';
+    } else if (entryType.contains('CREDIT') ||
+        entryType.contains('RELEASE') ||
+        entryType.contains('PAYOUT')) {
       entryType = 'CREDIT';
-    } else if (entryType.contains('DEBIT') || entryType.contains('WITHDRAW') || entryType.contains('FEE')) {
+    } else if (entryType.contains('DEBIT') || entryType.contains('FEE')) {
       entryType = 'DEBIT';
     }
+
+    final rawAmount = SafeJsonParser.toDouble(
+      json['absolute_amount'] ?? json['amount'],
+    );
+    final normalizedAmount = rawAmount.abs();
+
+    final status = SafeJsonParser.toStringValue(
+      json['status'],
+      defaultValue: 'COMPLETED',
+    ).toUpperCase();
 
     String? refCode = SafeJsonParser.toNullableString(json['reference_code']);
     if (refCode == null && json['order'] is Map<String, dynamic>) {
@@ -56,12 +92,14 @@ class WalletTransactionModel {
         json['transaction_code'] ?? json['wallet_tx_code'] ?? 'WTX-${json['id']}',
       ),
       type: entryType,
-      amount: SafeJsonParser.toDouble(json['amount']),
+      status: status,
+      amount: normalizedAmount,
       balanceBefore: SafeJsonParser.toDouble(json['balance_before']),
       balanceAfter: SafeJsonParser.toDouble(json['balance_after']),
       referenceType: SafeJsonParser.toNullableString(json['reference_type']),
       referenceCode: refCode,
       orderId: SafeJsonParser.toNullableInt(json['order_id']),
+      bankAccountId: SafeJsonParser.toNullableInt(json['bank_account_id']),
       description: SafeJsonParser.toNullableString(json['description']),
       createdAt: SafeJsonParser.toNullableDateTime(json['created_at']),
     );
@@ -72,12 +110,16 @@ class WalletTransactionModel {
       'id': id,
       'transaction_code': transactionCode,
       'type': type,
-      'amount': amount,
+      'entry_type': type,
+      'status': status,
+      'amount': isCredit ? displayAmount : -displayAmount,
+      'absolute_amount': displayAmount,
       'balance_before': balanceBefore,
       'balance_after': balanceAfter,
       'reference_type': referenceType,
       'reference_code': referenceCode,
       'order_id': orderId,
+      'bank_account_id': bankAccountId,
       'description': description,
       'created_at': createdAt?.toIso8601String(),
     };

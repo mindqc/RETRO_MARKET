@@ -236,8 +236,17 @@ Route::prefix('v1')->group(function () {
         Route::post('/orders/{id}/confirm-delivery', [BuyerOrderController::class, 'confirmDelivery'])
             ->middleware('throttle:transactional');
 
-        // Seller Wallet Ledger
+        // Seller Wallet Ledger, Bank Accounts, Withdrawals & Revenue Stats
         Route::get('/seller/wallet', [SellerWalletController::class, 'index']);
+        Route::get('/seller/wallet/stats', [SellerWalletController::class, 'stats']);
+        Route::post('/seller/wallet/withdraw', [SellerWalletController::class, 'withdraw'])
+            ->middleware('throttle:transactional');
+        Route::get('/seller/bank-accounts', [SellerWalletController::class, 'listBankAccounts']);
+        Route::post('/seller/bank-accounts', [SellerWalletController::class, 'storeBankAccount'])
+            ->middleware('throttle:transactional');
+        Route::delete('/seller/bank-accounts/{id}', [SellerWalletController::class, 'destroyBankAccount'])
+            ->whereNumber('id')
+            ->middleware('throttle:transactional');
 
         // Dispute Resolution System
         Route::post('/orders/{id}/disputes', [DisputeController::class, 'store'])

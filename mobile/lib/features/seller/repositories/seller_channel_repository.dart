@@ -8,10 +8,14 @@ import '../../../core/constants/api_endpoints.dart';
 import '../../../core/error/api_exception.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/network/dio_client.dart';
+import '../../../core/utils/safe_json_parser.dart';
+import '../models/seller_bank_account_model.dart';
 import '../models/seller_dashboard_model.dart';
 import '../models/seller_product_form_payload.dart';
 import '../models/seller_product_item_model.dart';
 import '../models/seller_wallet_overview_model.dart';
+import '../models/seller_wallet_stats_model.dart';
+import '../models/wallet_transaction_model.dart';
 
 /// Unified Repository for Seller Channel operations (M-SL-01, M-SL-02, M-SL-03, M-SL-04, M-SL-08).
 class SellerChannelRepository {
@@ -373,6 +377,120 @@ class SellerChannelRepository {
     );
     final data = response.data?['data'] as Map<String, dynamic>? ?? {};
     return SellerWalletOverviewModel.fromJson(data);
+  }
+
+  String get _sellerBankAccountsEndpoint =>
+      ApiEndpoints.sellerWallet.replaceFirst('/wallet', '/bank-accounts');
+
+  /// Fetches linked bank accounts for the authenticated seller
+  /// GET /api/v1/seller/bank-accounts
+  Future<List<SellerBankAccountModel>> fetchBankAccounts() async {
+    final response = await dioClient.get<Map<String, dynamic>>(
+      _sellerBankAccountsEndpoint,
+    );
+    final rawData = response.data?['data'];
+    final List<SellerBankAccountModel> items = [];
+    if (rawData is List) {
+      for (final item in rawData) {
+        if (item is Map<String, dynamic>) {
+          items.add(SellerBankAccountModel.fromJson(item));
+        } else if (item is Map) {
+          items.add(
+            SellerBankAccountModel.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+    return items;
+  }
+
+  /// Links a new bank account for the authenticated seller
+  /// POST /api/v1/seller/bank-accounts
+  Future<SellerBankAccountModel> createBankAccount({
+    required String bankCode,
+    required String bankName,
+    required String accountNumber,
+    required String accountHolder,
+    bool? isDefault,
+  }) async {
+    final response = await dioClient.post<Map<String, dynamic>>(
+      _sellerBankAccountsEndpoint,
+      data: {
+        'bank_code': bankCode.trim().toUpperCase(),
+        'bank_name': bankName.trim(),
+        'account_number': accountNumber.replaceAll(RegExp(r'\s+'), ''),
+        'account_holder': accountHolder.trim().toUpperCase(),
+        if (isDefault != null) 'is_default': isDefault,
+      },
+    );
+    final rawData = response.data?['data'];
+    final map = rawData is Map<String, dynamic>
+        ? rawData
+        : rawData is Map
+            ? Map<String, dynamic>.from(rawData)
+            : <String, dynamic>{};
+    return SellerBankAccountModel.fromJson(map);
+  }
+
+  /// Deletes a linked bank account owned by the authenticated seller
+  /// DELETE /api/v1/seller/bank-accounts/{id}
+  Future<void> deleteBankAccount(int id) async {
+    await dioClient.delete<Map<String, dynamic>>(
+      '$_sellerBankAccountsEndpoint/$id',
+    );
+  }
+
+  /// Requests a simulated withdrawal to a linked bank account
+  /// POST /api/v1/seller/wallet/withdraw
+  Future<({double availableBalance, WalletTransactionModel? transaction})>
+      withdrawFunds({
+    required int bankAccountId,
+    required double amount,
+  }) async {
+    final response = await dioClient.post<Map<String, dynamic>>(
+      '${ApiEndpoints.sellerWallet}/withdraw',
+      data: {
+        'bank_account_id': bankAccountId,
+        'amount': amount,
+      },
+    );
+    final rawData = response.data?['data'];
+    final data = rawData is Map<String, dynamic>
+        ? rawData
+        : rawData is Map
+            ? Map<String, dynamic>.from(rawData)
+            : <String, dynamic>{};
+
+    final newBalance = SafeJsonParser.toDouble(
+      data['available_balance'] ?? data['wallet_balance'],
+    );
+    WalletTransactionModel? tx;
+    final rawTx = data['transaction'];
+    if (rawTx is Map<String, dynamic>) {
+      tx = WalletTransactionModel.fromJson(rawTx);
+    } else if (rawTx is Map) {
+      tx = WalletTransactionModel.fromJson(Map<String, dynamic>.from(rawTx));
+    }
+
+    return (availableBalance: newBalance, transaction: tx);
+  }
+
+  /// Fetches seller revenue & withdrawal stats by period (month | quarter | year)
+  /// GET /api/v1/seller/wallet/stats?period=...
+  Future<SellerWalletStatsModel> fetchWalletStats({
+    String period = 'month',
+  }) async {
+    final response = await dioClient.get<Map<String, dynamic>>(
+      '${ApiEndpoints.sellerWallet}/stats',
+      queryParameters: {'period': period},
+    );
+    final rawData = response.data?['data'];
+    final data = rawData is Map<String, dynamic>
+        ? rawData
+        : rawData is Map
+            ? Map<String, dynamic>.from(rawData)
+            : <String, dynamic>{};
+    return SellerWalletStatsModel.fromJson(data);
   }
 }
 
