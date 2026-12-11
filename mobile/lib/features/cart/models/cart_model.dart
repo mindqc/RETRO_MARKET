@@ -30,6 +30,11 @@ class CartModel {
   double get computedSelectedSubtotal =>
       sellerGroups.fold(0.0, (sum, g) => sum + g.selectedGroupSubtotal);
 
+  int get computedTotalItemsCount => sellerGroups.fold(
+    0,
+    (sum, g) => sum + g.items.fold(0, (itemSum, i) => itemSum + i.quantity),
+  );
+
   int get computedSelectedCount =>
       sellerGroups.fold(0, (sum, g) => sum + g.selectedGroupCount);
 

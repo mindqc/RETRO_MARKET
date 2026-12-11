@@ -95,118 +95,241 @@
         </form>
     </div>
 
+    <style>
+        .auction-table-wrap {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .auction-table {
+            width: 100%;
+            min-width: 1035px;
+            border-collapse: collapse;
+        }
+        .auction-table th,
+        .auction-table td {
+            vertical-align: middle;
+        }
+        .auction-col-product {
+            min-width: 280px;
+            max-width: 360px;
+        }
+        .auction-col-seller {
+            min-width: 160px;
+            max-width: 210px;
+        }
+        .auction-col-price {
+            min-width: 170px;
+            white-space: nowrap;
+        }
+        .auction-col-time {
+            min-width: 165px;
+            white-space: nowrap;
+        }
+        .auction-col-status {
+            min-width: 150px;
+            white-space: nowrap;
+        }
+        .auction-col-action {
+            min-width: 110px;
+            white-space: nowrap;
+            text-align: right;
+        }
+        .auction-product-title {
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            line-height: 1.35;
+        }
+        .auction-meta-line {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            margin-top: 4px;
+        }
+        .auction-code-link {
+            white-space: nowrap;
+            flex-shrink: 0;
+            font-weight: 700;
+            color: #148F68;
+        }
+        .auction-session-name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: #64748B;
+        }
+        .auction-status-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            padding: 4px 10px;
+            border-radius: 9999px;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1.25;
+            border: 1px solid transparent;
+        }
+        .auction-status-live {
+            background-color: #ECFDF5;
+            color: #047857;
+            border-color: #A7F3D0;
+        }
+        .auction-status-scheduled {
+            background-color: #EFF6FF;
+            color: #1D4ED8;
+            border-color: #BFDBFE;
+        }
+        .auction-status-won {
+            background-color: #F0FDFA;
+            color: #0F766E;
+            border-color: #99F6E4;
+        }
+        .auction-status-unsold {
+            background-color: #F1F5F9;
+            color: #475569;
+            border-color: #CBD5E1;
+        }
+        .auction-status-defaulted {
+            background-color: #FFF7ED;
+            color: #C2410C;
+            border-color: #FED7AA;
+        }
+        .auction-status-cancelled {
+            background-color: #FFF1F2;
+            color: #BE123C;
+            border-color: #FECDD3;
+        }
+    </style>
+
     <!-- Auctions Table -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
-        <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-sm">
+        <div class="auction-table-wrap">
+            <table class="auction-table text-left text-sm">
                 <thead>
                     <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
-                        <th class="py-3.5 px-5">Mã phiên</th>
-                        <th class="py-3.5 px-5">Sản phẩm</th>
-                        <th class="py-3.5 px-5">Người bán</th>
-                        <th class="py-3.5 px-5 text-right">Khởi điểm / Cao nhất</th>
-                        <th class="py-3.5 px-5 text-center">Lượt trả giá</th>
-                        <th class="py-3.5 px-5">Thời gian</th>
-                        <th class="py-3.5 px-5 text-center">Trạng thái</th>
-                        <th class="py-3.5 px-5 text-right">Thao tác</th>
+                        <th class="py-3.5 px-5 auction-col-product">Sản phẩm &amp; Mã phiên</th>
+                        <th class="py-3.5 px-4 auction-col-seller">Người bán</th>
+                        <th class="py-3.5 px-4 auction-col-price">Giá &amp; Tương tác</th>
+                        <th class="py-3.5 px-4 auction-col-time">Thời gian</th>
+                        <th class="py-3.5 px-4 text-center auction-col-status">Trạng thái</th>
+                        <th class="py-3.5 px-5 auction-col-action">Thao tác</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-[#E2E8F0]">
                     @forelse($auctions as $auction)
                         @php
                             $primaryImg = $auction->product?->primaryImage?->image_url;
-                            $st = $auction->status instanceof \App\Enums\AuctionStatus ? $auction->status : \App\Enums\AuctionStatus::tryFrom($auction->status);
-                            $statusColor = match($st) {
-                                \App\Enums\AuctionStatus::LIVE => 'text-[#148F68]',
-                                \App\Enums\AuctionStatus::SCHEDULED => 'text-blue-600',
-                                \App\Enums\AuctionStatus::ENDED, \App\Enums\AuctionStatus::COMPLETED => 'text-[#0F172A]',
-                                \App\Enums\AuctionStatus::WINNER_DEFAULTED => 'text-amber-700',
-                                \App\Enums\AuctionStatus::CANCELLED => 'text-rose-600',
-                                default => 'text-[#64748B]',
+                            $st = $auction->status instanceof \App\Enums\AuctionStatus
+                                ? $auction->status
+                                : \App\Enums\AuctionStatus::tryFrom((string) $auction->status);
+
+                            [$statusLabel, $statusPillClass] = match($st) {
+                                \App\Enums\AuctionStatus::LIVE, \App\Enums\AuctionStatus::ACTIVE => ['Đang diễn ra', 'auction-status-live'],
+                                \App\Enums\AuctionStatus::SCHEDULED => ['Sắp mở', 'auction-status-scheduled'],
+                                \App\Enums\AuctionStatus::ENDED, \App\Enums\AuctionStatus::COMPLETED => ['Có người thắng', 'auction-status-won'],
+                                \App\Enums\AuctionStatus::UNSOLD, \App\Enums\AuctionStatus::ENDED_UNSOLD => ['Không người mua', 'auction-status-unsold'],
+                                \App\Enums\AuctionStatus::WINNER_DEFAULTED => ['Quá hạn TT', 'auction-status-defaulted'],
+                                \App\Enums\AuctionStatus::CANCELLED => ['Đã hủy', 'auction-status-cancelled'],
+                                default => [$st?->label() ?? (string) $auction->status, 'auction-status-unsold'],
                             };
+
+                            $sellerName = $auction->seller?->display_name ?? $auction->seller?->full_name ?? 'Chưa rõ';
+                            $sellerEmail = $auction->seller?->email ?? '';
+                            $startsAtText = $auction->auction_starts_at
+                                ? $auction->auction_starts_at->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i')
+                                : '—';
+                            $endsAtText = $auction->auction_ends_at
+                                ? $auction->auction_ends_at->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i')
+                                : '—';
                         @endphp
                         <tr class="hover:bg-[#F8FAFC] transition-colors">
-                            <td class="py-4 px-5 font-mono text-xs font-semibold text-[#0F172A]">
-                                <a href="{{ route('admin.auctions.show', $auction->id) }}" class="text-[#148F68] hover:underline">
-                                    #{{ $auction->auction_code }}
-                                </a>
-                                @if($auction->session)
-                                    <div class="text-xs font-sans text-[#64748B] font-normal mt-0.5">
-                                        {{ $auction->session->title }}
-                                    </div>
-                                @endif
-                            </td>
-
-                            <td class="py-4 px-5">
-                                <div class="flex items-center gap-3">
-                                    <div class="w-11 h-11 rounded-lg border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] shrink-0">
+                            <td class="py-4 px-5 auction-col-product">
+                                <div class="flex items-start gap-3 min-w-0">
+                                    <div class="w-12 h-12 rounded-lg border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] shrink-0">
                                         @if($primaryImg)
                                             <img src="{{ $primaryImg }}" alt="{{ $auction->product->title ?? '' }}" class="w-full h-full object-cover">
                                         @else
                                             <div class="w-full h-full flex items-center justify-center text-[#94A3B8] text-[10px]">Trống</div>
                                         @endif
                                     </div>
-                                    <div class="min-w-0">
-                                        <p class="font-medium text-xs text-[#0F172A] truncate max-w-[200px]" title="{{ $auction->product->title ?? '' }}">
+                                    <div class="min-w-0 flex-1">
+                                        <p class="auction-product-title font-semibold text-xs text-[#0F172A]" title="{{ $auction->product->title ?? '' }}">
                                             {{ $auction->product->title ?? 'Sản phẩm không xác định' }}
                                         </p>
-                                        <p class="text-xs text-[#64748B] font-mono mt-0.5">
-                                            {{ $auction->product->product_code ?? '—' }}
-                                        </p>
+                                        <div class="auction-meta-line text-xs">
+                                            <a href="{{ route('admin.auctions.show', $auction->id) }}" class="auction-code-link font-mono hover:underline">
+                                                #{{ $auction->auction_code }}
+                                            </a>
+                                            @if($auction->session && $auction->session->title)
+                                                <span class="text-[#CBD5E1] shrink-0">&bull;</span>
+                                                <span class="auction-session-name" title="{{ $auction->session->title }}">
+                                                    {{ $auction->session->title }}
+                                                </span>
+                                            @endif
+                                        </div>
                                     </div>
                                 </div>
                             </td>
 
-                            <td class="py-4 px-5 text-xs">
-                                <p class="font-medium text-[#0F172A]">{{ $auction->seller->full_name ?? 'Chưa rõ' }}</p>
-                                <p class="text-[#64748B] mt-0.5">{{ $auction->seller->email ?? '' }}</p>
+                            <td class="py-4 px-4 auction-col-seller text-xs">
+                                <p class="font-medium text-[#0F172A] truncate" title="{{ $sellerName }}">
+                                    {{ $sellerName }}
+                                </p>
+                                @if($sellerEmail)
+                                    <p class="text-[#64748B] mt-0.5 truncate" title="{{ $sellerEmail }}">
+                                        {{ $sellerEmail }}
+                                    </p>
+                                @endif
                             </td>
 
-                            <td class="py-4 px-5 text-right whitespace-nowrap">
-                                <div class="font-mono text-[#64748B] text-xs tabular-nums">
+                            <td class="py-4 px-4 auction-col-price text-xs">
+                                <div class="font-mono font-bold text-[#0F172A] tabular-nums">
+                                    {{ (float) $auction->current_highest_bid > 0 ? number_format((float) $auction->current_highest_bid) . ' đ' : 'Chưa có lượt trả' }}
+                                </div>
+                                <div class="font-mono text-[#64748B] tabular-nums mt-0.5">
                                     KĐ: {{ number_format((float) $auction->starting_price) }} đ
                                 </div>
-                                <div class="font-mono font-bold text-[#0F172A] text-xs tabular-nums mt-0.5">
-                                    {{ (float) $auction->current_highest_bid > 0 ? number_format((float) $auction->current_highest_bid) . ' đ' : 'Chưa có lượt' }}
-                                </div>
-                                @if((float) $auction->reserve_price > 0)
-                                    <div class="text-xs text-[#64748B] font-mono tabular-nums">
-                                        Giá sàn: {{ number_format((float) $auction->reserve_price) }} đ
-                                    </div>
-                                @endif
-                            </td>
-
-                            <td class="py-4 px-5 text-center text-xs">
-                                <span class="font-semibold text-[#148F68] tabular-nums">{{ $auction->bid_count }} lượt</span>
-                                <div class="text-[#64748B] mt-0.5 tabular-nums">
-                                    {{ $auction->watch_count }} theo dõi
+                                <div class="text-[#64748B] tabular-nums mt-1">
+                                    <span class="font-semibold text-[#148F68]">{{ (int) $auction->bid_count }} lượt trả</span>
+                                    <span class="text-[#CBD5E1] mx-1">&bull;</span>
+                                    <span>{{ (int) $auction->watch_count }} theo dõi</span>
                                 </div>
                             </td>
 
-                            <td class="py-4 px-5 text-xs text-[#64748B] whitespace-nowrap">
-                                <div>Bắt đầu: <span class="font-mono text-[#0F172A] tabular-nums">{{ $auction->auction_starts_at ? $auction->auction_starts_at->format('d/m/Y H:i') : '—' }}</span></div>
-                                <div class="mt-0.5">Kết thúc: <span class="font-mono text-[#0F172A] tabular-nums">{{ $auction->auction_ends_at ? $auction->auction_ends_at->format('d/m/Y H:i') : '—' }}</span></div>
+                            <td class="py-4 px-4 auction-col-time text-xs text-[#64748B]">
+                                <div>
+                                    BĐ: <span class="font-mono text-[#0F172A] tabular-nums">{{ $startsAtText }}</span>
+                                </div>
+                                <div class="mt-1">
+                                    KT: <span class="font-mono text-[#0F172A] tabular-nums">{{ $endsAtText }}</span>
+                                </div>
                                 @if($auction->extended_count > 0)
-                                    <div class="text-xs text-amber-700 font-medium mt-0.5">
-                                        Đã gia hạn {{ $auction->extended_count }} lần
+                                    <div class="text-[11px] text-amber-700 font-medium mt-1">
+                                        Gia hạn {{ $auction->extended_count }} lần
                                     </div>
                                 @endif
                             </td>
 
-                            <td class="py-4 px-5 text-center text-xs font-semibold {{ $statusColor }}">
-                                {{ $st?->label() ?? $auction->status }}
+                            <td class="py-4 px-4 text-center auction-col-status">
+                                <span class="auction-status-pill {{ $statusPillClass }}">
+                                    {{ $statusLabel }}
+                                </span>
                             </td>
 
-                            <td class="py-4 px-5 text-right whitespace-nowrap">
+                            <td class="py-4 px-5 auction-col-action">
                                 <a href="{{ route('admin.auctions.show', $auction->id) }}"
-                                   class="inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-[#0F172A] hover:bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#CBD5E1] transition-colors">
+                                   class="inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-[#0F172A] hover:bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#CBD5E1] transition-colors whitespace-nowrap">
                                     Xem chi tiết
                                 </a>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="py-10 text-center text-sm text-[#64748B]">
+                            <td colspan="6" class="py-10 text-center text-sm text-[#64748B]">
                                 Không tìm thấy phiên đấu giá nào phù hợp.
                             </td>
                         </tr>

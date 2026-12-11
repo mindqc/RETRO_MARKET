@@ -125,16 +125,33 @@ class CartService
             ->where('product_id', $product->id)
             ->first();
 
-        $currentQty = $existingItem ? $existingItem->quantity : 0;
-        $targetQty = $currentQty + $quantity;
+        $availableStock = (int) $product->available_quantity;
+        $existingQuantity = $existingItem ? (int) $existingItem->quantity : 0;
+        $requestedQuantity = max(1, (int) $quantity);
+        $targetQuantity = $existingQuantity + $requestedQuantity;
 
-        if ($targetQty > (int) $product->available_quantity) {
-            throw new ProductOutOfStockException("Sản phẩm '{$product->title}' không đủ tồn kho (Còn lại: {$product->available_quantity}).");
+        if ($existingItem && $existingQuantity >= $availableStock) {
+            throw new ProductOutOfStockException(
+                "Sản phẩm này đã có trong giỏ hàng của bạn (đạt số lượng tối đa hiện có: {$availableStock})."
+            );
+        }
+
+        if ($targetQuantity > $availableStock) {
+            if ($existingQuantity > 0) {
+                $remainingAddable = max(0, $availableStock - $existingQuantity);
+                throw new ProductOutOfStockException(
+                    "Sản phẩm này đã có {$existingQuantity} trong giỏ hàng, bạn chỉ có thể thêm tối đa {$remainingAddable} sản phẩm nữa (tồn kho hiện có: {$availableStock})."
+                );
+            }
+
+            throw new ProductOutOfStockException(
+                "Sản phẩm '{$product->title}' không đủ tồn kho (hiện có: {$availableStock})."
+            );
         }
 
         if ($existingItem) {
             $existingItem->update([
-                'quantity' => $targetQty,
+                'quantity' => $targetQuantity,
                 'is_selected' => true,
             ]);
 

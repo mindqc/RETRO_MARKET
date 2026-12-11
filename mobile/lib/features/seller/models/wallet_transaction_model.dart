@@ -34,12 +34,15 @@ class WalletTransactionModel {
 
   bool get isCredit => type == 'CREDIT';
   bool get isWithdrawal => type == 'WITHDRAWAL';
+  bool get isDisputeClawback =>
+      type == 'DISPUTE_CLAWBACK' || type == 'REFUND_DEDUCTION';
   String get walletTxCode => transactionCode;
   double get displayAmount => amount.abs();
 
   String get titleLabel {
     if (isCredit) return 'Cộng tiền vào ví';
     if (isWithdrawal) return 'Rút tiền về ngân hàng';
+    if (isDisputeClawback) return 'Khấu trừ hoàn tiền khiếu nại';
     return 'Trừ tiền ví';
   }
 
@@ -60,7 +63,11 @@ class WalletTransactionModel {
       defaultValue: 'CREDIT',
     ).toUpperCase();
 
-    if (entryType.contains('WITHDRAW')) {
+    if (entryType.contains('CLAWBACK') ||
+        entryType.contains('REFUND_DEDUCTION') ||
+        entryType.contains('DISPUTE')) {
+      entryType = 'DISPUTE_CLAWBACK';
+    } else if (entryType.contains('WITHDRAW')) {
       entryType = 'WITHDRAWAL';
     } else if (entryType.contains('CREDIT') ||
         entryType.contains('RELEASE') ||

@@ -64,7 +64,18 @@ class AuctionManagementController extends Controller
             'cancelled' => Auction::where('status', AuctionStatus::CANCELLED)->count(),
         ];
 
-        $auctions = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $auctions = $query
+            ->orderByRaw(
+                "CASE
+                    WHEN UPPER(CAST(status AS TEXT)) IN ('LIVE', 'ACTIVE') THEN 0
+                    WHEN UPPER(CAST(status AS TEXT)) = 'SCHEDULED' THEN 1
+                    ELSE 2
+                END ASC"
+            )
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString();
 
         return view('admin.auctions.index', compact('auctions', 'stats', 'tab'));
     }

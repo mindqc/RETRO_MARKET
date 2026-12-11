@@ -155,17 +155,20 @@
                                 $statusColor = 'text-[#64748B]';
                             }
 
-                            $reasonLabel = match($dispute->reason_category) {
-                                'ITEM_NOT_AS_DESCRIBED' => 'Hàng không đúng mô tả',
-                                'DAMAGED_DEFECTIVE' => 'Sản phẩm bị lỗi / hư hỏng',
-                                'MISSING_WRONG_SIZE' => 'Thiếu hàng / sai kích cỡ',
-                                'COUNTERFEIT_FAKE' => 'Nghi vấn hàng giả / nhái',
-                                'DAMAGED_IN_TRANSIT' => 'Hư hỏng trong quá trình vận chuyển',
-                                'ITEM_NOT_RECEIVED' => 'Chưa nhận được hàng',
-                                'DEFECT_NOT_DISCLOSED' => 'Có lỗi chưa khai báo',
+                            $normalizedReason = strtoupper(trim((string) ($dispute->reason_category ?? '')));
+                            $reasonLabel = match($normalizedReason) {
+                                'ITEM_NOT_AS_DESCRIBED', 'NOT_AS_DESCRIBED' => 'Hàng không đúng mô tả',
+                                'DAMAGED_DEFECTIVE', 'DAMAGED', 'PRODUCT_DAMAGED' => 'Sản phẩm bị lỗi / hư hỏng',
+                                'MISSING_WRONG_SIZE', 'WRONG_SIZE' => 'Thiếu hàng / sai kích cỡ',
+                                'COUNTERFEIT_FAKE', 'FAKE_COUNTERFEIT', 'COUNTERFEIT' => 'Nghi vấn hàng giả / nhái',
+                                'DAMAGED_IN_TRANSIT', 'SHIPPING_DAMAGE' => 'Hư hỏng trong quá trình vận chuyển',
+                                'ITEM_NOT_RECEIVED', 'NOT_RECEIVED' => 'Chưa nhận được hàng',
+                                'DEFECT_NOT_DISCLOSED', 'DEFECT_UNDISCLOSED', 'UNDISCLOSED_DEFECT' => 'Lỗi chưa được khai báo',
                                 'COUNTERFEIT_SUSPECTED' => 'Nghi vấn hàng giả',
-                                'PARCEL_EMPTY_OR_WRONG' => 'Giao sai hoặc thiếu hàng',
+                                'PARCEL_EMPTY_OR_WRONG', 'WRONG_ITEM', 'MISSING_ITEMS', 'EMPTY_PARCEL' => 'Giao sai hoặc thiếu hàng',
+                                'RETURN_REFUND' => 'Yêu cầu trả hàng / hoàn tiền',
                                 'OTHER' => 'Lý do khác',
+                                '' => 'Chưa rõ lý do',
                                 default => $dispute->reason_category,
                             };
 

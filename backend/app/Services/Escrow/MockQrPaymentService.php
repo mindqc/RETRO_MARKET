@@ -232,7 +232,18 @@ class MockQrPaymentService
                 : number_format((float) $sellerProfile->escrow_held_balance + (float) $order->item_subtotal, 2, '.', '');
             $sellerProfile->save();
 
-            // 5. Notify Buyer & Seller
+            // 5. Remove paid order products from buyer's shopping cart (if any remain)
+            $buyerCart = Cart::where('user_id', $order->buyer_id)->first();
+            if ($buyerCart) {
+                $orderedProductIds = $order->items()->pluck('product_id')->filter()->all();
+                if (! empty($orderedProductIds)) {
+                    CartItem::where('cart_id', $buyerCart->id)
+                        ->whereIn('product_id', $orderedProductIds)
+                        ->delete();
+                }
+            }
+
+            // 6. Notify Buyer & Seller
             $this->notifyBuyerPaymentSuccess($order);
             $this->notifySellerNewOrder($order, 'VietQR');
 
@@ -609,6 +620,7 @@ class MockQrPaymentService
             $cancelledOrderIds = [];
             $cancelledOrders = [];
             $fixedPriceRestoreQtyByProduct = [];
+            $fixedPriceCartCleanupByBuyer = [];
             $cartRestoreEntries = [];
             $auctionOrdersToReopen = [];
 
@@ -664,13 +676,8 @@ class MockQrPaymentService
                         }
                         $qty = max(1, (int) $item->quantity);
                         $fixedPriceRestoreQtyByProduct[$pid] = ($fixedPriceRestoreQtyByProduct[$pid] ?? 0) + $qty;
-                        $cartRestoreEntries[] = [
-                            'buyer_id' => (int) $order->buyer_id,
-                            'product_id' => $pid,
-                            'seller_id' => (int) $order->seller_id,
-                            'quantity' => $qty,
-                            'is_auction' => false,
-                        ];
+                        $buyerId = (int) $order->buyer_id;
+                        $fixedPriceCartCleanupByBuyer[$buyerId][] = $pid;
                     }
                 }
             }
@@ -749,7 +756,18 @@ class MockQrPaymentService
                 }
             }
 
-            // 4. Ensure items are present in buyer's cart_items (regular items and won auction items)
+            // 4a. Purge leftover CartItem rows for cancelled FIXED_PRICE orders so $existingQuantity stays accurate
+            foreach ($fixedPriceCartCleanupByBuyer as $buyerId => $cleanupProductIds) {
+                $uniqueCleanupIds = array_values(array_unique($cleanupProductIds));
+                $buyerCart = Cart::where('user_id', $buyerId)->first();
+                if ($buyerCart && ! empty($uniqueCleanupIds)) {
+                    CartItem::where('cart_id', $buyerCart->id)
+                        ->whereIn('product_id', $uniqueCleanupIds)
+                        ->delete();
+                }
+            }
+
+            // 4b. Keep unexpired won auction items present in buyer's cart_items
             if (! empty($cartRestoreEntries)) {
                 $cartsByBuyerId = [];
                 foreach ($cartRestoreEntries as $entry) {

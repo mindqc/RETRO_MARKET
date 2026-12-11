@@ -1,12 +1,17 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/demo/retro_demo_marketplace_store.dart';
+import '../../../core/error/api_exception.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../../auth/widgets/auth_login_bottom_sheet.dart';
+import '../../cart/viewmodels/cart_view_model.dart';
 import '../models/product_detail_model.dart';
 import '../models/product_summary_model.dart';
 import '../models/review_item_model.dart';
@@ -254,16 +259,53 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
     } catch (e) {
       // Revert optimistic update
       setSuccess(currentProduct);
+      final cleanMessage = _extractCleanErrorMessage(
+        e,
+        fallback: 'Không thể cập nhật yêu thích. Vui lòng thử lại.',
+      );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Không thể cập nhật yêu thích: $e'),
+            content: Text(cleanMessage),
             backgroundColor: AppColors.statusDanger,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
       return currentProduct.isFavorited;
     }
+  }
+
+  String _extractCleanErrorMessage(
+    Object error, {
+    String fallback = 'Không thể thêm vào giỏ hàng. Vui lòng thử lại.',
+  }) {
+    if (error is ApiException) {
+      final msg = error.message.trim();
+      if (msg.isNotEmpty) return msg;
+    }
+    if (error is DioException) {
+      if (error.error is ApiException) {
+        final msg = (error.error as ApiException).message.trim();
+        if (msg.isNotEmpty) return msg;
+      }
+      final data = error.response?.data;
+      if (data is Map) {
+        final serverMsg = data['message']?.toString().trim();
+        if (serverMsg != null && serverMsg.isNotEmpty) {
+          return serverMsg;
+        }
+      }
+      final dioMsg = error.message?.trim();
+      if (dioMsg != null &&
+          dioMsg.isNotEmpty &&
+          !dioMsg.contains('DioException') &&
+          !dioMsg.contains('ApiException') &&
+          !dioMsg.startsWith('This exception was thrown')) {
+        return dioMsg;
+      }
+    }
+    return fallback;
   }
 
   /// Adds product to user's cart (OF-01 / BR-AC-02 self-purchase forbidden)
@@ -329,6 +371,9 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
       _isAddingToCart = false;
       notifyListeners();
 
+      // Sync global cart badge immediately
+      unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+
       if (context.mounted) {
         final messenger = ScaffoldMessenger.of(context);
         messenger
@@ -359,13 +404,21 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
       _isAddingToCart = false;
       notifyListeners();
 
+      // Refresh cart count so user immediately sees existing items reflected on the cart badge
+      unawaited(ref.read(cartViewModelProvider).loadCart(silent: true));
+
+      final cleanMessage = _extractCleanErrorMessage(e);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Thêm vào giỏ hàng thất bại: $e'),
-            backgroundColor: AppColors.statusDanger,
-          ),
-        );
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(cleanMessage),
+              backgroundColor: AppColors.statusDanger,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
       }
       return false;
     }

@@ -11,6 +11,8 @@ use App\Exceptions\EscrowLedgerIntegrityException;
 use App\Exceptions\InvalidStateTransitionException;
 use App\Exceptions\RolePermissionDeniedException;
 use App\Models\Auction;
+use App\Models\Cart;
+use App\Models\CartItem;
 use App\Models\EscrowTransaction;
 use App\Models\Notification;
 use App\Models\Order;
@@ -780,6 +782,16 @@ class OrderCancellationService
             $product = $products->get($pid);
             if ($product) {
                 $product->restoreStock($restoreByProduct[$pid]);
+            }
+        }
+
+        // Remove any leftover CartItem rows for cancelled FIXED_PRICE orders (e.g. deferred VNPay checkout)
+        if ($order->buyer_id && ! empty($productIds)) {
+            $buyerCart = Cart::where('user_id', $order->buyer_id)->first();
+            if ($buyerCart) {
+                CartItem::where('cart_id', $buyerCart->id)
+                    ->whereIn('product_id', $productIds)
+                    ->delete();
             }
         }
     }

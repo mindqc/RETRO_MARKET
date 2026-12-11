@@ -11,7 +11,7 @@ class WalletTransactionResource extends JsonResource
     {
         $rawAmount = (float) $this->amount;
         $entryType = strtoupper((string) ($this->entry_type ?? 'CREDIT'));
-        $isOutflow = in_array($entryType, ['DEBIT', 'WITHDRAWAL'], true);
+        $isOutflow = in_array($entryType, ['DEBIT', 'WITHDRAWAL', 'DISPUTE_CLAWBACK', 'REFUND_DEDUCTION'], true);
         $signedAmount = $isOutflow ? -abs($rawAmount) : abs($rawAmount);
 
         return [

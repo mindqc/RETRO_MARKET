@@ -116,16 +116,16 @@ class RetroHeaderIconButton extends StatelessWidget {
         ),
         if (badgeCount > 0)
           Positioned(
-            top: 3,
-            right: 3,
+            top: 2,
+            right: 1,
             child: IgnorePointer(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
-                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
+                constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
                 decoration: BoxDecoration(
-                  color: AppColors.ctaTerracotta,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.surfaceCard, width: 1.2),
+                  color: AppColors.priceCrimson,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.surfaceCard, width: 1.4),
                 ),
                 alignment: Alignment.center,
                 child: Text(
@@ -133,7 +133,7 @@ class RetroHeaderIconButton extends StatelessWidget {
                   style: const TextStyle(
                     fontFamily: AppTypography.fontBody,
                     color: Colors.white,
-                    fontSize: 9.5,
+                    fontSize: 10,
                     fontWeight: FontWeight.w800,
                     height: 1.1,
                   ),

@@ -115,6 +115,19 @@ class SellerWalletController extends Controller
      */
     public function withdraw(Request $request): JsonResponse
     {
+        $currentAvailable = $this->escrowReleaseService->calculateSellerAvailableBalance((int) $request->user()->id);
+        if ($currentAvailable <= 0.00) {
+            return ApiResponse::error(
+                'Số dư ví đang âm do cấn trừ khiếu nại. Doanh thu từ các đơn hàng tiếp theo sẽ tự động bù trừ khoản này.',
+                422,
+                [
+                    'available_balance' => [
+                        'Số dư ví đang âm do cấn trừ khiếu nại. Doanh thu từ các đơn hàng tiếp theo sẽ tự động bù trừ khoản này.',
+                    ],
+                ]
+            );
+        }
+
         $validated = $request->validate([
             'bank_account_id' => ['required', 'integer', 'min:1'],
             'amount' => ['required', 'numeric', 'min:10000'],

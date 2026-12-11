@@ -137,6 +137,10 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
       children: [
         // 1. Wallet & Trust Spotlight Card
         _buildWalletAndTrustCard(data, displayTitle: displayTitle),
+        if (data.availableBalance < 0) ...[
+          const SizedBox(height: 12),
+          _buildNegativeBalanceBanner(),
+        ],
         const SizedBox(height: 18),
 
         // 2. Quick 4-Stat Grid (Đơn cần xử lý, Đang bán, Đã bán hết, Đấu giá đang chạy)
@@ -447,10 +451,14 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
+                    color: data.availableBalance < 0
+                        ? AppColors.priceCrimson.withValues(alpha: 0.24)
+                        : Colors.white.withValues(alpha: 0.10),
                     borderRadius: DesignTokens.borderRadiusMd,
                     border: Border.all(
-                      color: AppColors.creamBadgeBg.withValues(alpha: 0.24),
+                      color: data.availableBalance < 0
+                          ? const Color(0xFFFCA5A5).withValues(alpha: 0.65)
+                          : AppColors.creamBadgeBg.withValues(alpha: 0.24),
                     ),
                   ),
                   child: Column(
@@ -458,10 +466,14 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                     children: [
                       Row(
                         children: [
-                          const Icon(
-                            Icons.account_balance_wallet_outlined,
+                          Icon(
+                            data.availableBalance < 0
+                                ? Icons.warning_amber_rounded
+                                : Icons.account_balance_wallet_outlined,
                             size: 14,
-                            color: AppColors.creamBadgeBg,
+                            color: data.availableBalance < 0
+                                ? const Color(0xFFFCA5A5)
+                                : AppColors.creamBadgeBg,
                           ),
                           const SizedBox(width: 5),
                           Expanded(
@@ -480,8 +492,11 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
                       const SizedBox(height: 6),
                       Text(
                         VndFormatter.format(data.availableBalance),
+                        key: const Key('txt_hub_available_balance'),
                         style: AppTypography.headingMedium.copyWith(
-                          color: AppColors.textLight,
+                          color: data.availableBalance < 0
+                              ? const Color(0xFFFECACA)
+                              : AppColors.textLight,
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
                         ),
@@ -613,6 +628,68 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildNegativeBalanceBanner() {
+    return Material(
+      key: const Key('banner_hub_negative_balance'),
+      color: const Color(0xFFFFF1F2),
+      borderRadius: DesignTokens.borderRadiusLg,
+      child: InkWell(
+        onTap: () => _navigateAndRefresh(AppRoutes.sellerWallet),
+        borderRadius: DesignTokens.borderRadiusLg,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            borderRadius: DesignTokens.borderRadiusLg,
+            border: Border.all(
+              color: AppColors.priceCrimson.withValues(alpha: 0.42),
+              width: 1.1,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: const BoxDecoration(
+                  color: AppColors.priceCrimsonSoft,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.error_outline_rounded,
+                  color: AppColors.priceCrimson,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Số dư ví đang âm do khấu trừ hoàn tiền khiếu nại. Tính năng rút tiền tạm khóa và doanh thu đơn mới sẽ tự động bù trừ.',
+                  style: AppTypography.caption.copyWith(
+                    color: const Color(0xFF9F1239),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: AppColors.priceCrimson,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

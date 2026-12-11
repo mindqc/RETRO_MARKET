@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/state/base_view_model.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
 import '../models/cart_item_model.dart';
 import '../models/cart_model.dart';
 import '../models/cart_seller_group_model.dart';
@@ -31,6 +32,7 @@ class CartViewModel extends BaseViewModel<CartModel> {
   }
 
   bool get isAllSelected => state.data?.isAllSelected ?? false;
+  int get totalItemsCount => state.data?.computedTotalItemsCount ?? 0;
   int get selectedItemsCount => state.data?.computedSelectedCount ?? 0;
   double get selectedItemsSubtotal =>
       state.data?.computedSelectedSubtotal ?? 0.0;
@@ -517,10 +519,18 @@ class CartViewModel extends BaseViewModel<CartModel> {
   }
 }
 
-/// Riverpod provider for CartViewModel
-final cartViewModelProvider = ChangeNotifierProvider.autoDispose<CartViewModel>(
+/// Riverpod provider for CartViewModel, scoped to the current authenticated user
+/// so the global cart badge stays synchronized across Home, Product Detail, and Cart screens.
+final cartViewModelProvider = ChangeNotifierProvider<CartViewModel>(
   (ref) {
     final repo = ref.watch(cartCheckoutRepositoryProvider);
-    return CartViewModel(repository: repo);
+    final currentUserId = ref.watch(
+      authViewModelProvider.select((vm) => vm.currentUser?.id),
+    );
+    final vm = CartViewModel(repository: repo);
+    if (currentUserId != null && currentUserId > 0) {
+      unawaited(vm.loadCart(silent: true));
+    }
+    return vm;
   },
 );

@@ -29,6 +29,13 @@ class EscrowReleaseService
 
     public const AUTO_COMPLETE_DAYS = 3;
 
+    public const OUTFLOW_ENTRY_TYPES = [
+        'DEBIT',
+        'WITHDRAWAL',
+        'DISPUTE_CLAWBACK',
+        'REFUND_DEDUCTION',
+    ];
+
     protected static ?bool $hasTotalSalesColumn = null;
 
     /**
@@ -168,8 +175,8 @@ class EscrowReleaseService
                     'note' => $note ?: 'Giải ngân tiền trung gian cho người bán (DEC-04 / OF-05).',
                 ]);
 
-                // 2. Credit available wallet_balance and deduct escrow_held_balance
-                $balanceBefore = round((float) $sellerProfile->wallet_balance, 2);
+                // 2. Credit available wallet_balance (automatically offsets any negative balance) and deduct escrow_held_balance
+                $balanceBefore = $this->calculateSellerAvailableBalance((int) $lockedOrder->seller_id);
                 $balanceAfter = round($balanceBefore + $salesAmount, 2);
 
                 // 3. Create immutable WalletTransaction (CREDIT)
@@ -219,10 +226,10 @@ class EscrowReleaseService
             }
 
             if ($isCod) {
-                $balanceBefore = round((float) $sellerProfile->wallet_balance, 2);
+                $balanceBefore = $this->calculateSellerAvailableBalance((int) $lockedOrder->seller_id);
                 $balanceAfter = $balanceBefore;
 
-                if (! WalletTransaction::where('order_id', $lockedOrder->id)->exists()) {
+                if (! WalletTransaction::where('order_id', $lockedOrder->id)->where('entry_type', 'CREDIT')->exists()) {
                     $escrowTx = EscrowTransaction::create([
                         'transaction_code' => 'ESC-COD-' . strtoupper(Str::random(10)),
                         'order_id' => $lockedOrder->id,
@@ -362,8 +369,8 @@ class EscrowReleaseService
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);
 
-        $walletOutflows = $this->calculateSellerWalletOutflows($seller->id);
-        $availableBalance = round(max(0.0, $totalSales - $walletOutflows), 2);
+        $availableBalance = $this->calculateSellerAvailableBalance((int) $seller->id);
+        $withdrawnTotal = $this->calculateSellerWithdrawnTotal((int) $seller->id);
 
         return [
             'seller_profile' => $sellerProfile,
@@ -374,7 +381,7 @@ class EscrowReleaseService
             'escrow_held_balance' => number_format($pendingBalance, 2, '.', ''),
             'completed_orders_count' => $completedOrdersCount,
             'total_sales' => number_format($totalSales, 2, '.', ''),
-            'withdrawn_total' => number_format($walletOutflows, 2, '.', ''),
+            'withdrawn_total' => number_format($withdrawnTotal, 2, '.', ''),
             'wallet_transactions' => $walletTransactions,
             'recent_escrow_transactions' => $recentEscrowTransactions,
         ];
@@ -511,24 +518,16 @@ class EscrowReleaseService
                 $sellerProfile = SellerProfile::where('user_id', $seller->id)->lockForUpdate()->firstOrFail();
             }
 
-            $netAmountExpr = 'COALESCE(SUM(CASE WHEN COALESCE(seller_net_amount, 0) > 0 THEN seller_net_amount ELSE COALESCE(item_subtotal, 0) END), 0) as total';
-
-            $totalSales = round((float) Order::query()
-                ->where('seller_id', $seller->id)
-                ->where('order_status', OrderStatus::COMPLETED->value)
-                ->where(function ($q) {
-                    $q->whereNull('escrow_status')
-                        ->orWhereNotIn('escrow_status', [
-                            EscrowStatus::REFUNDED->value,
-                            EscrowStatus::REFUND_PENDING->value,
-                        ]);
-                })
-                ->selectRaw($netAmountExpr)
-                ->value('total'), 2);
-
-            $walletOutflows = $this->calculateSellerWalletOutflows($seller->id);
-            $availableBalance = round(max(0.0, $totalSales - $walletOutflows), 2);
+            $availableBalance = $this->calculateSellerAvailableBalance((int) $seller->id);
             $withdrawAmount = round($amount, 2);
+
+            if ($availableBalance <= 0.00) {
+                throw ValidationException::withMessages([
+                    'available_balance' => [
+                        'Số dư ví đang âm do cấn trừ khiếu nại. Doanh thu từ các đơn hàng tiếp theo sẽ tự động bù trừ khoản này.',
+                    ],
+                ]);
+            }
 
             if ($withdrawAmount < 10000.00) {
                 throw ValidationException::withMessages([
@@ -546,7 +545,7 @@ class EscrowReleaseService
 
             $now = now(self::TIMEZONE);
             $balanceBefore = $availableBalance;
-            $balanceAfter = round(max(0.0, $balanceBefore - $withdrawAmount), 2);
+            $balanceAfter = round($balanceBefore - $withdrawAmount, 2);
 
             $sellerProfile->update([
                 'wallet_balance' => $balanceAfter,
@@ -724,13 +723,83 @@ class EscrowReleaseService
     }
 
     /**
-     * Sum completed WITHDRAWAL & DEBIT ledger entries for a seller (positive magnitude).
+     * Compute the seller's true available wallet balance from immutable ledger entries
+     * plus any legacy completed/clawed-back orders predating CREDIT ledger entries.
+     * Allowed to go negative when post-release dispute clawbacks exceed remaining balance.
+     */
+    public function calculateSellerAvailableBalance(int $sellerId): float
+    {
+        $creditedInflows = round((float) WalletTransaction::query()
+            ->where('seller_id', $sellerId)
+            ->where('entry_type', 'CREDIT')
+            ->where(function ($q) {
+                $q->whereNull('status')
+                    ->orWhere('status', 'COMPLETED');
+            })
+            ->selectRaw('COALESCE(SUM(ABS(amount)), 0) as total')
+            ->value('total'), 2);
+
+        $netAmountExpr = 'COALESCE(SUM(CASE WHEN COALESCE(seller_net_amount, 0) > 0 THEN seller_net_amount ELSE COALESCE(item_subtotal, 0) END), 0) as total';
+
+        $legacyUncreditedInflows = round((float) Order::query()
+            ->where('seller_id', $sellerId)
+            ->whereNotExists(function ($sub) use ($sellerId) {
+                $sub->selectRaw('1')
+                    ->from('wallet_transactions')
+                    ->whereColumn('wallet_transactions.order_id', 'orders.id')
+                    ->where('wallet_transactions.seller_id', $sellerId)
+                    ->where('wallet_transactions.entry_type', 'CREDIT');
+            })
+            ->where(function ($q) use ($sellerId) {
+                $q->where(function ($completedQ) {
+                    $completedQ->where('order_status', OrderStatus::COMPLETED->value)
+                        ->where(function ($escrowQ) {
+                            $escrowQ->whereNull('escrow_status')
+                                ->orWhereNotIn('escrow_status', [
+                                    EscrowStatus::REFUNDED->value,
+                                    EscrowStatus::REFUND_PENDING->value,
+                                ]);
+                        });
+                })->orWhereExists(function ($clawbackSub) use ($sellerId) {
+                    $clawbackSub->selectRaw('1')
+                        ->from('wallet_transactions')
+                        ->whereColumn('wallet_transactions.order_id', 'orders.id')
+                        ->where('wallet_transactions.seller_id', $sellerId)
+                        ->whereIn('wallet_transactions.entry_type', ['DISPUTE_CLAWBACK', 'REFUND_DEDUCTION']);
+                });
+            })
+            ->selectRaw($netAmountExpr)
+            ->value('total'), 2);
+
+        $walletOutflows = $this->calculateSellerWalletOutflows($sellerId);
+
+        return round(($creditedInflows + $legacyUncreditedInflows) - $walletOutflows, 2);
+    }
+
+    /**
+     * Sum completed outflow ledger entries (WITHDRAWAL, DEBIT, DISPUTE_CLAWBACK, REFUND_DEDUCTION).
      */
     protected function calculateSellerWalletOutflows(int $sellerId): float
     {
         return round((float) WalletTransaction::query()
             ->where('seller_id', $sellerId)
-            ->whereIn('entry_type', ['DEBIT', 'WITHDRAWAL'])
+            ->whereIn('entry_type', self::OUTFLOW_ENTRY_TYPES)
+            ->where(function ($q) {
+                $q->whereNull('status')
+                    ->orWhere('status', 'COMPLETED');
+            })
+            ->selectRaw('COALESCE(SUM(ABS(amount)), 0) as total')
+            ->value('total'), 2);
+    }
+
+    /**
+     * Sum completed WITHDRAWAL entries for a seller (positive magnitude).
+     */
+    protected function calculateSellerWithdrawnTotal(int $sellerId): float
+    {
+        return round((float) WalletTransaction::query()
+            ->where('seller_id', $sellerId)
+            ->where('entry_type', 'WITHDRAWAL')
             ->where(function ($q) {
                 $q->whereNull('status')
                     ->orWhere('status', 'COMPLETED');

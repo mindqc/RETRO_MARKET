@@ -356,9 +356,40 @@ class DisputeService
 
             $actorRoleTag = $admin->isAdmin() ? 'ADMIN' : 'MODERATOR';
 
+            if (! $sellerProfile) {
+                SellerProfile::firstOrCreate(['user_id' => $lockedOrder->seller_id]);
+                $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
+            }
+
+            $creditedWalletTx = WalletTransaction::query()
+                ->where('order_id', $lockedOrder->id)
+                ->where('entry_type', 'CREDIT')
+                ->orderByDesc('id')
+                ->first();
+
+            $isAlreadyReleased = ($escrowStatus === EscrowStatus::RELEASED->value)
+                || ($creditedWalletTx !== null)
+                || EscrowTransaction::query()
+                    ->where('order_id', $lockedOrder->id)
+                    ->where('transaction_type', 'RELEASE')
+                    ->exists();
+
+            $orderSellerProceeds = round(
+                (float) ($creditedWalletTx
+                    ? abs((float) $creditedWalletTx->amount)
+                    : ((float) $lockedOrder->seller_net_amount > 0
+                        ? $lockedOrder->seller_net_amount
+                        : $lockedOrder->item_subtotal)),
+                2
+            );
+
             // 1. Quyết định 1: APPROVE_BUYER_REFUND (Chấp nhận Trả hàng / Hoàn tiền 100%)
             if ($verdict === 'APPROVE_BUYER_REFUND') {
-                EscrowTransaction::create([
+                $escrowRefundNote = $isAlreadyReleased
+                    ? ('Hoàn tiền khiếu nại sau giải ngân cho người mua' . ($cleanNote !== '' ? " — {$cleanNote}" : ''))
+                    : ($cleanNote ?: 'Chấp nhận Trả hàng / Hoàn tiền 100% cho người mua theo kết luận khiếu nại.');
+
+                $escrowRefundTx = EscrowTransaction::create([
                     'transaction_code' => 'ESC-REF-' . strtoupper(Str::random(10)),
                     'order_id' => $lockedOrder->id,
                     'payment_id' => $paidPayment?->id,
@@ -372,24 +403,41 @@ class DisputeService
                     'buyer_refunded_amount' => $lockedOrder->total_amount,
                     'platform_fee_retained' => 0.00,
                     'triggered_by_user_id' => $admin->id,
-                    'note' => $cleanNote ?: 'Chấp nhận Trả hàng / Hoàn tiền 100% cho người mua theo kết luận khiếu nại.',
+                    'note' => $escrowRefundNote,
                 ]);
 
                 if ($sellerProfile) {
                     $profileUpdates = [
                         'dispute_lost_count' => (int) $sellerProfile->dispute_lost_count + 1,
                     ];
-                    if ($escrowStatus === 'HELD') {
+
+                    if ($isAlreadyReleased) {
+                        // Post-release Clawback: deduct directly from seller's available wallet balance (negative balance allowed)
+                        $clawbackAmount = $orderSellerProceeds;
+                        $balanceBefore = $this->escrowReleaseService->calculateSellerAvailableBalance((int) $lockedOrder->seller_id);
+                        $balanceAfter = round($balanceBefore - $clawbackAmount, 2);
+
+                        WalletTransaction::create([
+                            'wallet_tx_code' => 'WTX-' . date('Y') . '-' . strtoupper(Str::random(8)),
+                            'seller_id' => $lockedOrder->seller_id,
+                            'order_id' => $lockedOrder->id,
+                            'escrow_transaction_id' => $escrowRefundTx->id,
+                            'entry_type' => 'DISPUTE_CLAWBACK',
+                            'status' => 'COMPLETED',
+                            'amount' => -$clawbackAmount,
+                            'balance_before' => $balanceBefore,
+                            'balance_after' => $balanceAfter,
+                            'description' => "Khấu trừ hoàn tiền khiếu nại đơn #{$lockedOrder->order_code}",
+                        ]);
+
+                        $profileUpdates['wallet_balance'] = $balanceAfter;
+                    } elseif ($escrowStatus === EscrowStatus::HELD->value) {
                         $profileUpdates['escrow_held_balance'] = max(
                             0.00,
                             round((float) $sellerProfile->escrow_held_balance - (float) $lockedOrder->item_subtotal, 2)
                         );
-                    } elseif ($escrowStatus === 'RELEASED') {
-                        $profileUpdates['wallet_balance'] = max(
-                            0.00,
-                            round((float) $sellerProfile->wallet_balance - (float) $lockedOrder->item_subtotal, 2)
-                        );
                     }
+
                     $sellerProfile->update($profileUpdates);
                 }
 
@@ -407,7 +455,7 @@ class DisputeService
 
             // 2. Quyết định 2: RELEASE_TO_SELLER (Từ chối khiếu nại — giữ nguyên đơn hoàn tất cho người bán)
             if ($verdict === 'RELEASE_TO_SELLER') {
-                if ($escrowStatus === 'HELD') {
+                if ($escrowStatus === EscrowStatus::HELD->value && ! $isAlreadyReleased) {
                     $lockedOrder->update([
                         'escrow_frozen_at' => null,
                         'dispute_status' => DisputeStatus::RESOLVED,
@@ -430,10 +478,10 @@ class DisputeService
                 }
             }
 
-            // 3. Quyết định 3: PARTIAL_REFUND (Hoàn tiền một phần)
+            // 3. Quyết định 3: PARTIAL_REFUND (Hoàn tiền một phần — hỗ trợ cả đang giữ Escrow lẫn sau khi đã giải ngân)
             if ($verdict === 'PARTIAL_REFUND') {
-                if ($escrowStatus !== 'HELD' || ! $sellerProfile) {
-                    throw new InvalidStateTransitionException('Hoàn tiền một phần chỉ áp dụng khi tiền Escrow đang tạm giữ (HELD).');
+                if (! $sellerProfile || (! $isAlreadyReleased && $escrowStatus !== EscrowStatus::HELD->value)) {
+                    throw new InvalidStateTransitionException('Hoàn tiền một phần chỉ áp dụng khi tiền Escrow đang tạm giữ (HELD) hoặc đã giải ngân cho người bán.');
                 }
 
                 $itemSubtotal = (float) $lockedOrder->item_subtotal;
@@ -444,52 +492,105 @@ class DisputeService
                 }
 
                 $refundAmount = round((float) $partialRefundToBuyer, 2);
-                $sellerReleased = round($itemSubtotal - $refundAmount, 2);
 
-                $escrowTx = EscrowTransaction::create([
-                    'transaction_code' => 'ESC-PART-' . strtoupper(Str::random(10)),
-                    'order_id' => $lockedOrder->id,
-                    'payment_id' => $paidPayment?->id,
-                    'buyer_id' => $lockedOrder->buyer_id,
-                    'seller_id' => $lockedOrder->seller_id,
-                    'transaction_type' => 'PARTIAL_REFUND',
-                    'gross_amount' => $lockedOrder->total_amount,
-                    'item_subtotal_amount' => $lockedOrder->item_subtotal,
-                    'buyer_protection_fee_amount' => $lockedOrder->buyer_protection_fee,
-                    'seller_released_amount' => $sellerReleased,
-                    'buyer_refunded_amount' => $refundAmount,
-                    'platform_fee_retained' => $lockedOrder->buyer_protection_fee,
-                    'triggered_by_user_id' => $admin->id,
-                    'note' => $cleanNote ?: 'Phân xử hoàn tiền một phần.',
-                ]);
+                if ($isAlreadyReleased) {
+                    // Post-release Partial Refund: record ESC-REF-... & clawback refundAmount from seller wallet (negative balance allowed)
+                    $escrowTx = EscrowTransaction::create([
+                        'transaction_code' => 'ESC-REF-' . strtoupper(Str::random(10)),
+                        'order_id' => $lockedOrder->id,
+                        'payment_id' => $paidPayment?->id,
+                        'buyer_id' => $lockedOrder->buyer_id,
+                        'seller_id' => $lockedOrder->seller_id,
+                        'transaction_type' => 'PARTIAL_REFUND',
+                        'gross_amount' => $lockedOrder->total_amount,
+                        'item_subtotal_amount' => $lockedOrder->item_subtotal,
+                        'buyer_protection_fee_amount' => $lockedOrder->buyer_protection_fee,
+                        'seller_released_amount' => 0.00,
+                        'buyer_refunded_amount' => $refundAmount,
+                        'platform_fee_retained' => 0.00,
+                        'triggered_by_user_id' => $admin->id,
+                        'note' => 'Hoàn tiền khiếu nại sau giải ngân cho người mua' . ($cleanNote !== '' ? " — {$cleanNote}" : ''),
+                    ]);
 
-                $balanceBefore = (float) $sellerProfile->wallet_balance;
-                $balanceAfter = round($balanceBefore + $sellerReleased, 2);
+                    $balanceBefore = $this->escrowReleaseService->calculateSellerAvailableBalance((int) $lockedOrder->seller_id);
+                    $balanceAfter = round($balanceBefore - $refundAmount, 2);
 
-                WalletTransaction::create([
-                    'wallet_tx_code' => 'WTX-' . date('Y') . '-' . strtoupper(Str::random(8)),
-                    'seller_id' => $lockedOrder->seller_id,
-                    'order_id' => $lockedOrder->id,
-                    'escrow_transaction_id' => $escrowTx->id,
-                    'entry_type' => 'CREDIT',
-                    'amount' => $sellerReleased,
-                    'balance_before' => $balanceBefore,
-                    'balance_after' => $balanceAfter,
-                    'description' => 'Giải ngân phần tiền hàng sau khi hòa giải khiếu nại đơn ' . $lockedOrder->order_code,
-                ]);
+                    WalletTransaction::create([
+                        'wallet_tx_code' => 'WTX-' . date('Y') . '-' . strtoupper(Str::random(8)),
+                        'seller_id' => $lockedOrder->seller_id,
+                        'order_id' => $lockedOrder->id,
+                        'escrow_transaction_id' => $escrowTx->id,
+                        'entry_type' => 'DISPUTE_CLAWBACK',
+                        'status' => 'COMPLETED',
+                        'amount' => -$refundAmount,
+                        'balance_before' => $balanceBefore,
+                        'balance_after' => $balanceAfter,
+                        'description' => "Khấu trừ hoàn tiền khiếu nại đơn #{$lockedOrder->order_code}",
+                    ]);
 
-                $sellerProfile->update([
-                    'wallet_balance' => $balanceAfter,
-                    'escrow_held_balance' => max(0.00, round((float) $sellerProfile->escrow_held_balance - (float) $lockedOrder->item_subtotal, 2)),
-                    'completed_orders_count' => (int) $sellerProfile->completed_orders_count + 1,
-                ]);
+                    $sellerProfile->update([
+                        'wallet_balance' => $balanceAfter,
+                        'dispute_lost_count' => (int) $sellerProfile->dispute_lost_count + 1,
+                    ]);
 
-                $lockedOrder->update([
-                    'order_status' => OrderStatus::COMPLETED,
-                    'escrow_status' => EscrowStatus::PARTIALLY_REFUNDED,
-                    'dispute_status' => DisputeStatus::RESOLVED,
-                    'completed_at' => $lockedOrder->completed_at ?? now(),
-                ]);
+                    $lockedOrder->update([
+                        'order_status' => OrderStatus::COMPLETED,
+                        'escrow_status' => EscrowStatus::PARTIALLY_REFUNDED,
+                        'dispute_status' => DisputeStatus::RESOLVED,
+                        'escrow_frozen_at' => null,
+                        'completed_at' => $lockedOrder->completed_at ?? now(),
+                    ]);
+                } else {
+                    // In-Escrow Partial Refund: split held funds directly from Escrow
+                    $sellerReleased = round($itemSubtotal - $refundAmount, 2);
+
+                    $escrowTx = EscrowTransaction::create([
+                        'transaction_code' => 'ESC-REF-' . strtoupper(Str::random(10)),
+                        'order_id' => $lockedOrder->id,
+                        'payment_id' => $paidPayment?->id,
+                        'buyer_id' => $lockedOrder->buyer_id,
+                        'seller_id' => $lockedOrder->seller_id,
+                        'transaction_type' => 'PARTIAL_REFUND',
+                        'gross_amount' => $lockedOrder->total_amount,
+                        'item_subtotal_amount' => $lockedOrder->item_subtotal,
+                        'buyer_protection_fee_amount' => $lockedOrder->buyer_protection_fee,
+                        'seller_released_amount' => $sellerReleased,
+                        'buyer_refunded_amount' => $refundAmount,
+                        'platform_fee_retained' => $lockedOrder->buyer_protection_fee,
+                        'triggered_by_user_id' => $admin->id,
+                        'note' => $cleanNote ?: 'Phân xử hoàn tiền một phần.',
+                    ]);
+
+                    $balanceBefore = $this->escrowReleaseService->calculateSellerAvailableBalance((int) $lockedOrder->seller_id);
+                    $balanceAfter = round($balanceBefore + $sellerReleased, 2);
+
+                    WalletTransaction::create([
+                        'wallet_tx_code' => 'WTX-' . date('Y') . '-' . strtoupper(Str::random(8)),
+                        'seller_id' => $lockedOrder->seller_id,
+                        'order_id' => $lockedOrder->id,
+                        'escrow_transaction_id' => $escrowTx->id,
+                        'entry_type' => 'CREDIT',
+                        'status' => 'COMPLETED',
+                        'amount' => $sellerReleased,
+                        'balance_before' => $balanceBefore,
+                        'balance_after' => $balanceAfter,
+                        'description' => 'Giải ngân phần tiền hàng sau khi hòa giải khiếu nại đơn ' . $lockedOrder->order_code,
+                    ]);
+
+                    $sellerProfile->update([
+                        'wallet_balance' => $balanceAfter,
+                        'escrow_held_balance' => max(0.00, round((float) $sellerProfile->escrow_held_balance - (float) $lockedOrder->item_subtotal, 2)),
+                        'completed_orders_count' => (int) $sellerProfile->completed_orders_count + 1,
+                    ]);
+
+                    $lockedOrder->update([
+                        'order_status' => OrderStatus::COMPLETED,
+                        'escrow_status' => EscrowStatus::PARTIALLY_REFUNDED,
+                        'dispute_status' => DisputeStatus::RESOLVED,
+                        'escrow_frozen_at' => null,
+                        'completed_at' => $lockedOrder->completed_at ?? now(),
+                    ]);
+                }
             }
 
             // Update Dispute record

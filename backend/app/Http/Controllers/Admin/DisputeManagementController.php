@@ -175,7 +175,11 @@ class DisputeManagementController extends Controller
 
         // Reason Category Filter
         if ($reasonCategory = trim((string) $request->input('reason_category', ''))) {
-            $query->where('reason_category', $reasonCategory);
+            if (in_array(strtoupper($reasonCategory), ['DEFECT_NOT_DISCLOSED', 'DEFECT_UNDISCLOSED'], true)) {
+                $query->whereIn('reason_category', ['DEFECT_NOT_DISCLOSED', 'DEFECT_UNDISCLOSED']);
+            } else {
+                $query->where('reason_category', $reasonCategory);
+            }
         }
 
         // Admin-only Assigned Staff Filter
@@ -220,7 +224,17 @@ class DisputeManagementController extends Controller
             'frozen_amount' => $frozenAmount,
         ];
 
-        $disputes = $query->orderByDesc('created_at')->orderByDesc('id')->paginate(15)->withQueryString();
+        $disputes = $query
+            ->orderByRaw(
+                "CASE
+                    WHEN UPPER(CAST(status AS TEXT)) IN ('OPEN', 'NEED_MORE_INFO', 'PENDING', 'UNDER_REVIEW') THEN 0
+                    ELSE 1
+                END ASC"
+            )
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString();
         $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
 
         return view('admin.disputes.index', compact('disputes', 'stats', 'isAdmin', 'canViewAll', 'staffMembers'));

@@ -138,10 +138,17 @@ class _SellerWalletLedgerScreenState
       children: [
         // 1. Deep Pine Spotlight Wallet Balance Card
         _buildBalanceCard(balance, escrow),
+        if (balance < 0) ...[
+          const SizedBox(height: 12),
+          _buildNegativeBalanceWarningBanner(),
+        ],
         const SizedBox(height: 12),
 
         // 2. Two side-by-side Action Buttons directly below Balance Card
-        _buildQuickActionButtons(defaultBank: defaultBank),
+        _buildQuickActionButtons(
+          defaultBank: defaultBank,
+          availableBalance: balance,
+        ),
         const SizedBox(height: 16),
 
         // 3. Top-level 2-Tab Switcher (Biến động ví | Thống kê doanh thu)
@@ -158,6 +165,8 @@ class _SellerWalletLedgerScreenState
   }
 
   Widget _buildBalanceCard(double balance, double escrow) {
+    final isNegative = balance < 0;
+
     return RetroPineSpotlightContainer(
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -170,22 +179,52 @@ class _SellerWalletLedgerScreenState
                 height: 34,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: AppColors.creamBadgeBg.withValues(alpha: 0.16),
+                  color: isNegative
+                      ? const Color(0xFFFCA5A5).withValues(alpha: 0.22)
+                      : AppColors.creamBadgeBg.withValues(alpha: 0.16),
                 ),
-                child: const Icon(
-                  Icons.account_balance_wallet_outlined,
-                  color: AppColors.creamBadgeBg,
+                child: Icon(
+                  isNegative
+                      ? Icons.warning_amber_rounded
+                      : Icons.account_balance_wallet_outlined,
+                  color: isNegative
+                      ? const Color(0xFFFCA5A5)
+                      : AppColors.creamBadgeBg,
                   size: 18,
                 ),
               ),
               const SizedBox(width: 10),
-              Text(
-                'Số dư ví khả dụng',
-                style: AppTypography.bodyMedium.copyWith(
-                  color: AppColors.creamBadgeBg,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  'Số dư ví khả dụng',
+                  style: AppTypography.bodyMedium.copyWith(
+                    color: AppColors.creamBadgeBg,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
+              if (isNegative)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.priceCrimson.withValues(alpha: 0.85),
+                    borderRadius: DesignTokens.borderRadiusFull,
+                    border: Border.all(
+                      color: const Color(0xFFFECACA).withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: const Text(
+                    'Đang âm số dư',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 12),
@@ -193,7 +232,7 @@ class _SellerWalletLedgerScreenState
             VndFormatter.format(balance),
             key: const Key('txt_wallet_available_balance'),
             style: AppTypography.headingLarge.copyWith(
-              color: AppColors.textLight,
+              color: isNegative ? const Color(0xFFFECACA) : AppColors.textLight,
               fontSize: 29,
               fontWeight: FontWeight.w800,
             ),
@@ -242,7 +281,58 @@ class _SellerWalletLedgerScreenState
     );
   }
 
-  Widget _buildQuickActionButtons({SellerBankAccountModel? defaultBank}) {
+  Widget _buildNegativeBalanceWarningBanner() {
+    return Container(
+      key: const Key('banner_wallet_negative_balance'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1F2),
+        borderRadius: DesignTokens.borderRadiusLg,
+        border: Border.all(
+          color: AppColors.priceCrimson.withValues(alpha: 0.42),
+          width: 1.1,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: const BoxDecoration(
+              color: AppColors.priceCrimsonSoft,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.error_outline_rounded,
+              color: AppColors.priceCrimson,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Số dư ví đang âm do khấu trừ hoàn tiền khiếu nại. Tính năng rút tiền tạm khóa và doanh thu đơn mới sẽ tự động bù trừ.',
+              style: AppTypography.caption.copyWith(
+                color: const Color(0xFF9F1239),
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickActionButtons({
+    SellerBankAccountModel? defaultBank,
+    required double availableBalance,
+  }) {
+    final bool isWithdrawDisabled = availableBalance <= 0;
+
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -334,14 +424,16 @@ class _SellerWalletLedgerScreenState
           ),
           const SizedBox(width: 10),
 
-          // Right Button: Rút tiền (prominent terracotta/orange button)
+          // Right Button: Rút tiền (disabled when availableBalance <= 0)
           Expanded(
             child: Material(
               key: const Key('btn_wallet_withdraw'),
-              color: AppColors.ctaTerracotta,
+              color: isWithdrawDisabled
+                  ? const Color(0xFFD6CEC2)
+                  : AppColors.ctaTerracotta,
               borderRadius: DesignTokens.borderRadiusLg,
               child: InkWell(
-                onTap: _openWithdrawSheet,
+                onTap: isWithdrawDisabled ? null : _openWithdrawSheet,
                 borderRadius: DesignTokens.borderRadiusLg,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -350,15 +442,20 @@ class _SellerWalletLedgerScreenState
                   ),
                   decoration: BoxDecoration(
                     borderRadius: DesignTokens.borderRadiusLg,
-                    boxShadow: DesignTokens.cardElevation,
+                    boxShadow:
+                        isWithdrawDisabled ? null : DesignTokens.cardElevation,
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(
-                        Icons.outbox_rounded,
+                      Icon(
+                        isWithdrawDisabled
+                            ? Icons.lock_outline_rounded
+                            : Icons.outbox_rounded,
                         size: 20,
-                        color: Colors.white,
+                        color: isWithdrawDisabled
+                            ? AppColors.textMuted
+                            : Colors.white,
                       ),
                       const SizedBox(width: 8),
                       Flexible(
@@ -367,7 +464,9 @@ class _SellerWalletLedgerScreenState
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTypography.labelStrong.copyWith(
-                            color: Colors.white,
+                            color: isWithdrawDisabled
+                                ? AppColors.textMuted
+                                : Colors.white,
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
                           ),
@@ -578,6 +677,7 @@ class _SellerWalletLedgerScreenState
 
   Widget _buildTransactionCard(WalletTransactionModel tx) {
     final isCredit = tx.isCredit;
+    final isClawback = tx.isDisputeClawback;
     final prefix = isCredit ? '+' : '-';
     final amountColor = isCredit
         ? AppColors.verifiedLeaf
@@ -597,6 +697,9 @@ class _SellerWalletLedgerScreenState
     } else if (statusUpper == 'PENDING') {
       statusColor = AppColors.statusWarning;
       statusBg = AppColors.ctaTerracottaSoft;
+    } else if (isClawback) {
+      statusColor = AppColors.priceCrimson;
+      statusBg = AppColors.priceCrimsonSoft;
     } else {
       statusColor = AppColors.verifiedLeaf;
       statusBg = AppColors.verifiedLeafBg;
@@ -607,7 +710,11 @@ class _SellerWalletLedgerScreenState
       decoration: BoxDecoration(
         color: AppColors.surfaceCard,
         borderRadius: DesignTokens.borderRadiusLg,
-        border: Border.all(color: AppColors.borderWarm),
+        border: Border.all(
+          color: isClawback
+              ? AppColors.priceCrimson.withValues(alpha: 0.32)
+              : AppColors.borderWarm,
+        ),
         boxShadow: DesignTokens.cardElevation,
       ),
       child: Row(
@@ -625,7 +732,9 @@ class _SellerWalletLedgerScreenState
                   ? Icons.arrow_downward_rounded
                   : (tx.isWithdrawal
                       ? Icons.account_balance_rounded
-                      : Icons.arrow_upward_rounded),
+                      : (isClawback
+                          ? Icons.gavel_rounded
+                          : Icons.arrow_upward_rounded)),
               size: 19,
               color: amountColor,
             ),
@@ -643,7 +752,9 @@ class _SellerWalletLedgerScreenState
                         tx.titleLabel,
                         style: AppTypography.labelStrong.copyWith(
                           fontSize: 13.5,
-                          color: AppColors.textCharcoal,
+                          color: isClawback
+                              ? AppColors.priceCrimson
+                              : AppColors.textCharcoal,
                         ),
                       ),
                     ),
@@ -691,7 +802,7 @@ class _SellerWalletLedgerScreenState
                         borderRadius: DesignTokens.borderRadiusFull,
                       ),
                       child: Text(
-                        tx.statusLabel,
+                        isClawback ? 'Đã khấu trừ' : tx.statusLabel,
                         style: AppTypography.caption.copyWith(
                           color: statusColor,
                           fontWeight: FontWeight.w700,
@@ -718,7 +829,9 @@ class _SellerWalletLedgerScreenState
                     Text(
                       'Sau GD: ${VndFormatter.format(tx.balanceAfter)}',
                       style: AppTypography.caption.copyWith(
-                        color: AppColors.primaryVintageBrown,
+                        color: tx.balanceAfter < 0
+                            ? AppColors.priceCrimson
+                            : AppColors.primaryVintageBrown,
                         fontWeight: FontWeight.w700,
                         fontSize: 11,
                       ),
@@ -1874,6 +1987,9 @@ class _WithdrawBottomSheetState extends ConsumerState<_WithdrawBottomSheet> {
   }
 
   String? _validateAmountValue(double amount, double availableBalance) {
+    if (availableBalance <= 0) {
+      return 'Số dư ví đang âm do cấn trừ khiếu nại. Doanh thu từ các đơn hàng tiếp theo sẽ tự động bù trừ khoản này.';
+    }
     if (availableBalance < 10000) {
       return 'Số dư khả dụng hiện tại chưa đủ mức tối thiểu 10.000đ để rút.';
     }

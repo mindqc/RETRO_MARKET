@@ -16,6 +16,7 @@ import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/retro_shop_avatar.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
+import '../../cart/viewmodels/cart_view_model.dart';
 import '../../engagement/models/chat_context_card_model.dart';
 import '../../engagement/repositories/communication_engagement_repository.dart';
 import '../models/product_detail_model.dart';
@@ -52,9 +53,13 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
     super.initState();
     _imagePageController = PageController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref
           .read(productDetailViewModelProvider.notifier)
           .loadProductDetail(widget.productId);
+      if (ref.read(authViewModelProvider).isAuthenticated) {
+        ref.read(cartViewModelProvider).loadCart(silent: true);
+      }
     });
   }
 
@@ -1004,6 +1009,14 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                                                 productDetailViewModelProvider,
                                               )
                                               .loadProductDetail(product.id);
+                                        }
+                                        if (mounted &&
+                                            ref
+                                                .read(authViewModelProvider)
+                                                .isAuthenticated) {
+                                          ref
+                                              .read(cartViewModelProvider)
+                                              .loadCart(silent: true);
                                         }
                                       });
                                 },

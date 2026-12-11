@@ -96,8 +96,7 @@ class IzithriftGlobalAppBar extends ConsumerWidget
         : 0;
     final cartItemsCount = showCartAction
         ? ref.watch(
-            cartViewModelProvider
-                .select((vm) => vm.state.data?.totalItemsCount ?? 0),
+            cartViewModelProvider.select((vm) => vm.totalItemsCount),
           )
         : 0;
     final seasonalEnabled =
@@ -182,12 +181,13 @@ class IzithriftGlobalAppBar extends ConsumerWidget
           ),
         if (showCartAction)
           RetroHeaderIconButton(
+            key: const Key('global_appbar_cart_btn'),
             icon: Icons.shopping_cart_outlined,
             activeIcon: Icons.shopping_cart_rounded,
             tooltip: 'Giỏ hàng',
             badgeCount: cartItemsCount,
             isActive: isCartActive,
-            onPressed: () {
+            onPressed: () async {
               if (isCartActive) return;
               final allowed = requireAuthOrPrompt(
                 context,
@@ -201,7 +201,9 @@ class IzithriftGlobalAppBar extends ConsumerWidget
                 ),
               );
               if (!allowed) return;
-              context.push(AppRoutes.cart);
+              await context.push(AppRoutes.cart);
+              if (!context.mounted) return;
+              ref.read(cartViewModelProvider).loadCart(silent: true);
             },
           ),
         const SizedBox(width: 8),

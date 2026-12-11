@@ -18,6 +18,7 @@ use App\Models\ProductImage;
 use App\Models\ProductModerationLog;
 use App\Models\User;
 use App\Models\WalletTransaction;
+use App\Services\Escrow\EscrowReleaseService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -148,18 +149,8 @@ class SellerProductService
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);
 
-        // Số dư khả dụng: synchronized with funds released from COMPLETED orders minus any COMPLETED WITHDRAWAL / DEBIT ledger entries
-        $walletOutflows = round((float) WalletTransaction::query()
-            ->where('seller_id', $seller->id)
-            ->whereIn('entry_type', ['DEBIT', 'WITHDRAWAL'])
-            ->where(function ($q) {
-                $q->whereNull('status')
-                    ->orWhere('status', 'COMPLETED');
-            })
-            ->selectRaw('COALESCE(SUM(ABS(amount)), 0) as total')
-            ->value('total'), 2);
-
-        $availableBalance = round(max(0.0, $totalRevenue - $walletOutflows), 2);
+        // Số dư khả dụng: synchronized with immutable wallet ledger (allows negative balance on post-release dispute clawback)
+        $availableBalance = app(EscrowReleaseService::class)->calculateSellerAvailableBalance((int) $seller->id);
 
         $cancellationRequests = (int) Order::query()
             ->where('seller_id', $seller->id)
