@@ -149,10 +149,7 @@ class SellerProductService
                     });
                 })->orWhere(function ($completedHeldQ) {
                     $completedHeldQ->where('order_status', OrderStatus::COMPLETED->value)
-                        ->whereIn('escrow_status', [
-                            EscrowStatus::HELD->value,
-                            EscrowStatus::FROZEN->value,
-                        ])
+                        ->where('escrow_status', EscrowStatus::HELD->value)
                         ->whereNotExists(function ($sub) {
                             $sub->selectRaw('1')
                                 ->from('escrow_transactions')

@@ -575,10 +575,7 @@ class EscrowReleaseService
                     });
                 })->orWhere(function ($completedHeldQ) {
                     $completedHeldQ->where('order_status', OrderStatus::COMPLETED->value)
-                        ->whereIn('escrow_status', [
-                            EscrowStatus::HELD->value,
-                            EscrowStatus::FROZEN->value,
-                        ])
+                        ->where('escrow_status', EscrowStatus::HELD->value)
                         ->whereNotExists(function ($sub) {
                             $sub->selectRaw('1')
                                 ->from('escrow_transactions')
@@ -977,9 +974,7 @@ class EscrowReleaseService
                         ->where(function ($escrowQ) {
                             $escrowQ->whereNull('escrow_status')
                                 ->orWhereNotIn('escrow_status', [
-                                    EscrowStatus::PENDING->value,
                                     EscrowStatus::HELD->value,
-                                    EscrowStatus::FROZEN->value,
                                     EscrowStatus::REFUNDED->value,
                                     EscrowStatus::REFUND_PENDING->value,
                                 ]);
