@@ -255,7 +255,7 @@ class DisputeViewModel extends BaseViewModel<DisputeModel> {
     required int disputeId,
     required String reason,
     DisputeUploadFile? videoFile,
-  }) {
+  }) async {
     final trimmed = reason.trim();
     if (trimmed.length < 10) {
       submitErrorMessage =
