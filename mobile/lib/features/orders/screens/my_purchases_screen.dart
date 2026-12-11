@@ -12,6 +12,7 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
+import '../../../core/widgets/role_identity_widgets.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../../cart/viewmodels/cart_view_model.dart';
@@ -471,19 +472,14 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
           width: 34,
           height: 34,
           decoration: BoxDecoration(
-            gradient: const RadialGradient(
-              colors: [
-                AppColors.categoryCircleStart,
-                AppColors.categoryCircleEnd,
-              ],
-            ),
+            color: RoleIdentityStyle.seller.background,
             shape: BoxShape.circle,
-            border: Border.all(color: AppColors.creamBadgeBorder),
+            border: Border.all(color: RoleIdentityStyle.seller.border),
           ),
-          child: const Icon(
-            Icons.storefront_rounded,
+          child: Icon(
+            RoleIdentityStyle.seller.icon,
             size: 17,
-            color: AppColors.pineDeep,
+            color: RoleIdentityStyle.seller.foreground,
           ),
         ),
         const SizedBox(width: 10),
@@ -491,16 +487,25 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                order.shopName,
-                style: AppTypography.headingSmall.copyWith(
-                  fontSize: 14.5,
-                  color: AppColors.pineDeep,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Row(
+                children: [
+                  const RoleBadgePill.seller(label: 'Shop'),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      order.shopName,
+                      style: AppTypography.headingSmall.copyWith(
+                        fontSize: 14.5,
+                        color: RoleIdentityStyle.seller.foreground,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
               ),
-              if (orderMetaText.isNotEmpty)
+              if (orderMetaText.isNotEmpty) ...[
+                const SizedBox(height: 2),
                 Text(
                   orderMetaText,
                   style: AppTypography.caption.copyWith(
@@ -509,6 +514,7 @@ class _MyPurchasesScreenState extends ConsumerState<MyPurchasesScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+              ],
             ],
           ),
         ),

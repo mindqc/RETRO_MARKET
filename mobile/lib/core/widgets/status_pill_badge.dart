@@ -289,17 +289,88 @@ class StatusPillBadge extends StatelessWidget {
         );
       case 'OPEN':
         return const _StatusConfig(
-          'Đang mở khiếu nại',
+          'Mới mở khiếu nại',
           AppColors.priceCrimsonSoft,
           AppColors.priceCrimson,
           AppColors.priceCrimsonBorder,
         );
-      case 'NEED_MORE_INFO':
+      case 'UNDER_REVIEW':
         return const _StatusConfig(
-          'Cần bổ sung bằng chứng',
+          'Admin đang xem xét',
           AppColors.creamBadgeSoft,
           AppColors.creamBadgeText,
           AppColors.creamBadgeBorder,
+        );
+      case 'NEED_MORE_INFO':
+      case 'NEED_MORE_EVIDENCE':
+        return const _StatusConfig(
+          'Cần bổ sung chứng cứ',
+          Color(0xFFFFF3E0),
+          Color(0xFFC25E00),
+          Color(0xFFFFCC80),
+        );
+      case 'RETURN_APPROVED':
+        return const _StatusConfig(
+          'Chờ người bán phản hồi',
+          Color(0xFFFFF3E0),
+          Color(0xFFC25E00),
+          Color(0xFFFFCC80),
+        );
+      case 'PARTIAL_OFFERED':
+        return const _StatusConfig(
+          'Đề xuất hoàn một phần',
+          Color(0xFFEDE7F6),
+          Color(0xFF5E35B1),
+          Color(0xFFD1C4E9),
+        );
+      case 'WAITING_FOR_RETURN':
+        return const _StatusConfig(
+          'Chờ người mua trả hàng',
+          Color(0xFFE7F2F8),
+          Color(0xFF0E6390),
+          Color(0xFFB5D8EB),
+        );
+      case 'RETURNING':
+        return const _StatusConfig(
+          'Đang gửi hàng hoàn',
+          Color(0xFFE7F2F8),
+          Color(0xFF0E6390),
+          Color(0xFFB5D8EB),
+        );
+      case 'RETURN_DELIVERED':
+        return const _StatusConfig(
+          'Đã hoàn hàng tới Shop',
+          Color(0xFFE7F2F8),
+          Color(0xFF0E6390),
+          Color(0xFFB5D8EB),
+        );
+      case 'INSTANT_REFUNDED':
+        return const _StatusConfig(
+          'Đã hoàn tiền ngay',
+          AppColors.verifiedLeafBg,
+          AppColors.verifiedLeaf,
+          Color(0xFFB7DEC4),
+        );
+      case 'SELLER_DISPUTING':
+        return const _StatusConfig(
+          'Shop đang khiếu nại lại',
+          AppColors.priceCrimsonSoft,
+          AppColors.priceCrimson,
+          AppColors.priceCrimsonBorder,
+        );
+      case 'COMPENSATED':
+        return const _StatusConfig(
+          'Đã bồi hoàn cho Shop',
+          AppColors.verifiedLeafBg,
+          AppColors.verifiedLeaf,
+          Color(0xFFB7DEC4),
+        );
+      case 'CLOSED':
+        return const _StatusConfig(
+          'Đã đóng hồ sơ',
+          AppColors.surfaceWarm,
+          AppColors.textMuted,
+          AppColors.borderWarm,
         );
       case 'RESOLVED':
         return const _StatusConfig(

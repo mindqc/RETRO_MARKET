@@ -426,7 +426,7 @@ class OrderFulfillmentRepository {
     return DisputeModel.fromJson(data);
   }
 
-  /// Submits additional evidence or counter-statement to active dispute (M-DP-03).
+  /// Submits additional evidence or counter-statement to active dispute (legacy endpoint).
   /// POST /api/v1/disputes/{id}/evidences
   Future<DisputeEvidenceModel> submitDisputeEvidence(
     int disputeId, {
@@ -444,6 +444,211 @@ class OrderFulfillmentRepository {
     );
     final data = _extractDataMap(response.data);
     return DisputeEvidenceModel.fromJson(data);
+  }
+
+  /// Submits additional evidence (note + optional images/video) requested by Admin.
+  /// POST /api/v1/disputes/{id}/evidence
+  Future<DisputeModel> submitAdditionalEvidence(
+    int disputeId, {
+    required String note,
+    List<DisputeUploadFile> imageFiles = const [],
+    DisputeUploadFile? videoFile,
+  }) async {
+    final bool useMultipart = videoFile != null || imageFiles.isNotEmpty;
+
+    final dynamic payload;
+    if (useMultipart) {
+      final formData = FormData();
+      formData.fields.add(MapEntry('message_note', note));
+      formData.fields.add(MapEntry('note', note));
+
+      if (videoFile != null) {
+        formData.files.add(
+          MapEntry(
+            'video',
+            MultipartFile.fromBytes(
+              videoFile.bytes,
+              filename: videoFile.fileName,
+            ),
+          ),
+        );
+      }
+
+      for (final img in imageFiles) {
+        formData.files.add(
+          MapEntry(
+            'images[]',
+            MultipartFile.fromBytes(
+              img.bytes,
+              filename: img.fileName,
+            ),
+          ),
+        );
+      }
+      payload = formData;
+    } else {
+      payload = {
+        'message_note': note,
+        'note': note,
+      };
+    }
+
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.disputeEvidence(disputeId),
+      data: payload,
+      options: useMultipart
+          ? Options(
+              sendTimeout: const Duration(minutes: 2),
+              receiveTimeout: const Duration(minutes: 2),
+            )
+          : null,
+    );
+    final data = _extractDataMap(response.data);
+    return DisputeModel.fromJson(data);
+  }
+
+  /// Stage 2 (Seller): Responds to RETURN_APPROVED with ACCEPT_RETURN, PROPOSE_PARTIAL, or ACCEPT_FULL_REFUND.
+  /// POST /api/v1/disputes/{id}/seller-response
+  Future<DisputeModel> sellerRespondReturnApproved(
+    int disputeId, {
+    required String action,
+    double? offerAmount,
+    String? note,
+  }) async {
+    final trimmedNote = note?.trim() ?? '';
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.disputeSellerResponse(disputeId),
+      data: {
+        'action': action.trim().toUpperCase(),
+        if (offerAmount != null) 'offer_amount': offerAmount,
+        if (trimmedNote.isNotEmpty) 'note': trimmedNote,
+      },
+    );
+    final data = _extractDataMap(response.data);
+    return DisputeModel.fromJson(data);
+  }
+
+  /// Stage 2 (Buyer): Accepts or rejects Seller's partial refund proposal (PARTIAL_OFFERED).
+  /// POST /api/v1/disputes/{id}/buyer-offer-response
+  Future<DisputeModel> buyerRespondPartialOffer(
+    int disputeId, {
+    required bool accept,
+  }) async {
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.disputeBuyerOfferResponse(disputeId),
+      data: {'accept': accept},
+    );
+    final data = _extractDataMap(response.data);
+    return DisputeModel.fromJson(data);
+  }
+
+  /// Stage 3 (Buyer): Confirms return shipment has been dispatched (WAITING_FOR_RETURN -> RETURNING).
+  /// POST /api/v1/disputes/{id}/buyer-return-shipped
+  Future<DisputeModel> buyerMarkReturnShipped(
+    int disputeId, {
+    String? returnTrackingCode,
+  }) async {
+    final trimmedCode = returnTrackingCode?.trim() ?? '';
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.disputeBuyerReturnShipped(disputeId),
+      data: {
+        if (trimmedCode.isNotEmpty) 'return_tracking_code': trimmedCode,
+      },
+    );
+    final data = _extractDataMap(response.data);
+    return DisputeModel.fromJson(data);
+  }
+
+  /// Stage 3 (Seller): Confirms intact returned item (CONFIRM_OK) or files counter-dispute (COUNTER_DISPUTE).
+  /// POST /api/v1/disputes/{id}/seller-confirm-return
+  Future<DisputeModel> sellerConfirmReturn(
+    int disputeId, {
+    required String action,
+    String? reason,
+    DisputeUploadFile? videoFile,
+  }) async {
+    final normalizedAction = action.trim().toUpperCase();
+    final trimmedReason = reason?.trim() ?? '';
+    final bool useMultipart = videoFile != null;
+
+    final dynamic payload;
+    if (useMultipart) {
+      final formData = FormData();
+      formData.fields.add(MapEntry('action', normalizedAction));
+      if (trimmedReason.isNotEmpty) {
+        formData.fields.add(MapEntry('reason', trimmedReason));
+      }
+      formData.files.add(
+        MapEntry(
+          'video',
+          MultipartFile.fromBytes(
+            videoFile.bytes,
+            filename: videoFile.fileName,
+          ),
+        ),
+      );
+      payload = formData;
+    } else {
+      payload = {
+        'action': normalizedAction,
+        if (trimmedReason.isNotEmpty) 'reason': trimmedReason,
+      };
+    }
+
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.disputeSellerConfirmReturn(disputeId),
+      data: payload,
+      options: useMultipart
+          ? Options(
+              sendTimeout: const Duration(minutes: 2),
+              receiveTimeout: const Duration(minutes: 2),
+            )
+          : null,
+    );
+    final data = _extractDataMap(response.data);
+    return DisputeModel.fromJson(data);
+  }
+
+  /// Stage 4 (Seller): Files counter-dispute within 2 days of INSTANT_REFUNDED with original packing video.
+  /// POST /api/v1/disputes/{id}/seller-counter-dispute
+  Future<DisputeModel> sellerSubmitCounterDispute(
+    int disputeId, {
+    required String reason,
+    DisputeUploadFile? videoFile,
+  }) async {
+    final trimmedReason = reason.trim();
+    final bool useMultipart = videoFile != null;
+
+    final dynamic payload;
+    if (useMultipart) {
+      final formData = FormData();
+      formData.fields.add(MapEntry('reason', trimmedReason));
+      formData.files.add(
+        MapEntry(
+          'video',
+          MultipartFile.fromBytes(
+            videoFile.bytes,
+            filename: videoFile.fileName,
+          ),
+        ),
+      );
+      payload = formData;
+    } else {
+      payload = {'reason': trimmedReason};
+    }
+
+    final response = await dioClient.post<Map<String, dynamic>>(
+      ApiEndpoints.disputeSellerCounterDispute(disputeId),
+      data: payload,
+      options: useMultipart
+          ? Options(
+              sendTimeout: const Duration(minutes: 2),
+              receiveTimeout: const Duration(minutes: 2),
+            )
+          : null,
+    );
+    final data = _extractDataMap(response.data);
+    return DisputeModel.fromJson(data);
   }
 }
 

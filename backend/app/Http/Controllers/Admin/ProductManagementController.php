@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\ProductCondition;
 use App\Enums\ProductStatus;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Brand;
@@ -20,6 +21,8 @@ use Illuminate\View\View;
 
 class ProductManagementController extends Controller
 {
+    use HandlesTimeFilter;
+
     public function __construct(
         protected ProductModerationService $moderationService,
         protected AuditLogService $auditLogService
@@ -104,7 +107,15 @@ class ProductManagementController extends Controller
             });
         }
 
-        $products = $query->latest('id')->paginate(15)->withQueryString();
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
+        $sortDirection = $this->resolveSortDirection($request);
+        $products = $query
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
+            ->paginate(15)
+            ->withQueryString();
 
         $sellerIds = Product::query()
             ->whereNotIn('status', $excludedStatuses)
@@ -160,6 +171,9 @@ class ProductManagementController extends Controller
                 'category_id',
                 'brand_id',
                 'search',
+                'date_from',
+                'date_to',
+                'sort_dir',
             ]),
         ]);
     }

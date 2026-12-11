@@ -26,6 +26,7 @@ class OrderModel {
   final String orderStatus; // PENDING_PAYMENT, PAID, PREPARING, SHIPPED, DELIVERED, COMPLETED, CANCELLED
   final String paymentStatus; // PENDING, PAID, REFUNDED
   final String escrowStatus; // PENDING, HELD / ESCROW_HELD, FROZEN / DISPUTE_FROZEN, RELEASED, REFUNDED
+  final bool isEscrowReleased;
   final String disputeStatus; // NONE, OPEN, NEED_MORE_INFO, RESOLVED
 
   // Transparent Financial Equation (DEC-04)
@@ -89,6 +90,7 @@ class OrderModel {
     required this.orderStatus,
     required this.paymentStatus,
     required this.escrowStatus,
+    this.isEscrowReleased = false,
     required this.disputeStatus,
     required this.itemSubtotal,
     this.shippingFee = 0.0,
@@ -147,8 +149,8 @@ class OrderModel {
   bool get isDisputed =>
       (disputeStatus != 'NONE' &&
           disputeStatus.isNotEmpty &&
-          disputeStatus != 'RESOLVED') ||
-      (dispute != null && !dispute!.isResolved);
+          !DisputeModel.terminalStatuses.contains(disputeStatus.toUpperCase())) ||
+      (dispute != null && !dispute!.isTerminal);
 
   // Source & Pre-Cancellation Payment Getters
   bool get isCod => paymentMethod?.toUpperCase() == 'COD';
@@ -163,7 +165,6 @@ class OrderModel {
       escrowStatus == 'HELD' || escrowStatus == 'ESCROW_HELD';
   bool get isEscrowFrozen =>
       escrowStatus == 'FROZEN' || escrowStatus == 'DISPUTE_FROZEN';
-  bool get isEscrowReleased => escrowStatus == 'RELEASED';
   bool get isEscrowRefunded => escrowStatus == 'REFUNDED';
 
   // 3-Tier Cancellation Capabilities (DEC-06)
@@ -190,6 +191,8 @@ class OrderModel {
 
   OrderModel copyWith({
     String? orderStatus,
+    String? escrowStatus,
+    bool? isEscrowReleased,
     String? disputeStatus,
     int? activeDisputeId,
     DisputeModel? dispute,
@@ -227,7 +230,8 @@ class OrderModel {
       shippingAddressSnapshot: shippingAddressSnapshot,
       orderStatus: nextOrderStatus,
       paymentStatus: paymentStatus,
-      escrowStatus: escrowStatus,
+      escrowStatus: escrowStatus ?? this.escrowStatus,
+      isEscrowReleased: isEscrowReleased ?? this.isEscrowReleased,
       disputeStatus: nextDisputeStatus,
       itemSubtotal: itemSubtotal,
       shippingFee: shippingFee,
@@ -359,6 +363,15 @@ class OrderModel {
           ? 'HELD'
           : 'PENDING',
     ).toUpperCase();
+
+    final bool parsedIsEscrowReleased =
+        json.containsKey('is_escrow_released') &&
+                json['is_escrow_released'] != null
+            ? SafeJsonParser.toBool(
+                json['is_escrow_released'],
+                defaultValue: eStatus == 'RELEASED',
+              )
+            : eStatus == 'RELEASED';
 
     final String dStatus = SafeJsonParser.toStringValue(
       json['dispute_status'],
@@ -538,6 +551,7 @@ class OrderModel {
       orderStatus: oStatus,
       paymentStatus: pStatus,
       escrowStatus: eStatus,
+      isEscrowReleased: parsedIsEscrowReleased,
       disputeStatus: dStatus,
       itemSubtotal: subtotal,
       shippingFee: ship,
@@ -711,18 +725,31 @@ class OrderModel {
       ),
     );
 
-    // 6. Completed & Escrow Released
+    // 6. Buyer Confirmed Delivery
     final bool isCompleteStep = completedAt != null || isCompleted;
     events.add(
       ShipmentTimelineEventModel(
-        title: 'Hoàn thành đơn hàng & Chuyển tiền cho shop',
+        title: 'Người mua đã xác nhận nhận hàng',
         description: isCompleteStep
-            ? 'Đơn hàng đã hoàn tất và tiền hàng đã được giải ngân cho tiệm.'
-            : 'Tiền hàng sẽ được giải ngân sau khi bạn xác nhận đã nhận hàng.',
+            ? 'Người mua đã xác nhận đã nhận được hàng thành công.'
+            : 'Chờ người mua xác nhận đã nhận được hàng.',
         timestamp: completedAt,
         isCompleted: isCompleteStep,
       ),
     );
+
+    // 7. Escrow Released to Shop (ONLY shown when Escrow is actually released)
+    if (isCompleteStep && isEscrowReleased) {
+      events.add(
+        ShipmentTimelineEventModel(
+          title: 'Đã giải ngân cho shop',
+          description:
+              'izithrift Đảm Bảo đã giải ngân tiền hàng vào ví khả dụng của tiệm.',
+          timestamp: completedAt,
+          isCompleted: true,
+        ),
+      );
+    }
 
     return events;
   }

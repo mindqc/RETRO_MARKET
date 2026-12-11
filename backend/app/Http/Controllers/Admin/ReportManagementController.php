@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\Report;
 use App\Services\Governance\ViolationReportService;
@@ -11,6 +12,8 @@ use Illuminate\View\View;
 
 class ReportManagementController extends Controller
 {
+    use HandlesTimeFilter;
+
     public function __construct(
         protected ViolationReportService $reportService
     ) {}
@@ -47,6 +50,9 @@ class ReportManagementController extends Controller
             $query->where('reason_category', $reasonCategory);
         }
 
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
         // Summary Statistics
         $stats = [
             'total' => Report::count(),
@@ -55,7 +61,12 @@ class ReportManagementController extends Controller
             'dismissed' => Report::where('status', 'DISMISSED')->count(),
         ];
 
-        $reports = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $sortDirection = $this->resolveSortDirection($request);
+        $reports = $query
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
+            ->paginate(15)
+            ->withQueryString();
 
         return view('admin.reports.index', compact('reports', 'stats'));
     }

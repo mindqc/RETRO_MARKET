@@ -248,12 +248,24 @@ Route::prefix('v1')->group(function () {
             ->whereNumber('id')
             ->middleware('throttle:transactional');
 
-        // Dispute Resolution System
+        // Dispute Resolution System (4-Stage Shopee Return/Refund Workflow)
         Route::post('/orders/{id}/disputes', [DisputeController::class, 'store'])
             ->middleware('throttle:transactional');
         Route::get('/disputes', [DisputeController::class, 'index']);
         Route::get('/disputes/{id}', [DisputeController::class, 'show']);
         Route::post('/disputes/{id}/evidences', [DisputeController::class, 'storeEvidence'])
+            ->middleware('throttle:transactional');
+        Route::post('/disputes/{id}/evidence', [DisputeController::class, 'submitEvidence'])
+            ->middleware('throttle:transactional');
+        Route::post('/disputes/{id}/seller-response', [DisputeController::class, 'sellerResponse'])
+            ->middleware('throttle:transactional');
+        Route::post('/disputes/{id}/buyer-offer-response', [DisputeController::class, 'buyerOfferResponse'])
+            ->middleware('throttle:transactional');
+        Route::post('/disputes/{id}/buyer-return-shipped', [DisputeController::class, 'buyerReturnShipped'])
+            ->middleware('throttle:transactional');
+        Route::post('/disputes/{id}/seller-confirm-return', [DisputeController::class, 'sellerConfirmReturn'])
+            ->middleware('throttle:transactional');
+        Route::post('/disputes/{id}/seller-counter-dispute', [DisputeController::class, 'sellerCounterDispute'])
             ->middleware('throttle:transactional');
         Route::post('/admin/disputes/{id}/resolve', [DisputeController::class, 'resolve'])
             ->middleware('throttle:transactional');

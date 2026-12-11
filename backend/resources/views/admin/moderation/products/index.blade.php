@@ -61,58 +61,56 @@
     @if ($isHistoryTab)
         <!-- Thanh lọc lịch sử kiểm duyệt -->
         <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
-            <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+            <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="space-y-3">
                 <input type="hidden" name="tab" value="history">
 
-                <div class="lg:col-span-2">
-                    <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
-                    <input type="text"
-                           name="search"
-                           id="search"
-                           value="{{ $filters['search'] ?? '' }}"
-                           placeholder="Mã sản phẩm hoặc tên sản phẩm..."
-                           class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div class="lg:col-span-2">
+                        <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
+                        <input type="text"
+                               name="search"
+                               id="search"
+                               value="{{ $filters['search'] ?? '' }}"
+                               placeholder="Mã sản phẩm hoặc tên sản phẩm..."
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    </div>
+
+                    <div>
+                        <label for="month" class="block text-xs font-medium text-[#64748B] mb-1">Tháng</label>
+                        <input type="month"
+                               name="month"
+                               id="month"
+                               value="{{ $filters['month'] ?? '' }}"
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    </div>
+
+                    <div>
+                        <label for="sale_type" class="block text-xs font-medium text-[#64748B] mb-1">Loại hình</label>
+                        <select name="sale_type"
+                                id="sale_type"
+                                class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả</option>
+                            <option value="buy_now" {{ in_array($filters['sale_type'] ?? '', ['buy_now', 'FIXED_PRICE'], true) ? 'selected' : '' }}>Mua ngay</option>
+                            <option value="auction" {{ in_array($filters['sale_type'] ?? '', ['auction', 'AUCTION'], true) ? 'selected' : '' }}>Đấu giá</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="result" class="block text-xs font-medium text-[#64748B] mb-1">Kết quả</label>
+                        <select name="result"
+                                id="result"
+                                class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả</option>
+                            <option value="APPROVED" {{ strtoupper($filters['result'] ?? '') === 'APPROVED' ? 'selected' : '' }}>Đã duyệt</option>
+                            <option value="REJECTED" {{ strtoupper($filters['result'] ?? '') === 'REJECTED' ? 'selected' : '' }}>Từ chối</option>
+                        </select>
+                    </div>
                 </div>
 
-                <div>
-                    <label for="month" class="block text-xs font-medium text-[#64748B] mb-1">Tháng</label>
-                    <input type="month"
-                           name="month"
-                           id="month"
-                           value="{{ $filters['month'] ?? '' }}"
-                           class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                </div>
-
-                <div>
-                    <label for="sale_type" class="block text-xs font-medium text-[#64748B] mb-1">Loại hình</label>
-                    <select name="sale_type"
-                            id="sale_type"
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        <option value="buy_now" {{ in_array($filters['sale_type'] ?? '', ['buy_now', 'FIXED_PRICE'], true) ? 'selected' : '' }}>Mua ngay</option>
-                        <option value="auction" {{ in_array($filters['sale_type'] ?? '', ['auction', 'AUCTION'], true) ? 'selected' : '' }}>Đấu giá</option>
-                    </select>
-                </div>
-
-                <div>
-                    <label for="result" class="block text-xs font-medium text-[#64748B] mb-1">Kết quả</label>
-                    <select name="result"
-                            id="result"
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        <option value="APPROVED" {{ strtoupper($filters['result'] ?? '') === 'APPROVED' ? 'selected' : '' }}>Đã duyệt</option>
-                        <option value="REJECTED" {{ strtoupper($filters['result'] ?? '') === 'REJECTED' ? 'selected' : '' }}>Từ chối</option>
-                    </select>
-                </div>
-
-                <div class="flex items-end gap-2">
-                    <button type="submit" class="flex-1 py-2 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer">
-                        Lọc
-                    </button>
-                    <a href="{{ route('admin.moderation.products.index', ['tab' => 'history']) }}" class="py-2 px-3 border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-sm font-medium rounded-lg text-[#64748B] hover:text-[#0F172A] transition-colors">
-                        Đặt lại
-                    </a>
-                </div>
+                @include('admin.partials.time_filter', [
+                    'resetUrl' => route('admin.moderation.products.index', ['tab' => 'history']),
+                    'activeFilterKeys' => ['search', 'month', 'sale_type', 'result'],
+                ])
             </form>
         </div>
 
@@ -210,69 +208,70 @@
     @else
         <!-- Thanh lọc danh sách chờ duyệt -->
         <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
-            <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+            <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="space-y-3">
                 @if ($currentTab !== 'all')
                     <input type="hidden" name="tab" value="{{ $currentTab }}">
                 @endif
-                <div class="lg:col-span-2">
-                    <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
-                    <input type="text"
-                           name="search"
-                           id="search"
-                           value="{{ $filters['search'] ?? '' }}"
-                           placeholder="Mã sản phẩm hoặc tên sản phẩm..."
-                           class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                </div>
 
-                <div>
-                    <label for="listing_type" class="block text-xs font-medium text-[#64748B] mb-1">Hình thức bán</label>
-                    <select name="listing_type"
-                            id="listing_type"
-                            {{ $currentTab !== 'all' ? 'disabled' : '' }}
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] {{ $currentTab !== 'all' ? 'bg-[#F8FAFC] text-[#64748B] cursor-not-allowed' : 'bg-white text-[#0F172A]' }} focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        <option value="FIXED_PRICE" {{ ($currentTab === 'buy_now' || ($currentTab === 'all' && ($filters['listing_type'] ?? '') === 'FIXED_PRICE')) ? 'selected' : '' }}>Mua ngay</option>
-                        <option value="AUCTION" {{ ($currentTab === 'auction' || ($currentTab === 'all' && ($filters['listing_type'] ?? '') === 'AUCTION')) ? 'selected' : '' }}>Đấu giá</option>
-                    </select>
-                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div class="lg:col-span-2">
+                        <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
+                        <input type="text"
+                               name="search"
+                               id="search"
+                               value="{{ $filters['search'] ?? '' }}"
+                               placeholder="Mã sản phẩm hoặc tên sản phẩm..."
+                               class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    </div>
 
-                <div>
-                    <label for="condition" class="block text-xs font-medium text-[#64748B] mb-1">Độ mới</label>
-                    <select name="condition" id="condition" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        @foreach ($conditions as $cond)
-                            <option value="{{ $cond->value }}" {{ ($filters['condition'] ?? '') === $cond->value ? 'selected' : '' }}>
-                                {{ $cond->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
+                    <div>
+                        <label for="listing_type" class="block text-xs font-medium text-[#64748B] mb-1">Hình thức bán</label>
+                        <select name="listing_type"
+                                id="listing_type"
+                                {{ $currentTab !== 'all' ? 'disabled' : '' }}
+                                class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] {{ $currentTab !== 'all' ? 'bg-[#F8FAFC] text-[#64748B] cursor-not-allowed' : 'bg-white text-[#0F172A]' }} focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả</option>
+                            <option value="FIXED_PRICE" {{ ($currentTab === 'buy_now' || ($currentTab === 'all' && ($filters['listing_type'] ?? '') === 'FIXED_PRICE')) ? 'selected' : '' }}>Mua ngay</option>
+                            <option value="AUCTION" {{ ($currentTab === 'auction' || ($currentTab === 'all' && ($filters['listing_type'] ?? '') === 'AUCTION')) ? 'selected' : '' }}>Đấu giá</option>
+                        </select>
+                    </div>
 
-                <div>
-                    <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
-                    <select name="category_id" id="category_id" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        @foreach ($categories as $cat)
-                            <option value="{{ $cat->id }}" {{ ($filters['category_id'] ?? '') == $cat->id ? 'selected' : '' }}>
-                                {{ $cat->name }}
-                            </option>
-                            @foreach ($cat->children as $sub)
-                                <option value="{{ $sub->id }}" {{ ($filters['category_id'] ?? '') == $sub->id ? 'selected' : '' }}>
-                                    &nbsp;&nbsp;— {{ $sub->name }}
+                    <div>
+                        <label for="condition" class="block text-xs font-medium text-[#64748B] mb-1">Độ mới</label>
+                        <select name="condition" id="condition" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả</option>
+                            @foreach ($conditions as $cond)
+                                <option value="{{ $cond->value }}" {{ ($filters['condition'] ?? '') === $cond->value ? 'selected' : '' }}>
+                                    {{ $cond->label() }}
                                 </option>
                             @endforeach
-                        @endforeach
-                    </select>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
+                        <select name="category_id" id="category_id" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả</option>
+                            @foreach ($categories as $cat)
+                                <option value="{{ $cat->id }}" {{ ($filters['category_id'] ?? '') == $cat->id ? 'selected' : '' }}>
+                                    {{ $cat->name }}
+                                </option>
+                                @foreach ($cat->children as $sub)
+                                    <option value="{{ $sub->id }}" {{ ($filters['category_id'] ?? '') == $sub->id ? 'selected' : '' }}>
+                                        &nbsp;&nbsp;— {{ $sub->name }}
+                                    </option>
+                                @endforeach
+                            @endforeach
+                        </select>
+                    </div>
                 </div>
 
-                <div class="flex items-end gap-2">
-                    <button type="submit" class="flex-1 py-2 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer">
-                        Lọc
-                    </button>
-                    <a href="{{ route('admin.moderation.products.index') }}" class="py-2 px-3 border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-sm font-medium rounded-lg text-[#64748B] hover:text-[#0F172A] transition-colors">
-                        Đặt lại
-                    </a>
-                </div>
+                @include('admin.partials.time_filter', [
+                    'resetUrl' => $currentTab === 'all'
+                        ? route('admin.moderation.products.index')
+                        : route('admin.moderation.products.index', ['tab' => $currentTab]),
+                    'activeFilterKeys' => ['search', 'listing_type', 'condition', 'category_id', 'brand_id'],
+                ])
             </form>
         </div>
 

@@ -69,10 +69,20 @@ class ApiEndpoints {
   static String simulatePaymentSuccess(int id) => '/payments/$id/simulate-success';
   static String simulatePaymentFailure(int id) => '/payments/$id/simulate-failure';
 
-  // Disputes
+  // Disputes (4-Stage Shopee Return/Refund Workflow)
   static const String disputes = '/disputes';
   static String disputeDetail(int id) => '/disputes/$id';
   static String disputeEvidences(int id) => '/disputes/$id/evidences';
+  static String disputeEvidence(int id) => '/disputes/$id/evidence';
+  static String disputeSellerResponse(int id) => '/disputes/$id/seller-response';
+  static String disputeBuyerOfferResponse(int id) =>
+      '/disputes/$id/buyer-offer-response';
+  static String disputeBuyerReturnShipped(int id) =>
+      '/disputes/$id/buyer-return-shipped';
+  static String disputeSellerConfirmReturn(int id) =>
+      '/disputes/$id/seller-confirm-return';
+  static String disputeSellerCounterDispute(int id) =>
+      '/disputes/$id/seller-counter-dispute';
   static String adminResolveDispute(int id) => '/admin/disputes/$id/resolve';
 
   // Scheduled Auctions

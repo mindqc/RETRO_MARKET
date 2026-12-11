@@ -281,6 +281,21 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
   /// Resolves the target GoRouter path for a notification based on
   /// `deepLinkRoute` or `target_type` / `target_id`.
   String? resolveNavigationRoute(NotificationItemModel notification) {
+    // 1. Dispute / Return-Refund notifications jump straight into DisputeDetailScreen
+    //    (or the matching OrderDetailScreen if only order_id is provided).
+    if (notification.isDisputeNotification) {
+      final did = notification.disputeId;
+      if (did != null && did > 0) {
+        return AppRoutes.disputeDetailPath(did);
+      }
+      final oid = notification.orderId;
+      if (oid != null && oid > 0) {
+        return notification.isSellerOrderNotification
+            ? AppRoutes.sellerOrderDetailPath(oid)
+            : AppRoutes.orderDetailPath(oid);
+      }
+    }
+
     if (notification.isSellerOrderNotification) {
       final tab = Uri.encodeQueryComponent(notification.sellerOrdersTargetTab);
       return '${AppRoutes.sellerOrders}?tab=$tab';
@@ -292,6 +307,9 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
         (deepLink.startsWith('/orders/') ||
             deepLink.startsWith('/seller/orders') ||
             deepLink.startsWith('/buyer/orders') ||
+            deepLink.startsWith('/disputes/') ||
+            deepLink.startsWith('/buyer/disputes/') ||
+            deepLink.startsWith('/seller/disputes/') ||
             deepLink.startsWith('/payment-qr'));
 
     if (!notification.isOrderType && !isOrderDeepLink) {
@@ -399,6 +417,16 @@ class NotificationViewModel extends BaseViewModel<List<NotificationItemModel>> {
     NotificationItemModel notification,
   ) {
     markAsRead(notification.id);
+
+    // Dispute notifications always jump straight to DisputeDetailScreen (or OrderDetailScreen),
+    // even when addressed to the Seller.
+    if (notification.isDisputeNotification) {
+      final disputeRoute = resolveNavigationRoute(notification);
+      if (disputeRoute != null && disputeRoute.isNotEmpty) {
+        context.push(disputeRoute);
+        return;
+      }
+    }
 
     // Seller order notifications always open SellerOrdersScreen on the right status tab
     // and scroll/highlight the matching order instead of opening buyer order detail.

@@ -139,6 +139,139 @@ class DisputeViewModel extends BaseViewModel<DisputeModel> {
       return null;
     }
   }
+
+  Future<DisputeModel?> _runDisputeAction(
+    Future<DisputeModel> Function() action, {
+    String? errorPrefix,
+  }) async {
+    if (isSubmitting) return null;
+    isSubmitting = true;
+    submitErrorMessage = null;
+    notifyListeners();
+
+    try {
+      final updated = await action();
+      isSubmitting = false;
+      setSuccess(updated);
+      return updated;
+    } catch (e) {
+      isSubmitting = false;
+      final msg = _extractErrorMessage(e);
+      submitErrorMessage =
+          (errorPrefix != null && errorPrefix.isNotEmpty) ? '$errorPrefix: $msg' : msg;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Submits additional evidence (text + optional images/video) requested by Admin.
+  Future<DisputeModel?> submitAdditionalEvidence({
+    required int disputeId,
+    required String note,
+    List<DisputeUploadFile> imageFiles = const [],
+    DisputeUploadFile? videoFile,
+  }) async {
+    final trimmed = note.trim();
+    if (trimmed.isEmpty && imageFiles.isEmpty && videoFile == null) {
+      submitErrorMessage =
+          'Vui lòng nhập nội dung giải trình hoặc đính kèm ảnh/video chứng cứ.';
+      notifyListeners();
+      return null;
+    }
+    return _runDisputeAction(
+      () => repository.submitAdditionalEvidence(
+        disputeId,
+        note: trimmed.isNotEmpty ? trimmed : 'Đính kèm chứng cứ bổ sung',
+        imageFiles: imageFiles,
+        videoFile: videoFile,
+      ),
+      errorPrefix: 'Không thể gửi chứng cứ bổ sung',
+    );
+  }
+
+  /// Stage 2 (Seller): Responds to RETURN_APPROVED (ACCEPT_RETURN / PROPOSE_PARTIAL / ACCEPT_FULL_REFUND).
+  Future<DisputeModel?> sellerRespondReturnApproved({
+    required int disputeId,
+    required String action,
+    double? offerAmount,
+    String? note,
+  }) {
+    return _runDisputeAction(
+      () => repository.sellerRespondReturnApproved(
+        disputeId,
+        action: action,
+        offerAmount: offerAmount,
+        note: note,
+      ),
+      errorPrefix: 'Không thể gửi phản hồi',
+    );
+  }
+
+  /// Stage 2 (Buyer): Accepts or rejects Seller's partial refund offer (PARTIAL_OFFERED).
+  Future<DisputeModel?> buyerRespondPartialOffer({
+    required int disputeId,
+    required bool accept,
+  }) {
+    return _runDisputeAction(
+      () => repository.buyerRespondPartialOffer(disputeId, accept: accept),
+      errorPrefix: 'Không thể phản hồi đề xuất hoàn tiền',
+    );
+  }
+
+  /// Stage 3 (Buyer): Marks return package as shipped (WAITING_FOR_RETURN -> RETURNING).
+  Future<DisputeModel?> buyerMarkReturnShipped({
+    required int disputeId,
+    String? returnTrackingCode,
+  }) {
+    return _runDisputeAction(
+      () => repository.buyerMarkReturnShipped(
+        disputeId,
+        returnTrackingCode: returnTrackingCode,
+      ),
+      errorPrefix: 'Không thể xác nhận gửi trả hàng',
+    );
+  }
+
+  /// Stage 3 (Seller): Confirms intact returned item (CONFIRM_OK) or files counter-dispute (COUNTER_DISPUTE).
+  Future<DisputeModel?> sellerConfirmReturn({
+    required int disputeId,
+    required String action,
+    String? reason,
+    DisputeUploadFile? videoFile,
+  }) {
+    return _runDisputeAction(
+      () => repository.sellerConfirmReturn(
+        disputeId,
+        action: action,
+        reason: reason,
+        videoFile: videoFile,
+      ),
+      errorPrefix: 'Không thể xử lý xác nhận hàng hoàn',
+    );
+  }
+
+  /// Stage 4 (Seller): Files counter-dispute within 2 days of INSTANT_REFUNDED.
+  Future<DisputeModel?> sellerSubmitCounterDispute({
+    required int disputeId,
+    required String reason,
+    DisputeUploadFile? videoFile,
+  }) {
+    final trimmed = reason.trim();
+    if (trimmed.length < 10) {
+      submitErrorMessage =
+          'Vui lòng mô tả rõ lý do khiếu nại quyết định (tối thiểu 10 ký tự).';
+      notifyListeners();
+      return null;
+    }
+    return _runDisputeAction(
+      () => repository.sellerSubmitCounterDispute(
+        disputeId,
+        reason: trimmed,
+        videoFile: videoFile,
+      ),
+      errorPrefix: 'Không thể gửi khiếu nại quyết định',
+    );
+  }
 }
 
 /// Riverpod provider for DisputeViewModel

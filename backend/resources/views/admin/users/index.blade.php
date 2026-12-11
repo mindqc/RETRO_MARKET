@@ -37,34 +37,30 @@
 
     <!-- Filter & Search Toolbar -->
     <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.users.index') }}" class="flex flex-col md:flex-row gap-3">
-            <div class="flex-1 relative">
-                <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm theo tên, email, số điện thoại..."
-                       class="w-full pl-9 pr-4 py-2.5 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] placeholder-[#94A3B8] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                <svg class="w-4 h-4 text-[#64748B] absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                </svg>
+        <form method="GET" action="{{ route('admin.users.index') }}" class="space-y-3">
+            <div class="flex flex-col md:flex-row gap-3">
+                <div class="flex-1 relative">
+                    <input type="text" name="search" value="{{ request('search') }}"
+                           placeholder="Tìm theo tên, email, số điện thoại..."
+                           class="w-full pl-9 pr-4 py-2.5 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] placeholder-[#94A3B8] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <svg class="w-4 h-4 text-[#64748B] absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                    </svg>
+                </div>
+
+                <div class="w-full md:w-48">
+                    <select name="status" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả trạng thái</option>
+                        <option value="ACTIVE" {{ request('status') === 'ACTIVE' ? 'selected' : '' }}>Đang hoạt động</option>
+                        <option value="SUSPENDED" {{ request('status') === 'SUSPENDED' ? 'selected' : '' }}>Bị khóa</option>
+                    </select>
+                </div>
             </div>
 
-            <div class="w-full md:w-48">
-                <select name="status" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả trạng thái</option>
-                    <option value="ACTIVE" {{ request('status') === 'ACTIVE' ? 'selected' : '' }}>Đang hoạt động</option>
-                    <option value="SUSPENDED" {{ request('status') === 'SUSPENDED' ? 'selected' : '' }}>Bị khóa</option>
-                </select>
-            </div>
-
-            <div class="flex gap-2">
-                <button type="submit" class="px-4 py-2.5 bg-[#148F68] text-white rounded-lg text-sm font-semibold hover:bg-[#0F7655] transition-colors cursor-pointer">
-                    Lọc
-                </button>
-                @if(request()->anyFilled(['search', 'status']))
-                    <a href="{{ route('admin.users.index') }}" class="px-3.5 py-2.5 bg-white border border-[#E2E8F0] text-[#64748B] rounded-lg text-sm font-medium hover:bg-[#F8FAFC] hover:text-[#0F172A] transition-colors flex items-center justify-center">
-                        Xóa lọc
-                    </a>
-                @endif
-            </div>
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.users.index'),
+                'activeFilterKeys' => ['search', 'status'],
+            ])
         </form>
     </div>
 

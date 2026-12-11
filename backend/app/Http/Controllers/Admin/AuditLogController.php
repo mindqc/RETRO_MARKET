@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use Illuminate\Database\Eloquent\Builder;
@@ -11,6 +12,7 @@ use Illuminate\View\View;
 
 class AuditLogController extends Controller
 {
+    use HandlesTimeFilter;
     public const CATEGORIES = [
         'all' => 'Tất cả',
         'moderation' => 'Kiểm duyệt',
@@ -66,13 +68,8 @@ class AuditLogController extends Controller
             $query->where('actor_id', $actorId);
         }
 
-        // Filter: date range
-        if ($dateFrom = $request->input('date_from')) {
-            $query->whereDate('created_at', '>=', $dateFrom);
-        }
-        if ($dateTo = $request->input('date_to')) {
-            $query->whereDate('created_at', '<=', $dateTo);
-        }
+        // Filter: date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
 
         // Search: reason, target_id, or actor display_name/email
         if ($search = trim((string) $request->input('search', ''))) {
@@ -117,9 +114,10 @@ class AuditLogController extends Controller
             ->values()
             ->mapWithKeys(fn (string $act) => [$act => self::translateAction($act)]);
 
+        $sortDirection = $this->resolveSortDirection($request);
         $auditLogs = $query
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
             ->paginate(20)
             ->withQueryString();
 

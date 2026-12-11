@@ -39,8 +39,10 @@ class EscrowReleaseService
     protected static ?bool $hasTotalSalesColumn = null;
 
     /**
-     * Buyer confirms receipt of a DELIVERED order, transitioning it to COMPLETED,
-     * releasing Escrow funds (if paid via system) and crediting seller sales (Escrow & COD).
+     * Buyer confirms receipt of a DELIVERED order, transitioning it to COMPLETED.
+     * - Online/Escrow-paid orders: mark COMPLETED & set completed_at, keeping escrow_status = HELD
+     *   (funds remain in pending/held escrow until manual Admin/Moderator approval or 3-day auto-release).
+     * - COD orders: mark COMPLETED & payment_status = PAID and record revenue immediately.
      *
      * @throws RolePermissionDeniedException
      * @throws InvalidStateTransitionException
@@ -55,14 +57,8 @@ class EscrowReleaseService
             ? $order->order_status->value
             : (string) $order->order_status;
 
-        $escrowStatus = $order->escrow_status instanceof EscrowStatus
-            ? $order->escrow_status->value
-            : (string) $order->escrow_status;
-
-        $isCod = strtoupper((string) ($order->payment_method ?? 'VIETQR')) === 'COD';
-
-        // Idempotency: If order is already completed (and released if non-COD), return immediately
-        if ($orderStatus === OrderStatus::COMPLETED->value && ($isCod || $escrowStatus === EscrowStatus::RELEASED->value)) {
+        // Idempotency: If order is already completed, return immediately without releasing escrow
+        if ($orderStatus === OrderStatus::COMPLETED->value) {
             return $order->fresh(['items', 'seller.sellerProfile', 'shipment', 'escrowTransactions', 'walletTransaction', 'review']);
         }
 
@@ -70,11 +66,64 @@ class EscrowReleaseService
             throw new InvalidStateTransitionException('Chỉ có thể xác nhận nhận hàng khi đơn hàng đang ở trạng thái Đã giao (DELIVERED).');
         }
 
-        return $this->completeDeliveredOrder(
-            $order,
-            $buyer,
-            'Người mua xác nhận đã nhận hàng hợp lệ (OF-05).'
-        );
+        $isCod = strtoupper((string) ($order->payment_method ?? 'VIETQR')) === 'COD';
+        if ($isCod) {
+            return $this->completeDeliveredOrder(
+                $order,
+                $buyer,
+                'Người mua xác nhận đã nhận hàng COD hợp lệ (OF-05).'
+            );
+        }
+
+        return DB::transaction(function () use ($order): Order {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
+
+            $disputeStatus = $lockedOrder->dispute_status instanceof DisputeStatus
+                ? $lockedOrder->dispute_status->value
+                : (string) $lockedOrder->dispute_status;
+
+            // Dispute Freeze Guard (BR-DP-02)
+            if ($disputeStatus !== DisputeStatus::NONE->value || $lockedOrder->escrow_frozen_at !== null) {
+                throw new InvalidStateTransitionException('Đơn hàng đang có khiếu nại nên tiền trung gian Escrow đã bị đóng băng (BR-DP-02).');
+            }
+
+            $currentOrderStatus = $lockedOrder->order_status instanceof OrderStatus
+                ? $lockedOrder->order_status->value
+                : (string) $lockedOrder->order_status;
+
+            if ($currentOrderStatus === OrderStatus::COMPLETED->value) {
+                return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'shipment', 'escrowTransactions', 'walletTransaction', 'review']);
+            }
+
+            if ($currentOrderStatus !== OrderStatus::DELIVERED->value) {
+                throw new InvalidStateTransitionException('Chỉ có thể xác nhận nhận hàng khi đơn hàng đang ở trạng thái Đã giao (DELIVERED).');
+            }
+
+            $now = now(self::TIMEZONE);
+            $salesAmount = round((float) ((float) $lockedOrder->seller_net_amount > 0 ? $lockedOrder->seller_net_amount : $lockedOrder->item_subtotal), 2);
+            $formattedAmount = number_format($salesAmount, 0, ',', '.');
+
+            // Transition ONLY order_status -> COMPLETED; keep escrow_status = HELD (do NOT release immediately)
+            $lockedOrder->update([
+                'order_status' => OrderStatus::COMPLETED,
+                'delivered_at' => $lockedOrder->delivered_at ?? $now,
+                'completed_at' => $now,
+            ]);
+
+            Notification::create([
+                'user_id' => $lockedOrder->seller_id,
+                'type' => 'ORDER_COMPLETED',
+                'title' => 'Người mua đã xác nhận nhận hàng',
+                'body' => "Người mua đã xác nhận nhận hàng đơn #{$lockedOrder->order_code}. Số tiền {$formattedAmount}đ đang được tạm giữ an toàn và chờ giải ngân vào số dư khả dụng.",
+                'target_type' => 'orders',
+                'target_id' => $lockedOrder->id,
+                'deep_link_route' => "/seller/orders/{$lockedOrder->id}",
+                'is_read' => false,
+            ]);
+
+            return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'shipment', 'escrowTransactions', 'walletTransaction', 'review']);
+        });
     }
 
     /**
@@ -299,6 +348,152 @@ class EscrowReleaseService
     }
 
     /**
+     * Release Escrow funds for a COMPLETED (or dispute-resolved DELIVERED) order that is still HELD.
+     * Used by manual Admin/Moderator approval, background 3-day auto-release command, and Dispute verdicts.
+     *
+     * @throws InvalidStateTransitionException
+     */
+    public function releaseCompletedOrderEscrow(
+        Order $order,
+        ?User $triggeredBy = null,
+        string $note = '',
+        bool $fromAdminDisputeVerdict = false
+    ): Order {
+        return DB::transaction(function () use ($order, $triggeredBy, $note, $fromAdminDisputeVerdict): Order {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
+
+            $disputeStatus = $lockedOrder->dispute_status instanceof DisputeStatus
+                ? $lockedOrder->dispute_status->value
+                : (string) $lockedOrder->dispute_status;
+
+            if (! $fromAdminDisputeVerdict) {
+                $hasOpenDispute = $lockedOrder->dispute()
+                    ->whereIn('status', DisputeStatus::activeValues())
+                    ->exists();
+
+                if ($disputeStatus !== DisputeStatus::NONE->value || $lockedOrder->escrow_frozen_at !== null || $hasOpenDispute) {
+                    throw new InvalidStateTransitionException('Đơn hàng đang có khiếu nại hoặc Escrow bị đóng băng nên không thể giải ngân.');
+                }
+            }
+
+            $currentOrderStatus = $lockedOrder->order_status instanceof OrderStatus
+                ? $lockedOrder->order_status->value
+                : (string) $lockedOrder->order_status;
+            $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
+                ? $lockedOrder->payment_status->value
+                : (string) $lockedOrder->payment_status;
+            $escrowStatus = $lockedOrder->escrow_status instanceof EscrowStatus
+                ? $lockedOrder->escrow_status->value
+                : (string) $lockedOrder->escrow_status;
+
+            $allowedOrderStatuses = $fromAdminDisputeVerdict
+                ? [OrderStatus::COMPLETED->value, OrderStatus::DELIVERED->value]
+                : [OrderStatus::COMPLETED->value];
+
+            if (! in_array($currentOrderStatus, $allowedOrderStatuses, true)) {
+                throw new InvalidStateTransitionException('Chỉ có thể giải ngân cho đơn hàng đã hoàn thành (COMPLETED).');
+            }
+
+            $hasTerminalEscrowTx = EscrowTransaction::where('order_id', $lockedOrder->id)
+                ->whereRaw("UPPER(CAST(transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')")
+                ->exists();
+            $hasCreditWalletTx = WalletTransaction::where('order_id', $lockedOrder->id)
+                ->where('entry_type', 'CREDIT')
+                ->exists();
+
+            if ($escrowStatus === EscrowStatus::RELEASED->value || $hasTerminalEscrowTx || $hasCreditWalletTx) {
+                throw new InvalidStateTransitionException('Đơn hàng này đã được giải ngân hoặc hoàn tiền trước đó.');
+            }
+
+            if ($paymentStatus !== PaymentStatus::PAID->value || $escrowStatus !== EscrowStatus::HELD->value) {
+                throw new InvalidStateTransitionException('Đơn hàng phải đang ở trạng thái Tạm giữ tiền (PAID/HELD) mới có thể giải ngân.');
+            }
+
+            $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->first();
+            if (! $sellerProfile) {
+                SellerProfile::firstOrCreate(['user_id' => $lockedOrder->seller_id]);
+                $sellerProfile = SellerProfile::where('user_id', $lockedOrder->seller_id)->lockForUpdate()->firstOrFail();
+            }
+
+            $now = now(self::TIMEZONE);
+            $salesAmount = round((float) ((float) $lockedOrder->seller_net_amount > 0 ? $lockedOrder->seller_net_amount : $lockedOrder->item_subtotal), 2);
+            $formattedAmount = number_format($salesAmount, 0, ',', '.');
+
+            $paidPayment = Payment::where('order_id', $lockedOrder->id)
+                ->where('status', PaymentStatus::PAID)
+                ->first();
+
+            // 1. Append immutable EscrowTransaction (RELEASE)
+            $escrowTx = EscrowTransaction::create([
+                'transaction_code' => 'ESC-REL-' . strtoupper(Str::random(10)),
+                'order_id' => $lockedOrder->id,
+                'payment_id' => $paidPayment?->id,
+                'buyer_id' => $lockedOrder->buyer_id,
+                'seller_id' => $lockedOrder->seller_id,
+                'transaction_type' => 'RELEASE',
+                'gross_amount' => $lockedOrder->total_amount,
+                'item_subtotal_amount' => $lockedOrder->item_subtotal,
+                'buyer_protection_fee_amount' => $lockedOrder->buyer_protection_fee,
+                'seller_released_amount' => $lockedOrder->item_subtotal,
+                'buyer_refunded_amount' => 0.00,
+                'platform_fee_retained' => $lockedOrder->buyer_protection_fee,
+                'triggered_by_user_id' => $triggeredBy?->id,
+                'note' => $note ?: 'Giải ngân tiền trung gian cho người bán (DEC-04 / OF-05).',
+            ]);
+
+            // 2. Credit available wallet_balance (offsets any negative clawback balance) & deduct escrow_held_balance
+            $balanceBefore = $this->calculateSellerAvailableBalance((int) $lockedOrder->seller_id);
+            $balanceAfter = round($balanceBefore + $salesAmount, 2);
+
+            // 3. Append immutable WalletTransaction (CREDIT)
+            WalletTransaction::create([
+                'wallet_tx_code' => 'WTX-' . $now->format('Y') . '-' . strtoupper(Str::random(8)),
+                'seller_id' => $lockedOrder->seller_id,
+                'order_id' => $lockedOrder->id,
+                'escrow_transaction_id' => $escrowTx->id,
+                'entry_type' => 'CREDIT',
+                'amount' => $salesAmount,
+                'balance_before' => $balanceBefore,
+                'balance_after' => $balanceAfter,
+                'description' => 'Giải ngân 100% tiền hàng từ đơn ' . $lockedOrder->order_code,
+            ]);
+
+            $profileUpdates = [
+                'wallet_balance' => $balanceAfter,
+                'escrow_held_balance' => max(0.00, round((float) $sellerProfile->escrow_held_balance - $salesAmount, 2)),
+                'completed_orders_count' => (int) $sellerProfile->completed_orders_count + 1,
+            ];
+            if ($this->sellerProfileHasTotalSalesColumn()) {
+                $profileUpdates['total_sales'] = round((float) ($sellerProfile->total_sales ?? 0.0) + $salesAmount, 2);
+            }
+            $sellerProfile->update($profileUpdates);
+
+            // 4. Update Order status to COMPLETED & escrow_status to RELEASED
+            $lockedOrder->update([
+                'order_status' => OrderStatus::COMPLETED,
+                'escrow_status' => EscrowStatus::RELEASED,
+                'delivered_at' => $lockedOrder->delivered_at ?? $now,
+                'completed_at' => $lockedOrder->completed_at ?? $now,
+            ]);
+
+            // 5. Notify Seller
+            Notification::create([
+                'user_id' => $lockedOrder->seller_id,
+                'type' => 'ESCROW_RELEASED',
+                'title' => 'Tiền hàng đã được giải ngân vào ví',
+                'body' => "Đơn hàng #{$lockedOrder->order_code} đã được giải ngân. Số tiền {$formattedAmount}đ đã được cộng vào số dư khả dụng của bạn.",
+                'target_type' => 'orders',
+                'target_id' => $lockedOrder->id,
+                'deep_link_route' => '/seller/wallet',
+                'is_read' => false,
+            ]);
+
+            return $lockedOrder->fresh(['items', 'seller.sellerProfile', 'shipment', 'escrowTransactions', 'walletTransaction', 'review']);
+        });
+    }
+
+    /**
      * Backward-compatible alias for DisputeService and other callers releasing Escrow to seller.
      *
      * @throws InvalidStateTransitionException
@@ -309,6 +504,17 @@ class EscrowReleaseService
         string $note = '',
         bool $fromAdminDisputeVerdict = false
     ): Order {
+        $orderStatus = $order->order_status instanceof OrderStatus
+            ? $order->order_status->value
+            : (string) $order->order_status;
+        $escrowStatus = $order->escrow_status instanceof EscrowStatus
+            ? $order->escrow_status->value
+            : (string) $order->escrow_status;
+
+        if ($orderStatus === OrderStatus::COMPLETED->value && $escrowStatus === EscrowStatus::HELD->value) {
+            return $this->releaseCompletedOrderEscrow($order, $triggeredBy, $note, $fromAdminDisputeVerdict);
+        }
+
         return $this->completeDeliveredOrder($order, $triggeredBy, $note, $fromAdminDisputeVerdict);
     }
 
@@ -350,21 +556,36 @@ class EscrowReleaseService
 
         $pendingBalance = round((float) Order::query()
             ->where('seller_id', $seller->id)
-            ->whereIn('order_status', [
-                OrderStatus::CONFIRMED->value,
-                OrderStatus::PAID->value,
-                OrderStatus::PREPARING->value,
-                OrderStatus::SHIPPING->value,
-                OrderStatus::SHIPPED->value,
-                OrderStatus::DELIVERED->value,
-            ])
             ->where(function ($q) {
-                $q->whereNull('escrow_status')
-                    ->orWhereNotIn('escrow_status', [
-                        EscrowStatus::RELEASED->value,
-                        EscrowStatus::REFUNDED->value,
-                        EscrowStatus::REFUND_PENDING->value,
-                    ]);
+                $q->where(function ($inProgressQ) {
+                    $inProgressQ->whereIn('order_status', [
+                        OrderStatus::CONFIRMED->value,
+                        OrderStatus::PAID->value,
+                        OrderStatus::PREPARING->value,
+                        OrderStatus::SHIPPING->value,
+                        OrderStatus::SHIPPED->value,
+                        OrderStatus::DELIVERED->value,
+                    ])->where(function ($escrowQ) {
+                        $escrowQ->whereNull('escrow_status')
+                            ->orWhereNotIn('escrow_status', [
+                                EscrowStatus::RELEASED->value,
+                                EscrowStatus::REFUNDED->value,
+                                EscrowStatus::REFUND_PENDING->value,
+                            ]);
+                    });
+                })->orWhere(function ($completedHeldQ) {
+                    $completedHeldQ->where('order_status', OrderStatus::COMPLETED->value)
+                        ->whereIn('escrow_status', [
+                            EscrowStatus::HELD->value,
+                            EscrowStatus::FROZEN->value,
+                        ])
+                        ->whereNotExists(function ($sub) {
+                            $sub->selectRaw('1')
+                                ->from('escrow_transactions')
+                                ->whereColumn('escrow_transactions.order_id', 'orders.id')
+                                ->whereRaw("UPPER(CAST(escrow_transactions.transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')");
+                        });
+                });
             })
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);
@@ -731,7 +952,7 @@ class EscrowReleaseService
     {
         $creditedInflows = round((float) WalletTransaction::query()
             ->where('seller_id', $sellerId)
-            ->where('entry_type', 'CREDIT')
+            ->whereIn('entry_type', ['CREDIT', 'DISPUTE_COMPENSATION'])
             ->where(function ($q) {
                 $q->whereNull('status')
                     ->orWhere('status', 'COMPLETED');
@@ -756,6 +977,9 @@ class EscrowReleaseService
                         ->where(function ($escrowQ) {
                             $escrowQ->whereNull('escrow_status')
                                 ->orWhereNotIn('escrow_status', [
+                                    EscrowStatus::PENDING->value,
+                                    EscrowStatus::HELD->value,
+                                    EscrowStatus::FROZEN->value,
                                     EscrowStatus::REFUNDED->value,
                                     EscrowStatus::REFUND_PENDING->value,
                                 ]);
@@ -905,6 +1129,67 @@ class EscrowReleaseService
         return [
             'auto_completed_count' => count($completedOrderIds),
             'auto_completed_order_ids' => $completedOrderIds,
+        ];
+    }
+
+    /**
+     * Silently auto-release Escrow for COMPLETED orders whose completed_at <= now - $days,
+     * still in HELD escrow (no RELEASE/refund transaction) and with no open dispute.
+     */
+    public function autoReleaseCompletedOrdersOlderThan(int $days = self::AUTO_COMPLETE_DAYS): array
+    {
+        $days = max(1, $days);
+        $cutoff = now(self::TIMEZONE)->subDays($days);
+
+        $dueOrderIds = Order::query()
+            ->where('order_status', OrderStatus::COMPLETED)
+            ->where('payment_status', PaymentStatus::PAID)
+            ->where('escrow_status', EscrowStatus::HELD)
+            ->where('dispute_status', DisputeStatus::NONE)
+            ->whereNull('escrow_frozen_at')
+            ->whereNotNull('completed_at')
+            ->where('completed_at', '<=', $cutoff)
+            ->whereDoesntHave('escrowTransactions', function ($q) {
+                $q->whereRaw("UPPER(CAST(transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')");
+            })
+            ->whereDoesntHave('dispute', function ($q) {
+                $q->whereIn('status', DisputeStatus::activeValues());
+            })
+            ->pluck('id')
+            ->toArray();
+
+        $releasedOrderIds = [];
+
+        foreach ($dueOrderIds as $id) {
+            try {
+                $order = Order::query()
+                    ->where('id', $id)
+                    ->where('order_status', OrderStatus::COMPLETED)
+                    ->where('payment_status', PaymentStatus::PAID)
+                    ->where('escrow_status', EscrowStatus::HELD)
+                    ->where('dispute_status', DisputeStatus::NONE)
+                    ->whereNull('escrow_frozen_at')
+                    ->whereNotNull('completed_at')
+                    ->where('completed_at', '<=', $cutoff)
+                    ->first();
+
+                if ($order) {
+                    $this->releaseCompletedOrderEscrow(
+                        $order,
+                        null,
+                        "Tự động giải ngân sau {$days} ngày kể từ khi hoàn thành đơn"
+                    );
+                    $releasedOrderIds[] = $order->id;
+                }
+            } catch (\Throwable $e) {
+                continue;
+            }
+        }
+
+        return [
+            'auto_released_count' => count($releasedOrderIds),
+            'auto_released_order_ids' => $releasedOrderIds,
+            'cutoff' => $cutoff->toIso8601String(),
         ];
     }
 

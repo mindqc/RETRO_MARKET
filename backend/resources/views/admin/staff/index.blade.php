@@ -89,65 +89,55 @@
 
     <!-- Bộ lọc tìm kiếm -->
     <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 shadow-xs">
-        <form method="GET" action="{{ route('admin.staff.index') }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            <div class="md:col-span-5">
-                <label for="staff-search" class="block text-xs font-semibold text-[#475569] mb-1.5">Tìm kiếm nhân viên</label>
-                <input
-                    id="staff-search"
-                    type="text"
-                    name="search"
-                    value="{{ request('search') }}"
-                    placeholder="Nhập tên hiển thị, email hoặc số điện thoại..."
-                    class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-                >
-            </div>
-
-            <div class="md:col-span-3">
-                <label for="staff-role" class="block text-xs font-semibold text-[#475569] mb-1.5">Vai trò</label>
-                @php
-                    $selectedRoleFilter = strtolower(trim((string) request('role', '')));
-                    $isOperationsFilter = in_array($selectedRoleFilter, ['operations', 'moderator', 'support'], true);
-                @endphp
-                <select
-                    id="staff-role"
-                    name="role"
-                    class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-                >
-                    <option value="">Tất cả vai trò nội bộ</option>
-                    <option value="admin" @selected($selectedRoleFilter === 'admin')>Quản trị viên</option>
-                    <option value="operations" @selected($isOperationsFilter)>Nhân viên vận hành hệ thống</option>
-                </select>
-            </div>
-
-            <div class="md:col-span-2">
-                <label for="staff-status" class="block text-xs font-semibold text-[#475569] mb-1.5">Trạng thái</label>
-                <select
-                    id="staff-status"
-                    name="status"
-                    class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-                >
-                    <option value="">Tất cả</option>
-                    <option value="ACTIVE" @selected(strtoupper((string) request('status')) === 'ACTIVE')>Hoạt động</option>
-                    <option value="SUSPENDED" @selected(strtoupper((string) request('status')) === 'SUSPENDED')>Tạm khóa</option>
-                </select>
-            </div>
-
-            <div class="md:col-span-2 flex items-center gap-2">
-                <button
-                    type="submit"
-                    class="flex-1 inline-flex items-center justify-center px-4 py-2.5 bg-[#148F68] hover:bg-[#0F7655] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                >
-                    Lọc
-                </button>
-                @if(request()->hasAny(['search', 'role', 'status']))
-                    <a
-                        href="{{ route('admin.staff.index') }}"
-                        class="inline-flex items-center justify-center px-3 py-2.5 bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#475569] text-xs font-semibold rounded-xl transition-colors"
+        <form method="GET" action="{{ route('admin.staff.index') }}" class="space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div class="md:col-span-6">
+                    <label for="staff-search" class="block text-xs font-semibold text-[#475569] mb-1.5">Tìm kiếm nhân viên</label>
+                    <input
+                        id="staff-search"
+                        type="text"
+                        name="search"
+                        value="{{ request('search') }}"
+                        placeholder="Nhập tên hiển thị, email hoặc số điện thoại..."
+                        class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
                     >
-                        Đặt lại
-                    </a>
-                @endif
+                </div>
+
+                <div class="md:col-span-3">
+                    <label for="staff-role" class="block text-xs font-semibold text-[#475569] mb-1.5">Vai trò</label>
+                    @php
+                        $selectedRoleFilter = strtolower(trim((string) request('role', '')));
+                        $isOperationsFilter = in_array($selectedRoleFilter, ['operations', 'moderator', 'support'], true);
+                    @endphp
+                    <select
+                        id="staff-role"
+                        name="role"
+                        class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
+                    >
+                        <option value="">Tất cả vai trò nội bộ</option>
+                        <option value="admin" @selected($selectedRoleFilter === 'admin')>Quản trị viên</option>
+                        <option value="operations" @selected($isOperationsFilter)>Nhân viên vận hành hệ thống</option>
+                    </select>
+                </div>
+
+                <div class="md:col-span-3">
+                    <label for="staff-status" class="block text-xs font-semibold text-[#475569] mb-1.5">Trạng thái</label>
+                    <select
+                        id="staff-status"
+                        name="status"
+                        class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
+                    >
+                        <option value="">Tất cả</option>
+                        <option value="ACTIVE" @selected(strtoupper((string) request('status')) === 'ACTIVE')>Hoạt động</option>
+                        <option value="SUSPENDED" @selected(strtoupper((string) request('status')) === 'SUSPENDED')>Tạm khóa</option>
+                    </select>
+                </div>
             </div>
+
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.staff.index'),
+                'activeFilterKeys' => ['search', 'role', 'status'],
+            ])
         </form>
     </div>
 

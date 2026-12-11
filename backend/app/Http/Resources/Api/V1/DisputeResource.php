@@ -8,9 +8,14 @@ use Illuminate\Http\Resources\Json\JsonResource;
 
 class DisputeResource extends JsonResource
 {
+    private const TIMEZONE = 'Asia/Ho_Chi_Minh';
+
     public function toArray(Request $request): array
     {
         $resolvedVideoUrl = $this->resolveVideoUrl();
+        $statusValue = $this->status instanceof DisputeStatus
+            ? $this->status->value
+            : strtoupper((string) $this->status);
 
         return [
             'id' => $this->id,
@@ -27,15 +32,27 @@ class DisputeResource extends JsonResource
             'evidence_video_url' => $resolvedVideoUrl,
             'seller_response' => $this->seller_response,
             'assigned_support_id' => $this->assigned_support_id,
-            'status' => $this->status instanceof DisputeStatus ? $this->status->value : (string) $this->status,
+            'status' => $statusValue,
+            'status_label' => DisputeStatus::labelFor($statusValue),
+            'evidence_requested_from' => $this->evidence_requested_from,
+            'evidence_request_note' => $this->evidence_request_note,
             'admin_verdict' => $this->admin_verdict,
             'partial_refund_to_buyer' => $this->partial_refund_to_buyer !== null ? (float) $this->partial_refund_to_buyer : null,
+            'seller_offer_amount' => $this->seller_offer_amount !== null ? (float) $this->seller_offer_amount : null,
+            'seller_offer_note' => $this->seller_offer_note,
+            'return_tracking_code' => $this->return_tracking_code,
+            'return_shipped_at' => $this->return_shipped_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
+            'return_deadline_at' => $this->return_deadline_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
+            'return_delivered_at' => $this->return_delivered_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
+            'seller_dispute_deadline_at' => $this->seller_dispute_deadline_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
+            'seller_counter_reason' => $this->seller_counter_reason,
+            'seller_counter_video_url' => $this->seller_counter_video_url,
             'resolution_note' => $this->resolution_note,
             'admin_note' => $this->resolution_note,
             'resolved_by_admin_id' => $this->resolved_by_admin_id,
-            'resolved_at' => $this->resolved_at?->toIso8601String(),
-            'created_at' => $this->created_at?->toIso8601String(),
-            'updated_at' => $this->updated_at?->toIso8601String(),
+            'resolved_at' => $this->resolved_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
+            'created_at' => $this->created_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
+            'updated_at' => $this->updated_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
             'evidences' => DisputeEvidenceResource::collection($this->whenLoaded('evidences')),
             'order' => new OrderResource($this->whenLoaded('order')),
         ];

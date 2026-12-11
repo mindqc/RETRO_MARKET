@@ -127,24 +127,39 @@ class SellerProductService
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);
 
-        // Tiền chờ giải ngân: active/confirmed/paid/in-progress orders (both COD and VNPay/QR) awaiting completion
+        // Tiền chờ giải ngân: active in-progress orders + COMPLETED orders still in HELD escrow awaiting release
         $pendingBalance = round((float) Order::query()
             ->where('seller_id', $seller->id)
-            ->whereIn('order_status', [
-                OrderStatus::CONFIRMED->value,
-                OrderStatus::PAID->value,
-                OrderStatus::PREPARING->value,
-                OrderStatus::SHIPPING->value,
-                OrderStatus::SHIPPED->value,
-                OrderStatus::DELIVERED->value,
-            ])
             ->where(function ($q) {
-                $q->whereNull('escrow_status')
-                    ->orWhereNotIn('escrow_status', [
-                        EscrowStatus::RELEASED->value,
-                        EscrowStatus::REFUNDED->value,
-                        EscrowStatus::REFUND_PENDING->value,
-                    ]);
+                $q->where(function ($inProgressQ) {
+                    $inProgressQ->whereIn('order_status', [
+                        OrderStatus::CONFIRMED->value,
+                        OrderStatus::PAID->value,
+                        OrderStatus::PREPARING->value,
+                        OrderStatus::SHIPPING->value,
+                        OrderStatus::SHIPPED->value,
+                        OrderStatus::DELIVERED->value,
+                    ])->where(function ($escrowQ) {
+                        $escrowQ->whereNull('escrow_status')
+                            ->orWhereNotIn('escrow_status', [
+                                EscrowStatus::RELEASED->value,
+                                EscrowStatus::REFUNDED->value,
+                                EscrowStatus::REFUND_PENDING->value,
+                            ]);
+                    });
+                })->orWhere(function ($completedHeldQ) {
+                    $completedHeldQ->where('order_status', OrderStatus::COMPLETED->value)
+                        ->whereIn('escrow_status', [
+                            EscrowStatus::HELD->value,
+                            EscrowStatus::FROZEN->value,
+                        ])
+                        ->whereNotExists(function ($sub) {
+                            $sub->selectRaw('1')
+                                ->from('escrow_transactions')
+                                ->whereColumn('escrow_transactions.order_id', 'orders.id')
+                                ->whereRaw("UPPER(CAST(escrow_transactions.transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')");
+                        });
+                });
             })
             ->selectRaw($netAmountExpr)
             ->value('total'), 2);

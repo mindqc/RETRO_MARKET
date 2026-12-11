@@ -2,20 +2,31 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
+use App\Enums\OrderStatus;
+use App\Exceptions\InvalidStateTransitionException;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\EscrowTransaction;
 use App\Models\Order;
 use App\Models\SellerProfile;
 use App\Models\WalletTransaction;
+use App\Services\Escrow\EscrowReleaseService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class EscrowLedgerController extends Controller
 {
+    use HandlesTimeFilter;
+
+    public function __construct(
+        protected EscrowReleaseService $escrowReleaseService
+    ) {}
+
     /**
      * Display Immutable Escrow & Wallet Ledger Explorer with Zero Drift Reconciliation (Screen A-ES-01).
-     * STRICTLY READ-ONLY.
      */
     public function index(Request $request): View
     {
@@ -50,6 +61,9 @@ class EscrowLedgerController extends Controller
         $escrowOrders = null;
         $walletTransactions = null;
 
+        $sortDirection = $this->resolveSortDirection($request);
+        $sqlDir = strtoupper($sortDirection);
+
         if ($tab === 'wallet') {
             $walletQuery = WalletTransaction::query()
                 ->with(['seller', 'order', 'escrowTransaction']);
@@ -70,13 +84,21 @@ class EscrowLedgerController extends Controller
                 });
             }
 
-            $walletTransactions = $walletQuery->orderByDesc('id')->paginate(15)->withQueryString();
+            // Filter: Date range (date_from / date_to)
+            $this->applyDateRangeFilter($walletQuery, $request, 'created_at');
+
+            $walletTransactions = $walletQuery
+                ->orderBy('created_at', $sortDirection)
+                ->orderBy('id', $sortDirection)
+                ->paginate(15)
+                ->withQueryString();
         } else {
             $ordersQuery = Order::query()
                 ->whereHas('escrowTransactions')
                 ->with([
                     'buyer',
                     'seller',
+                    'dispute',
                     'escrowTransactions' => fn ($q) => $q
                         ->with(['triggeredBy', 'walletTransaction'])
                         ->orderBy('created_at', 'asc')
@@ -122,6 +144,10 @@ class EscrowLedgerController extends Controller
                 });
             }
 
+            // Filter: Date range by latest escrow transaction timestamp of the order
+            $latestEscrowTxExpr = '(SELECT MAX(et.created_at) FROM escrow_transactions et WHERE et.order_id = orders.id)';
+            $this->applyRawDateRangeFilter($ordersQuery, $request, $latestEscrowTxExpr);
+
             $escrowOrders = $ordersQuery
                 ->orderByRaw(
                     "CASE
@@ -135,10 +161,10 @@ class EscrowLedgerController extends Controller
                     END ASC"
                 )
                 ->orderByRaw(
-                    '(SELECT MAX(et.created_at) FROM escrow_transactions et WHERE et.order_id = orders.id) DESC NULLS LAST'
+                    "{$latestEscrowTxExpr} {$sqlDir} NULLS LAST"
                 )
                 ->orderByRaw(
-                    '(SELECT MAX(et.id) FROM escrow_transactions et WHERE et.order_id = orders.id) DESC NULLS LAST'
+                    "(SELECT MAX(et.id) FROM escrow_transactions et WHERE et.order_id = orders.id) {$sqlDir} NULLS LAST"
                 )
                 ->paginate(15)
                 ->withQueryString();
@@ -220,8 +246,42 @@ class EscrowLedgerController extends Controller
                 $latestTimelineEvent = ! empty($timeline) ? $timeline[count($timeline) - 1] : null;
                 $latestUpdatedAt = $latestTimelineEvent['created_at'] ?? $latestTx?->created_at ?? $order->updated_at;
 
+                $orderStatusValue = $order->order_status instanceof OrderStatus
+                    ? $order->order_status->value
+                    : strtoupper((string) $order->order_status);
+                $orderEscrowStatusValue = $order->escrow_status instanceof EscrowStatus
+                    ? $order->escrow_status->value
+                    : strtoupper((string) $order->escrow_status);
+                $orderDisputeStatusValue = $order->dispute_status instanceof DisputeStatus
+                    ? $order->dispute_status->value
+                    : strtoupper((string) $order->dispute_status);
+                $activeDisputeStatus = $order->dispute
+                    ? ($order->dispute->status instanceof DisputeStatus
+                        ? $order->dispute->status->value
+                        : strtoupper((string) $order->dispute->status))
+                    : null;
+
+                $hasTerminalEscrowTx = $txs->contains(static function (EscrowTransaction $t): bool {
+                    return in_array(
+                        strtoupper((string) $t->transaction_type),
+                        ['RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND'],
+                        true
+                    );
+                });
+                $hasOpenDispute = $orderDisputeStatusValue !== DisputeStatus::NONE->value
+                    || $order->escrow_frozen_at !== null
+                    || in_array($activeDisputeStatus, [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value], true);
+
+                $canManualRelease = $orderStatusValue === OrderStatus::COMPLETED->value
+                    && $orderEscrowStatusValue === EscrowStatus::HELD->value
+                    && $latestType === 'HOLD'
+                    && ! $hasTerminalEscrowTx
+                    && ! $hasOpenDispute;
+
                 $order->setAttribute('escrow_summary', [
                     'status' => $latestType,
+                    'order_status' => $orderStatusValue,
+                    'can_manual_release' => $canManualRelease,
                     'latest_tx_code' => $latestTx?->transaction_code,
                     'gross_amount' => $grossAmount,
                     'seller_released_amount' => $sellerReleasedTotal,
@@ -238,5 +298,66 @@ class EscrowLedgerController extends Controller
         }
 
         return view('admin.escrow.index', compact('tab', 'ledgerStats', 'escrowOrders', 'walletTransactions'));
+    }
+
+    /**
+     * Manually approve and release HELD Escrow funds for a COMPLETED order without open disputes.
+     * Accessible to both Admin and Moderator.
+     */
+    public function release(Request $request, Order $order): RedirectResponse
+    {
+        $actor = $request->user();
+        if (! $actor || (! $actor->isAdmin() && ! $actor->isModerator())) {
+            abort(403, 'Bạn không có quyền duyệt giải ngân Escrow.');
+        }
+
+        $orderStatusValue = $order->order_status instanceof OrderStatus
+            ? $order->order_status->value
+            : strtoupper((string) $order->order_status);
+        $escrowStatusValue = $order->escrow_status instanceof EscrowStatus
+            ? $order->escrow_status->value
+            : strtoupper((string) $order->escrow_status);
+        $disputeStatusValue = $order->dispute_status instanceof DisputeStatus
+            ? $order->dispute_status->value
+            : strtoupper((string) $order->dispute_status);
+
+        if ($orderStatusValue !== OrderStatus::COMPLETED->value) {
+            return redirect()->back()->with('error', "Đơn #{$order->order_code} chưa ở trạng thái Hoàn thành nên chưa thể duyệt giải ngân.");
+        }
+
+        $hasTerminalEscrowTx = EscrowTransaction::where('order_id', $order->id)
+            ->whereRaw("UPPER(CAST(transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')")
+            ->exists();
+
+        if ($escrowStatusValue !== EscrowStatus::HELD->value || $hasTerminalEscrowTx) {
+            return redirect()->back()->with('error', "Đơn #{$order->order_code} không còn ở trạng thái Tạm giữ (HOLD) để giải ngân.");
+        }
+
+        $hasOpenDispute = $disputeStatusValue !== DisputeStatus::NONE->value
+            || $order->escrow_frozen_at !== null
+            || $order->dispute()
+                ->whereIn('status', [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value])
+                ->exists();
+
+        if ($hasOpenDispute) {
+            return redirect()->back()->with('error', "Đơn #{$order->order_code} đang có khiếu nại nên không thể duyệt giải ngân.");
+        }
+
+        $roleLabel = $actor->isAdmin() ? 'Admin' : 'Moderator';
+        $actorName = trim((string) ($actor->display_name ?: $actor->full_name ?: $actor->email));
+
+        try {
+            $this->escrowReleaseService->releaseCompletedOrderEscrow(
+                $order,
+                $actor,
+                "Duyệt giải ngân thủ công bởi {$roleLabel} {$actorName}"
+            );
+
+            return redirect()->back()->with('success', "Đã duyệt giải ngân thành công đơn #{$order->order_code} vào số dư ví khả dụng của người bán.");
+        } catch (InvalidStateTransitionException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        } catch (\Throwable $e) {
+            return redirect()->back()->with('error', 'Không thể giải ngân đơn hàng lúc này: ' . $e->getMessage());
+        }
     }
 }

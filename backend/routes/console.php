@@ -43,3 +43,13 @@ Schedule::command('orders:auto-complete')
     ->daily()
     ->timezone('Asia/Ho_Chi_Minh')
     ->withoutOverlapping();
+
+Schedule::command('escrow:auto-release')
+    ->hourly()
+    ->timezone('Asia/Ho_Chi_Minh')
+    ->withoutOverlapping();
+
+Schedule::command('disputes:expire-returns')
+    ->hourly()
+    ->timezone('Asia/Ho_Chi_Minh')
+    ->withoutOverlapping();

@@ -6,6 +6,7 @@ use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use Illuminate\Http\Request;
@@ -13,6 +14,7 @@ use Illuminate\View\View;
 
 class OrderManagementController extends Controller
 {
+    use HandlesTimeFilter;
     /**
      * Display list of orders with 4 independent state machines (Screen A-OR-01).
      */
@@ -52,6 +54,9 @@ class OrderManagementController extends Controller
             $query->where('order_source', $orderSource);
         }
 
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
         // Summary Statistics
         $stats = [
             'total' => Order::count(),
@@ -67,7 +72,12 @@ class OrderManagementController extends Controller
             ])->sum('total_amount'),
         ];
 
-        $orders = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $sortDirection = $this->resolveSortDirection($request);
+        $orders = $query
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
+            ->paginate(15)
+            ->withQueryString();
 
         return view('admin.orders.index', compact('orders', 'stats'));
     }

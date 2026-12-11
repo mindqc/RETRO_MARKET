@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\AuctionStatus;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\Auction;
 use App\Services\Auction\AuctionLifecycleService;
@@ -12,6 +13,8 @@ use Illuminate\View\View;
 
 class AuctionManagementController extends Controller
 {
+    use HandlesTimeFilter;
+
     public function __construct(
         protected AuctionLifecycleService $auctionLifecycleService
     ) {}
@@ -54,6 +57,10 @@ class AuctionManagementController extends Controller
             $query->where('status', $status);
         }
 
+        // Filter: Date range by auction start time (fallback created_at)
+        $timeExpr = 'COALESCE(auction_starts_at, created_at)';
+        $this->applyRawDateRangeFilter($query, $request, $timeExpr);
+
         // Stats summary
         $stats = [
             'total' => Auction::count(),
@@ -64,6 +71,9 @@ class AuctionManagementController extends Controller
             'cancelled' => Auction::where('status', AuctionStatus::CANCELLED)->count(),
         ];
 
+        $sortDirection = $this->resolveSortDirection($request);
+        $sqlDir = strtoupper($sortDirection);
+
         $auctions = $query
             ->orderByRaw(
                 "CASE
@@ -72,8 +82,8 @@ class AuctionManagementController extends Controller
                     ELSE 2
                 END ASC"
             )
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+            ->orderByRaw("({$timeExpr}) {$sqlDir}")
+            ->orderBy('id', $sortDirection)
             ->paginate(15)
             ->withQueryString();
 

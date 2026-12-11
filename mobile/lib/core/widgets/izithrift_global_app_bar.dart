@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auth/viewmodels/auth_view_model.dart';
 import '../../features/auth/widgets/auth_login_bottom_sheet.dart';
 import '../../features/cart/viewmodels/cart_view_model.dart';
 import '../../features/engagement/viewmodels/notification_view_model.dart';
@@ -99,6 +100,11 @@ class IzithriftGlobalAppBar extends ConsumerWidget
             cartViewModelProvider.select((vm) => vm.totalItemsCount),
           )
         : 0;
+    final currentUser = ref.watch(
+      authViewModelProvider.select(
+        (vm) => vm.isAuthenticated ? vm.currentUser : null,
+      ),
+    );
     final seasonalEnabled =
         !isSubPage ? ref.watch(seasonalDecorProvider) : false;
 
@@ -163,6 +169,13 @@ class IzithriftGlobalAppBar extends ConsumerWidget
               seasonalEnabled: seasonalEnabled,
             ),
       actions: [
+        if (currentUser != null)
+          _buildAccountChip(
+            context,
+            displayName: currentUser.displayName,
+            email: currentUser.email,
+            compact: isSubPage && (extraActions?.isNotEmpty ?? false),
+          ),
         ...?extraActions,
         if (showNotificationsAction)
           RetroHeaderIconButton(
@@ -282,6 +295,117 @@ class IzithriftGlobalAppBar extends ConsumerWidget
         fontSize: 17,
         color: AppColors.pineDeep,
         fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+
+  /// Extracts a concise max-2-word display label (e.g. "Nguyễn Minh Đức" -> "Minh Đức").
+  static String _formatShortAccountName(String rawName, String email) {
+    final cleaned = rawName.trim();
+    if (cleaned.isNotEmpty) {
+      final words = cleaned
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .toList();
+      if (words.length >= 2) {
+        return '${words[words.length - 2]} ${words.last}';
+      }
+      if (words.isNotEmpty) {
+        return words.first;
+      }
+    }
+    final local = email.trim().split('@').first;
+    return local.isNotEmpty ? local : 'Tài khoản';
+  }
+
+  static String _extractInitial(String shortName) {
+    final words = shortName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.isEmpty) return 'U';
+    final target = words.last;
+    return target.isNotEmpty ? target[0].toUpperCase() : 'U';
+  }
+
+  Widget _buildAccountChip(
+    BuildContext context, {
+    required String displayName,
+    required String email,
+    bool compact = false,
+  }) {
+    final shortName = _formatShortAccountName(displayName, email);
+    final initial = _extractInitial(shortName);
+    final tooltipText = email.trim().isNotEmpty
+        ? '$displayName ($email)'
+        : displayName;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Center(
+        child: Tooltip(
+          message: tooltipText,
+          child: Material(
+            color: AppColors.canvasParchment,
+            shape: const StadiumBorder(
+              side: BorderSide(color: AppColors.borderWarm, width: 1),
+            ),
+            child: InkWell(
+              key: const Key('global_appbar_account_chip'),
+              customBorder: const StadiumBorder(),
+              onTap: () {
+                if (activeDestination == IzithriftUpperNavDestination.profile) {
+                  return;
+                }
+                context.go(AppRoutes.profile);
+              },
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: compact ? 88 : 112),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 3, 8, 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 21,
+                        height: 21,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: AppColors.pineDeep,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          initial,
+                          style: const TextStyle(
+                            color: AppColors.creamBadgeBg,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            height: 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          shortName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.caption.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.pineDeep,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

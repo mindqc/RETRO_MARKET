@@ -3,8 +3,9 @@ import '../../../core/utils/safe_json_parser.dart';
 import 'dispute_evidence_model.dart';
 import 'order_model.dart';
 
-/// Full Dispute case domain model managing return/refund claims, unboxing video proof,
-/// 2-way counter evidence, and admin resolution verdict (DEC-03 / DEC-07 / M-DP-01..03).
+/// Full Dispute case domain model managing 4-stage return/refund claims,
+/// evidence requests, partial refund negotiation, return shipment tracking,
+/// seller counter-disputes, and admin verdicts.
 class DisputeModel {
   final int id;
   final String disputeCode;
@@ -13,15 +14,30 @@ class DisputeModel {
   final int buyerId;
   final int sellerId;
   final String? openedAtOrderStatus;
-  final String status; // OPEN, NEED_MORE_INFO, RESOLVED
+  final String status;
+  final String? serverStatusLabel;
   final String reasonCategory;
   final String description;
   final String? videoUrl;
   final String? sellerResponse;
   final double escrowFrozenAmount;
-  final String? adminVerdict; // APPROVE_BUYER_REFUND / FULL_REFUND_TO_BUYER, RELEASE_TO_SELLER, PARTIAL_REFUND
+  final String? adminVerdict;
   final double? refundAmount;
   final String? adminResolutionNote;
+
+  // 4-Stage Return/Refund Workflow fields
+  final String? evidenceRequestedFrom; // BUYER, SELLER, BOTH
+  final String? evidenceRequestNote;
+  final double? sellerOfferAmount;
+  final String? sellerOfferNote;
+  final String? returnTrackingCode;
+  final DateTime? returnShippedAt;
+  final DateTime? returnDeadlineAt;
+  final DateTime? returnDeliveredAt;
+  final DateTime? sellerDisputeDeadlineAt;
+  final String? sellerCounterReason;
+  final String? sellerCounterVideoUrl;
+
   final List<DisputeEvidenceModel> evidences;
   final OrderModel? order;
   final DateTime? createdAt;
@@ -36,6 +52,7 @@ class DisputeModel {
     required this.sellerId,
     this.openedAtOrderStatus,
     required this.status,
+    this.serverStatusLabel,
     required this.reasonCategory,
     required this.description,
     this.videoUrl,
@@ -44,15 +61,102 @@ class DisputeModel {
     this.adminVerdict,
     this.refundAmount,
     this.adminResolutionNote,
+    this.evidenceRequestedFrom,
+    this.evidenceRequestNote,
+    this.sellerOfferAmount,
+    this.sellerOfferNote,
+    this.returnTrackingCode,
+    this.returnShippedAt,
+    this.returnDeadlineAt,
+    this.returnDeliveredAt,
+    this.sellerDisputeDeadlineAt,
+    this.sellerCounterReason,
+    this.sellerCounterVideoUrl,
     this.evidences = const [],
     this.order,
     this.createdAt,
     this.resolvedAt,
   });
 
-  bool get isOpen => status == 'OPEN';
-  bool get isNeedMoreInfo => status == 'NEED_MORE_INFO';
-  bool get isResolved => status == 'RESOLVED';
+  static const Set<String> terminalStatuses = {
+    'RESOLVED',
+    'REFUNDED',
+    'COMPENSATED',
+    'REJECTED',
+    'CANCELLED',
+    'CLOSED',
+  };
+
+  String get normalizedStatus => status.trim().toUpperCase();
+
+  bool get isOpen => normalizedStatus == 'OPEN';
+  bool get isUnderReview => normalizedStatus == 'UNDER_REVIEW';
+  bool get isNeedMoreInfo =>
+      normalizedStatus == 'NEED_MORE_INFO' ||
+      normalizedStatus == 'NEED_MORE_EVIDENCE';
+  bool get isNeedMoreEvidence => isNeedMoreInfo;
+  bool get isReturnApproved => normalizedStatus == 'RETURN_APPROVED';
+  bool get isPartialOffered => normalizedStatus == 'PARTIAL_OFFERED';
+  bool get isWaitingForReturn => normalizedStatus == 'WAITING_FOR_RETURN';
+  bool get isReturning => normalizedStatus == 'RETURNING';
+  bool get isReturnDelivered => normalizedStatus == 'RETURN_DELIVERED';
+  bool get isInstantRefunded => normalizedStatus == 'INSTANT_REFUNDED';
+  bool get isSellerDisputing => normalizedStatus == 'SELLER_DISPUTING';
+  bool get isTerminal => terminalStatuses.contains(normalizedStatus);
+  bool get isResolved => isTerminal;
+
+  /// True if Seller can still file a counter-dispute after an instant refund (within 2-day deadline).
+  bool get canSellerCounterDisputeAfterInstantRefund {
+    if (!isInstantRefunded) return false;
+    final deadline = sellerDisputeDeadlineAt;
+    if (deadline == null) return true;
+    return DateTime.now().isBefore(deadline);
+  }
+
+  /// Checks whether Admin requested additional evidence from the current user's role.
+  bool needsEvidenceFromRole({
+    required bool isBuyer,
+    required bool isSeller,
+  }) {
+    if (!isNeedMoreEvidence) return false;
+    final target = evidenceRequestedFrom?.trim().toUpperCase();
+    if (target == null || target.isEmpty || target == 'BOTH') {
+      return isBuyer || isSeller;
+    }
+    if (target == 'BUYER') return isBuyer;
+    if (target == 'SELLER') return isSeller;
+    return false;
+  }
+
+  /// 4-Stage Visual Progress Index:
+  /// 0 = Tạo yêu cầu, 1 = Xét duyệt / Thương lượng, 2 = Trả hàng, 3 = Hoàn tất.
+  int get currentStageIndex {
+    switch (normalizedStatus) {
+      case 'OPEN':
+        return 0;
+      case 'UNDER_REVIEW':
+      case 'NEED_MORE_INFO':
+      case 'NEED_MORE_EVIDENCE':
+      case 'RETURN_APPROVED':
+      case 'PARTIAL_OFFERED':
+        return 1;
+      case 'WAITING_FOR_RETURN':
+      case 'RETURNING':
+      case 'RETURN_DELIVERED':
+      case 'SELLER_DISPUTING':
+        return 2;
+      case 'INSTANT_REFUNDED':
+      case 'REFUNDED':
+      case 'COMPENSATED':
+      case 'REJECTED':
+      case 'CANCELLED':
+      case 'CLOSED':
+      case 'RESOLVED':
+        return 3;
+      default:
+        return 1;
+    }
+  }
 
   static bool isVideoPath(String? url) {
     if (url == null || url.trim().isEmpty) return false;
@@ -77,6 +181,12 @@ class DisputeModel {
     return null;
   }
 
+  String? get normalizedSellerCounterVideoUrl {
+    final direct = ProductImageResolver.normalizeImageUrl(sellerCounterVideoUrl);
+    if (direct != null && direct.isNotEmpty) return direct;
+    return null;
+  }
+
   List<String> get evidenceImageUrls {
     final List<String> result = [];
     for (final ev in evidences) {
@@ -94,11 +204,41 @@ class DisputeModel {
   }
 
   String get statusLabel {
-    switch (status.toUpperCase()) {
+    if (serverStatusLabel != null && serverStatusLabel!.trim().isNotEmpty) {
+      return serverStatusLabel!.trim();
+    }
+    switch (normalizedStatus) {
       case 'OPEN':
-        return 'Đang chờ xử lý';
+        return 'Mới mở khiếu nại';
+      case 'UNDER_REVIEW':
+        return 'Admin đang xem xét';
       case 'NEED_MORE_INFO':
-        return 'Cần bổ sung bằng chứng';
+      case 'NEED_MORE_EVIDENCE':
+        return 'Cần bổ sung chứng cứ';
+      case 'RETURN_APPROVED':
+        return 'Chờ người bán phản hồi';
+      case 'PARTIAL_OFFERED':
+        return 'Người bán đề xuất hoàn một phần';
+      case 'WAITING_FOR_RETURN':
+        return 'Chờ người mua gửi trả hàng';
+      case 'RETURNING':
+        return 'Đang vận chuyển hàng hoàn';
+      case 'RETURN_DELIVERED':
+        return 'Hàng hoàn đã giao tới Shop';
+      case 'INSTANT_REFUNDED':
+        return 'Đã hoàn tiền ngay';
+      case 'SELLER_DISPUTING':
+        return 'Shop đang khiếu nại lại';
+      case 'REFUNDED':
+        return 'Đã hoàn tiền';
+      case 'COMPENSATED':
+        return 'Đã bồi hoàn cho Shop';
+      case 'REJECTED':
+        return 'Khiếu nại bị từ chối';
+      case 'CANCELLED':
+        return 'Đã hủy khiếu nại';
+      case 'CLOSED':
+        return 'Đã đóng hồ sơ';
       case 'RESOLVED':
         return 'Đã giải quyết';
       default:
@@ -129,11 +269,22 @@ class DisputeModel {
 
   factory DisputeModel.fromJson(Map<String, dynamic> json) {
     OrderModel? orderObj;
-    String oCode = SafeJsonParser.toStringValue(json['order_code'], defaultValue: 'ORD-0');
+    String oCode = SafeJsonParser.toStringValue(
+      json['order_code'],
+      defaultValue: 'ORD-0',
+    );
     double frozenAmt = SafeJsonParser.toDouble(json['escrow_frozen_amount']);
 
     if (json['order'] is Map<String, dynamic>) {
       orderObj = OrderModel.fromJson(json['order'] as Map<String, dynamic>);
+      oCode = orderObj.orderCode;
+      if (frozenAmt == 0.0) {
+        frozenAmt = orderObj.totalAmount;
+      }
+    } else if (json['order'] is Map) {
+      orderObj = OrderModel.fromJson(
+        Map<String, dynamic>.from(json['order'] as Map),
+      );
       oCode = orderObj.orderCode;
       if (frozenAmt == 0.0) {
         frozenAmt = orderObj.totalAmount;
@@ -169,6 +320,10 @@ class DisputeModel {
       }
     }
 
+    final parsedEvidenceRequestedFrom = SafeJsonParser.toNullableString(
+      json['evidence_requested_from'],
+    )?.trim().toUpperCase();
+
     return DisputeModel(
       id: SafeJsonParser.toInt(json['id']),
       disputeCode: SafeJsonParser.toStringValue(
@@ -186,6 +341,7 @@ class DisputeModel {
         json['status'],
         defaultValue: 'OPEN',
       ).toUpperCase(),
+      serverStatusLabel: SafeJsonParser.toNullableString(json['status_label']),
       reasonCategory: SafeJsonParser.toStringValue(
         json['reason_category'] ?? json['reason'],
         defaultValue: 'ITEM_NOT_AS_DESCRIBED',
@@ -206,6 +362,37 @@ class DisputeModel {
             json['resolution_note'] ??
             json['admin_resolution_note'],
       ),
+      evidenceRequestedFrom: parsedEvidenceRequestedFrom,
+      evidenceRequestNote: SafeJsonParser.toNullableString(
+        json['evidence_request_note'],
+      ),
+      sellerOfferAmount: SafeJsonParser.toNullableDouble(
+        json['seller_offer_amount'],
+      ),
+      sellerOfferNote: SafeJsonParser.toNullableString(
+        json['seller_offer_note'],
+      ),
+      returnTrackingCode: SafeJsonParser.toNullableString(
+        json['return_tracking_code'],
+      ),
+      returnShippedAt: SafeJsonParser.toNullableDateTime(
+        json['return_shipped_at'],
+      ),
+      returnDeadlineAt: SafeJsonParser.toNullableDateTime(
+        json['return_deadline_at'],
+      ),
+      returnDeliveredAt: SafeJsonParser.toNullableDateTime(
+        json['return_delivered_at'],
+      ),
+      sellerDisputeDeadlineAt: SafeJsonParser.toNullableDateTime(
+        json['seller_dispute_deadline_at'],
+      ),
+      sellerCounterReason: SafeJsonParser.toNullableString(
+        json['seller_counter_reason'],
+      ),
+      sellerCounterVideoUrl: SafeJsonParser.toNullableString(
+        json['seller_counter_video_url'],
+      ),
       evidences: evidenceList,
       order: orderObj,
       createdAt: SafeJsonParser.toNullableDateTime(json['created_at']),
@@ -223,6 +410,7 @@ class DisputeModel {
       'seller_id': sellerId,
       'opened_at_order_status': openedAtOrderStatus,
       'status': status,
+      'status_label': serverStatusLabel,
       'reason_category': reasonCategory,
       'description': description,
       'video_url': videoUrl,
@@ -231,6 +419,17 @@ class DisputeModel {
       'admin_verdict': adminVerdict,
       'refund_amount': refundAmount,
       'admin_resolution_note': adminResolutionNote,
+      'evidence_requested_from': evidenceRequestedFrom,
+      'evidence_request_note': evidenceRequestNote,
+      'seller_offer_amount': sellerOfferAmount,
+      'seller_offer_note': sellerOfferNote,
+      'return_tracking_code': returnTrackingCode,
+      'return_shipped_at': returnShippedAt?.toIso8601String(),
+      'return_deadline_at': returnDeadlineAt?.toIso8601String(),
+      'return_delivered_at': returnDeliveredAt?.toIso8601String(),
+      'seller_dispute_deadline_at': sellerDisputeDeadlineAt?.toIso8601String(),
+      'seller_counter_reason': sellerCounterReason,
+      'seller_counter_video_url': sellerCounterVideoUrl,
       'evidences': evidences.map((e) => e.toJson()).toList(),
       'order': order?.shippingAddressSnapshot,
       'created_at': createdAt?.toIso8601String(),

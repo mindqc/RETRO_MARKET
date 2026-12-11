@@ -53,81 +53,80 @@
 
     <!-- Thanh bộ lọc -->
     <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.products.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-4">
-                <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
-                <input type="text"
-                       name="search"
-                       id="search"
-                       value="{{ $filters['search'] ?? '' }}"
-                       placeholder="Mã sản phẩm hoặc tên sản phẩm..."
-                       class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-            </div>
+        <form method="GET" action="{{ route('admin.products.index') }}" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div>
+                    <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
+                    <input type="text"
+                           name="search"
+                           id="search"
+                           value="{{ $filters['search'] ?? '' }}"
+                           placeholder="Mã sản phẩm hoặc tên sản phẩm..."
+                           class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                </div>
 
-            <div class="lg:col-span-4">
-                <label for="seller_id" class="block text-xs font-medium text-[#64748B] mb-1">Người bán</label>
-                <select name="seller_id"
-                        id="seller_id"
-                        class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả người bán</option>
-                    @foreach ($sellers ?? [] as $seller)
-                        <option value="{{ $seller->id }}" {{ (string) ($filters['seller_id'] ?? '') === (string) $seller->id ? 'selected' : '' }}>
-                            {{ $seller->display_name }}
-                        </option>
-                    @endforeach
-                </select>
-            </div>
-
-            <div class="lg:col-span-4">
-                <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
-                <select name="category_id"
-                        id="category_id"
-                        class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả danh mục</option>
-                    @foreach ($categories as $cat)
-                        <option value="{{ $cat->id }}" {{ (string) ($filters['category_id'] ?? '') === (string) $cat->id ? 'selected' : '' }}>
-                            {{ $cat->name }}
-                        </option>
-                        @foreach ($cat->children as $sub)
-                            <option value="{{ $sub->id }}" {{ (string) ($filters['category_id'] ?? '') === (string) $sub->id ? 'selected' : '' }}>
-                                &nbsp;&nbsp;— {{ $sub->name }}
+                <div>
+                    <label for="seller_id" class="block text-xs font-medium text-[#64748B] mb-1">Người bán</label>
+                    <select name="seller_id"
+                            id="seller_id"
+                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả người bán</option>
+                        @foreach ($sellers ?? [] as $seller)
+                            <option value="{{ $seller->id }}" {{ (string) ($filters['seller_id'] ?? '') === (string) $seller->id ? 'selected' : '' }}>
+                                {{ $seller->display_name }}
                             </option>
                         @endforeach
-                    @endforeach
-                </select>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
+                    <select name="category_id"
+                            id="category_id"
+                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả danh mục</option>
+                        @foreach ($categories as $cat)
+                            <option value="{{ $cat->id }}" {{ (string) ($filters['category_id'] ?? '') === (string) $cat->id ? 'selected' : '' }}>
+                                {{ $cat->name }}
+                            </option>
+                            @foreach ($cat->children as $sub)
+                                <option value="{{ $sub->id }}" {{ (string) ($filters['category_id'] ?? '') === (string) $sub->id ? 'selected' : '' }}>
+                                    &nbsp;&nbsp;— {{ $sub->name }}
+                                </option>
+                            @endforeach
+                        @endforeach
+                    </select>
+                </div>
+
+                <div>
+                    <label for="discount" class="block text-xs font-medium text-[#64748B] mb-1">Ưu đãi</label>
+                    <select name="discount"
+                            id="discount"
+                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="all" {{ ($filters['discount'] ?? 'all') === 'all' ? 'selected' : '' }}>Tất cả</option>
+                        <option value="has_discount" {{ ($filters['discount'] ?? '') === 'has_discount' ? 'selected' : '' }}>Đang giảm giá</option>
+                        <option value="no_discount" {{ ($filters['discount'] ?? '') === 'no_discount' ? 'selected' : '' }}>Chưa giảm giá</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="status" class="block text-xs font-medium text-[#64748B] mb-1">Trạng thái</label>
+                    <select name="status"
+                            id="status"
+                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả</option>
+                        <option value="APPROVED" {{ in_array(strtoupper($filters['status'] ?? ''), ['APPROVED', 'ACTIVE', 'AVAILABLE'], true) ? 'selected' : '' }}>Đang bán</option>
+                        <option value="HIDDEN" {{ strtoupper($filters['status'] ?? '') === 'HIDDEN' ? 'selected' : '' }}>Đang ẩn</option>
+                        <option value="SOLD" {{ strtoupper($filters['status'] ?? '') === 'SOLD' ? 'selected' : '' }}>Đã bán</option>
+                    </select>
+                </div>
             </div>
 
-            <div class="lg:col-span-4">
-                <label for="discount" class="block text-xs font-medium text-[#64748B] mb-1">Ưu đãi</label>
-                <select name="discount"
-                        id="discount"
-                        class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="all" {{ ($filters['discount'] ?? 'all') === 'all' ? 'selected' : '' }}>Tất cả</option>
-                    <option value="has_discount" {{ ($filters['discount'] ?? '') === 'has_discount' ? 'selected' : '' }}>Đang giảm giá</option>
-                    <option value="no_discount" {{ ($filters['discount'] ?? '') === 'no_discount' ? 'selected' : '' }}>Chưa giảm giá</option>
-                </select>
-            </div>
-
-            <div class="lg:col-span-4">
-                <label for="status" class="block text-xs font-medium text-[#64748B] mb-1">Trạng thái</label>
-                <select name="status"
-                        id="status"
-                        class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả</option>
-                    <option value="APPROVED" {{ in_array(strtoupper($filters['status'] ?? ''), ['APPROVED', 'ACTIVE', 'AVAILABLE'], true) ? 'selected' : '' }}>Đang bán</option>
-                    <option value="HIDDEN" {{ strtoupper($filters['status'] ?? '') === 'HIDDEN' ? 'selected' : '' }}>Đang ẩn</option>
-                    <option value="SOLD" {{ strtoupper($filters['status'] ?? '') === 'SOLD' ? 'selected' : '' }}>Đã bán</option>
-                </select>
-            </div>
-
-            <div class="lg:col-span-4 flex items-end gap-2">
-                <button type="submit" class="flex-1 py-2 px-4 bg-[#148F68] hover:bg-[#0F7655] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer">
-                    Lọc
-                </button>
-                <a href="{{ route('admin.products.index') }}" class="py-2 px-4 border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-sm font-medium rounded-lg text-[#64748B] hover:text-[#0F172A] transition-colors whitespace-nowrap">
-                    Đặt lại
-                </a>
-            </div>
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.products.index'),
+                'activeFilterKeys' => ['search', 'seller_id', 'category_id', 'status', 'condition', 'listing_type', 'brand_id'],
+                'extraActive' => (($filters['discount'] ?? 'all') !== 'all'),
+            ])
         </form>
     </div>
 

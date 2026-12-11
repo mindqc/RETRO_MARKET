@@ -16,6 +16,8 @@ class OrderResource extends JsonResource
         $now = now($appTz);
         $orderStatus = $this->order_status?->value ?? (string) $this->order_status;
         $paymentStatus = $this->payment_status?->value ?? (string) $this->payment_status;
+        $escrowStatus = $this->escrow_status?->value ?? (string) $this->escrow_status;
+        $isEscrowReleased = $this->resolveIsEscrowReleased($escrowStatus);
         $paymentDeadline = $this->payment_expires_at?->copy()->setTimezone($appTz)->toIso8601String();
         $remainingPaymentSeconds = ($orderStatus === 'PENDING_PAYMENT' && $this->payment_expires_at !== null)
             ? max(0, $this->payment_expires_at->getTimestamp() - $now->getTimestamp())
@@ -31,6 +33,7 @@ class OrderResource extends JsonResource
             $paymentStatus,
             $resolvedCarrierName,
             $effectiveTrackingStep,
+            $isEscrowReleased,
             $now
         );
 
@@ -61,8 +64,10 @@ class OrderResource extends JsonResource
             'tracking_step' => $effectiveTrackingStep,
             'next_tracking_label' => $nextTrackingLabel,
             'payment_status' => $paymentStatus,
-            'escrow_status' => $this->escrow_status?->value ?? (string) $this->escrow_status,
+            'escrow_status' => $escrowStatus,
+            'is_escrow_released' => $isEscrowReleased,
             'dispute_status' => $this->dispute_status?->value ?? (string) $this->dispute_status,
+            'dispute_status_label' => \App\Enums\DisputeStatus::labelFor($this->dispute_status?->value ?? (string) $this->dispute_status),
             'cancellation_requested' => (bool) $this->cancellation_requested,
             'cancellation_request_reason' => $this->cancellation_request_reason,
             'cancelled_by_role' => $this->cancelled_by_role,
@@ -144,21 +149,36 @@ class OrderResource extends JsonResource
                     }
                 }
 
+                $disputeStatusValue = $d->status instanceof \App\Enums\DisputeStatus
+                    ? $d->status->value
+                    : strtoupper((string) $d->status);
+
                 return [
                     'id' => $d->id,
                     'dispute_code' => $d->dispute_code,
                     'order_id' => $d->order_id,
                     'buyer_id' => $d->buyer_id,
                     'seller_id' => $d->seller_id,
-                    'status' => $d->status instanceof \App\Enums\DisputeStatus
-                        ? $d->status->value
-                        : (string) $d->status,
+                    'status' => $disputeStatusValue,
+                    'status_label' => \App\Enums\DisputeStatus::labelFor($disputeStatusValue),
                     'reason' => $d->reason_category,
                     'reason_category' => $d->reason_category,
                     'description' => $d->buyer_description,
                     'buyer_description' => $d->buyer_description,
                     'video_url' => $videoUrl !== '' ? $videoUrl : null,
                     'evidence_video_url' => $videoUrl !== '' ? $videoUrl : null,
+                    'evidence_requested_from' => $d->evidence_requested_from,
+                    'evidence_request_note' => $d->evidence_request_note,
+                    'seller_offer_amount' => $d->seller_offer_amount !== null ? (float) $d->seller_offer_amount : null,
+                    'seller_offer_note' => $d->seller_offer_note,
+                    'return_tracking_code' => $d->return_tracking_code,
+                    'return_shipped_at' => $d->return_shipped_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'return_deadline_at' => $d->return_deadline_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'return_delivered_at' => $d->return_delivered_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'seller_dispute_deadline_at' => $d->seller_dispute_deadline_at?->copy()->setTimezone($appTz)->toIso8601String(),
+                    'seller_counter_reason' => $d->seller_counter_reason,
+                    'seller_counter_video_url' => $d->seller_counter_video_url,
+                    'partial_refund_to_buyer' => $d->partial_refund_to_buyer !== null ? (float) $d->partial_refund_to_buyer : null,
                     'admin_verdict' => $d->admin_verdict,
                     'admin_note' => $d->resolution_note,
                     'resolution_note' => $d->resolution_note,
@@ -253,6 +273,62 @@ class OrderResource extends JsonResource
     }
 
     /**
+     * Determine whether Escrow has actually been released (has a RELEASE transaction in escrow_transactions).
+     */
+    protected function resolveIsEscrowReleased(string $escrowStatus): bool
+    {
+        if ($this->relationLoaded('escrowTransactions')) {
+            if ($this->escrowTransactions->contains(
+                static fn ($tx): bool => strtoupper((string) ($tx->transaction_type ?? '')) === 'RELEASE'
+            )) {
+                return true;
+            }
+
+            return strtoupper($escrowStatus) === 'RELEASED';
+        }
+
+        if (strtoupper($escrowStatus) === 'RELEASED') {
+            return true;
+        }
+
+        if ($this->resource instanceof \App\Models\Order) {
+            return $this->resource->escrowTransactions()
+                ->whereRaw("UPPER(CAST(transaction_type AS TEXT)) = 'RELEASE'")
+                ->exists();
+        }
+
+        return false;
+    }
+
+    /**
+     * Resolve timestamp of the RELEASE escrow transaction if present.
+     */
+    protected function resolveEscrowReleasedAt(): ?Carbon
+    {
+        if ($this->relationLoaded('escrowTransactions')) {
+            $releaseTx = $this->escrowTransactions
+                ->first(static fn ($tx): bool => strtoupper((string) ($tx->transaction_type ?? '')) === 'RELEASE');
+
+            return $releaseTx?->created_at
+                ? Carbon::instance($releaseTx->created_at)->copy()->setTimezone(self::TRACKING_TIMEZONE)
+                : null;
+        }
+
+        if ($this->resource instanceof \App\Models\Order) {
+            $releaseTx = $this->resource->escrowTransactions()
+                ->whereRaw("UPPER(CAST(transaction_type AS TEXT)) = 'RELEASE'")
+                ->orderByDesc('id')
+                ->first();
+
+            return $releaseTx?->created_at
+                ? Carbon::instance($releaseTx->created_at)->copy()->setTimezone(self::TRACKING_TIMEZONE)
+                : null;
+        }
+
+        return null;
+    }
+
+    /**
      * Build detailed shipment tracking timeline (newest event first) in Asia/Ho_Chi_Minh timezone,
      * showing ONLY milestones from step 1 up to the current tracking_step.
      *
@@ -263,6 +339,7 @@ class OrderResource extends JsonResource
         string $paymentStatus,
         string $carrierName,
         int $effectiveTrackingStep,
+        bool $isEscrowReleased,
         Carbon $now
     ): array {
         $tz = self::TRACKING_TIMEZONE;
@@ -494,7 +571,7 @@ class OrderResource extends JsonResource
             $lastAt = $deliveredAt->copy();
         }
 
-        // 6. Completed & Escrow released stage
+        // 6. Buyer confirmed delivery (order completed)
         if ($isCompleted) {
             $completedAt = $this->completed_at
                 ? Carbon::instance($this->completed_at)->copy()->setTimezone($tz)
@@ -504,13 +581,30 @@ class OrderResource extends JsonResource
             }
 
             $events[] = $makeEvent(
-                'Hoàn thành đơn hàng & Giải ngân cho shop',
-                'izithrift Đảm Bảo đã chuyển tiền cho người bán.',
-                'Ví Escrow izithrift',
+                'Người mua đã xác nhận nhận hàng',
+                'Người mua đã xác nhận đã nhận được hàng thành công.',
+                'Hệ thống izithrift',
                 $completedAt,
                 true
             );
             $lastAt = $completedAt->copy();
+
+            // 6b. Escrow released to seller (ONLY shown once actually released)
+            if ($isEscrowReleased) {
+                $releasedAt = $this->resolveEscrowReleasedAt() ?? $completedAt->copy();
+                if ($releasedAt->lt($lastAt)) {
+                    $releasedAt = $lastAt->copy();
+                }
+
+                $events[] = $makeEvent(
+                    'Đã giải ngân cho shop',
+                    'izithrift Đảm Bảo đã giải ngân tiền hàng vào ví khả dụng của người bán.',
+                    'Ví Escrow izithrift',
+                    $releasedAt,
+                    true
+                );
+                $lastAt = $releasedAt->copy();
+            }
         }
 
         // 7. Cancelled / Refunded terminal stage

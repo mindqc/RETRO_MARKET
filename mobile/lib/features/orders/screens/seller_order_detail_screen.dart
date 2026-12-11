@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:go_router/go_router.dart';
+import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
+import '../../../core/widgets/role_identity_widgets.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
+import '../models/dispute_model.dart';
 import '../models/order_model.dart';
 import '../viewmodels/seller_order_view_model.dart';
 
@@ -142,7 +147,12 @@ class _SellerOrderDetailScreenState
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(sellerOrderViewModelProvider);
+    final int? currentUserId = ref.watch(
+      authViewModelProvider.select((auth) => auth.currentUser?.id),
+    );
     final order = vm.selectedOrder ?? widget.initialOrder;
+    final bool isViewingAsBuyer =
+        order != null && currentUserId != null && currentUserId == order.buyerId && currentUserId != order.sellerId;
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
@@ -161,12 +171,26 @@ class _SellerOrderDetailScreenState
                 child: CircularProgressIndicator(color: AppColors.ctaTerracotta),
               )
             : order != null
-                ? RefreshIndicator(
-                    color: AppColors.ctaTerracotta,
-                    onRefresh: () => ref
-                        .read(sellerOrderViewModelProvider)
-                        .loadOrderDetail(widget.orderId),
-                    child: _buildBody(order, vm),
+                ? Column(
+                    children: [
+                      RoleContextBanner(
+                        role: isViewingAsBuyer
+                            ? UserPerspectiveRole.buyer
+                            : UserPerspectiveRole.seller,
+                        counterpartyName: isViewingAsBuyer
+                            ? order.shopName
+                            : order.buyerName,
+                      ),
+                      Expanded(
+                        child: RefreshIndicator(
+                          color: AppColors.ctaTerracotta,
+                          onRefresh: () => ref
+                              .read(sellerOrderViewModelProvider)
+                              .loadOrderDetail(widget.orderId),
+                          child: _buildBody(order, vm),
+                        ),
+                      ),
+                    ],
                   )
                 : RetroErrorRetryView(
                     errorMessage: vm.actionErrorMessage ??
@@ -185,6 +209,10 @@ class _SellerOrderDetailScreenState
       children: [
         _buildStateSummaryCard(order),
         const SizedBox(height: DesignTokens.spaceMd),
+        if (order.hasDispute) ...[
+          _buildSellerDisputeCard(order),
+          const SizedBox(height: DesignTokens.spaceMd),
+        ],
         if (order.cancellationRequested)
           _buildCancellationDecisionCard(order, vm),
         _buildBuyerAddressCard(order),
@@ -375,6 +403,166 @@ class _SellerOrderDetailScreenState
             style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted),
           ),
           StatusPillBadge(status: status, isCompact: true),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSellerDisputeCard(OrderModel order) {
+    final DisputeModel? dispute = order.dispute;
+    final String statusCode = dispute?.status ?? order.disputeStatus;
+    final int? targetDisputeId = dispute?.id ?? order.activeDisputeId;
+    final bool needsSellerAction = dispute != null &&
+        (dispute.needsEvidenceFromRole(isBuyer: false, isSeller: true) ||
+            dispute.isReturnApproved ||
+            dispute.isReturning ||
+            dispute.isReturnDelivered ||
+            dispute.canSellerCounterDisputeAfterInstantRefund);
+
+    String actionHint = 'Nhấn để xem chi tiết khiếu nại và theo dõi tiến trình xử lý.';
+    if (dispute != null) {
+      if (dispute.needsEvidenceFromRole(isBuyer: false, isSeller: true)) {
+        actionHint =
+            'Admin đang yêu cầu Shop bổ sung chứng cứ giải trình. Vui lòng phản hồi ngay.';
+      } else if (dispute.isReturnApproved) {
+        actionHint =
+            'Admin đã duyệt trả hàng. Vui lòng chọn phương án xử lý (Nhận hàng hoàn / Đề xuất hoàn một phần / Hoàn 100%).';
+      } else if (dispute.isReturning || dispute.isReturnDelivered) {
+        actionHint =
+            'Người mua đã gửi hàng hoàn. Vui lòng kiểm tra và xác nhận tình trạng hàng hoàn.';
+      } else if (dispute.canSellerCounterDisputeAfterInstantRefund) {
+        actionHint =
+            'Đơn hàng đã hoàn tiền ngay cho người mua. Bạn có 2 ngày để khiếu nại quyết định nếu có video đóng gói.';
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(DesignTokens.spaceMd),
+      decoration: BoxDecoration(
+        color: needsSellerAction ? const Color(0xFFFFF8EE) : AppColors.surfaceCard,
+        borderRadius: DesignTokens.borderRadiusLg,
+        border: Border.all(
+          color: needsSellerAction
+              ? const Color(0xFFE68A00)
+              : AppColors.priceCrimsonBorder,
+          width: needsSellerAction ? 1.5 : 1.2,
+        ),
+        boxShadow: DesignTokens.cardElevation,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: needsSellerAction
+                      ? const Color(0xFFFFF3E0)
+                      : AppColors.priceCrimsonSoft,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: needsSellerAction
+                        ? const Color(0xFFFFCC80)
+                        : AppColors.priceCrimsonBorder,
+                  ),
+                ),
+                child: Icon(
+                  Icons.gavel_rounded,
+                  color: needsSellerAction
+                      ? const Color(0xFFC25E00)
+                      : AppColors.priceCrimson,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      needsSellerAction
+                          ? 'Hồ sơ khiếu nại cần Shop phản hồi'
+                          : 'Hồ sơ khiếu nại / Trả hàng',
+                      style: AppTypography.headingSmall.copyWith(
+                        fontSize: 14.5,
+                        color: needsSellerAction
+                            ? const Color(0xFFC25E00)
+                            : AppColors.priceCrimson,
+                      ),
+                    ),
+                    if (dispute != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Mã hồ sơ: ${dispute.disputeCode}',
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              StatusPillBadge(status: statusCode, isCompact: true),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: AppColors.borderSubtle),
+          const SizedBox(height: 10),
+          if (dispute != null) ...[
+            Text(
+              'Lý do: ${dispute.reasonCategoryLabel}',
+              style: AppTypography.labelStrong.copyWith(
+                fontSize: 13,
+                color: AppColors.textCharcoal,
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          Text(
+            actionHint,
+            style: AppTypography.bodySmall.copyWith(
+              color: AppColors.textCharcoal,
+              height: 1.45,
+            ),
+          ),
+          if (targetDisputeId != null && targetDisputeId > 0) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                key: const Key('btn_seller_open_dispute_detail'),
+                onPressed: () async {
+                  await context.push(
+                    AppRoutes.disputeDetailPath(targetDisputeId),
+                    extra: dispute,
+                  );
+                  if (!mounted) return;
+                  await ref
+                      .read(sellerOrderViewModelProvider)
+                      .loadOrderDetail(widget.orderId);
+                },
+                icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                label: Text(
+                  needsSellerAction
+                      ? 'Mở hồ sơ & Phản hồi ngay'
+                      : 'Xem chi tiết hồ sơ khiếu nại',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: needsSellerAction
+                      ? const Color(0xFFC25E00)
+                      : AppColors.pineDeep,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -694,6 +882,53 @@ class _SellerOrderDetailScreenState
               ),
             ],
           ),
+          if (order.isCompleted) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: order.isEscrowReleased
+                    ? AppColors.verifiedLeafBg
+                    : const Color(0xFFFFFBEB),
+                borderRadius: DesignTokens.borderRadiusMd,
+                border: Border.all(
+                  color: order.isEscrowReleased
+                      ? AppColors.verifiedLeaf.withValues(alpha: 0.3)
+                      : const Color(0xFFFDE68A),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    order.isEscrowReleased
+                        ? Icons.verified_rounded
+                        : Icons.hourglass_top_rounded,
+                    size: 16,
+                    color: order.isEscrowReleased
+                        ? AppColors.verifiedLeaf
+                        : const Color(0xFFD97706),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      order.isEscrowReleased
+                          ? (order.isCod
+                              ? 'COD • Đã cộng doanh số'
+                              : 'Đã giải ngân vào ví & cộng doanh số')
+                          : 'Đang tạm giữ • Chờ giải ngân',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: order.isEscrowReleased
+                            ? AppColors.verifiedLeaf
+                            : const Color(0xFFD97706),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

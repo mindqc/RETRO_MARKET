@@ -64,34 +64,33 @@
             </a>
         </div>
 
-        <form method="GET" action="{{ route('admin.auctions.index') }}" class="flex flex-col md:flex-row gap-3">
+        <form method="GET" action="{{ route('admin.auctions.index') }}" class="space-y-3">
             <input type="hidden" name="tab" value="{{ $tab }}">
-            <div class="flex-1 relative">
-                <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm theo mã phiên, tên sản phẩm, tên người bán..."
-                       class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                </svg>
+            <div class="flex flex-col md:flex-row gap-3">
+                <div class="flex-1 relative">
+                    <input type="text" name="search" value="{{ request('search') }}"
+                           placeholder="Tìm theo mã phiên, tên sản phẩm, tên người bán..."
+                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
+                </div>
+                <div class="w-full md:w-52">
+                    <select name="status" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả trạng thái</option>
+                        @foreach(\App\Enums\AuctionStatus::cases() as $st)
+                            <option value="{{ $st->value }}" {{ request('status') === $st->value ? 'selected' : '' }}>
+                                {{ $st->label() }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
             </div>
-            <div class="flex items-center gap-2">
-                <select name="status" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả trạng thái</option>
-                    @foreach(\App\Enums\AuctionStatus::cases() as $st)
-                        <option value="{{ $st->value }}" {{ request('status') === $st->value ? 'selected' : '' }}>
-                            {{ $st->label() }}
-                        </option>
-                    @endforeach
-                </select>
-                <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
-                    Lọc
-                </button>
-                @if(request()->hasAny(['search', 'status']))
-                    <a href="{{ route('admin.auctions.index', ['tab' => $tab]) }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
-                        Xóa lọc
-                    </a>
-                @endif
-            </div>
+
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.auctions.index', ['tab' => $tab]),
+                'activeFilterKeys' => ['search', 'status'],
+            ])
         </form>
     </div>
 

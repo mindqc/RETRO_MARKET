@@ -26,8 +26,19 @@ class Dispute extends Model
         'seller_response',
         'assigned_support_id',
         'status',
+        'evidence_requested_from',
+        'evidence_request_note',
         'admin_verdict',
         'partial_refund_to_buyer',
+        'seller_offer_amount',
+        'seller_offer_note',
+        'return_tracking_code',
+        'return_shipped_at',
+        'return_deadline_at',
+        'return_delivered_at',
+        'seller_dispute_deadline_at',
+        'seller_counter_reason',
+        'seller_counter_video_url',
         'resolution_note',
         'resolved_by_admin_id',
         'resolved_at',
@@ -38,8 +49,40 @@ class Dispute extends Model
         return [
             'status' => DisputeStatus::class,
             'partial_refund_to_buyer' => 'decimal:2',
+            'seller_offer_amount' => 'decimal:2',
+            'return_shipped_at' => 'datetime',
+            'return_deadline_at' => 'datetime',
+            'return_delivered_at' => 'datetime',
+            'seller_dispute_deadline_at' => 'datetime',
             'resolved_at' => 'datetime',
         ];
+    }
+
+    public function statusValue(): string
+    {
+        return $this->status instanceof DisputeStatus
+            ? $this->status->value
+            : strtoupper((string) $this->status);
+    }
+
+    public function statusLabel(): string
+    {
+        return DisputeStatus::labelFor($this->statusValue());
+    }
+
+    public function isTerminal(): bool
+    {
+        return in_array($this->statusValue(), DisputeStatus::terminalValues(), true);
+    }
+
+    public function isInitialReview(): bool
+    {
+        return in_array($this->statusValue(), DisputeStatus::initialReviewValues(), true);
+    }
+
+    public function isSellerDisputing(): bool
+    {
+        return $this->statusValue() === DisputeStatus::SELLER_DISPUTING->value;
     }
 
     public function order(): BelongsTo

@@ -51,7 +51,7 @@
                 </svg>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                 <div>
                     <label class="block text-xs font-medium text-[#64748B] mb-1">Trạng thái đơn</label>
                     <select name="order_status" class="w-full py-2 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
@@ -99,18 +99,12 @@
                         @endforeach
                     </select>
                 </div>
-
-                <div class="flex items-end gap-2">
-                    <button type="submit" class="flex-1 py-2 px-4 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
-                        Lọc
-                    </button>
-                    @if(request()->hasAny(['search', 'order_status', 'payment_status', 'escrow_status', 'dispute_status', 'order_source']))
-                        <a href="{{ route('admin.orders.index') }}" class="py-2 px-3 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
-                            Xóa lọc
-                        </a>
-                    @endif
-                </div>
             </div>
+
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.orders.index'),
+                'activeFilterKeys' => ['search', 'order_status', 'payment_status', 'escrow_status', 'dispute_status', 'order_source'],
+            ])
         </form>
     </div>
 

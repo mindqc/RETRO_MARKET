@@ -61,6 +61,7 @@ class BuyerOrderController extends Controller
                 'buyer.profile',
                 'payments',
                 'shipment',
+                'escrowTransactions',
                 'dispute.evidences',
                 'review',
             ])
@@ -191,6 +192,7 @@ class BuyerOrderController extends Controller
             'buyer.profile',
             'payments',
             'shipment',
+            'escrowTransactions',
             'dispute.evidences',
             'review',
         ])->findOrFail($id);
@@ -303,9 +305,9 @@ class BuyerOrderController extends Controller
         $isCod = strtoupper((string) ($completedOrder->payment_method ?? 'VIETQR')) === 'COD';
         $message = $isCod
             ? 'Xác nhận nhận hàng thành công. Đơn hàng COD đã hoàn tất và doanh số đã được ghi nhận cho người bán.'
-            : 'Xác nhận nhận hàng thành công. Tiền hàng đã được giải ngân vào số dư khả dụng của người bán.';
+            : 'Xác nhận nhận hàng thành công. Đơn hàng đã chuyển sang trạng thái Hoàn thành.';
 
-        $completedOrder->loadMissing(['items.product.primaryImage', 'items.product.images', 'dispute']);
+        $completedOrder->loadMissing(['items.product.primaryImage', 'items.product.images', 'escrowTransactions', 'dispute']);
 
         return ApiResponse::success(
             new OrderResource($completedOrder),

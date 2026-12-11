@@ -9,6 +9,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
+import '../../../core/widgets/role_identity_widgets.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../cart/viewmodels/cart_view_model.dart';
 import '../models/notification_item_model.dart';
@@ -49,12 +50,28 @@ class _NotificationCenterScreenState
   }
 
   _NotificationVisualStyle _resolveVisualStyle(NotificationItemModel item) {
+    if (item.isRejectedOrNegative) {
+      return _NotificationVisualStyle(
+        icon: Icons.cancel_outlined,
+        accentColor: const Color(0xFFDC2626),
+        backgroundColor: const Color(0xFFFEE2E2),
+        categoryLabel: item.displayCategoryLabel,
+      );
+    }
     if (item.isAuctionType) {
       return const _NotificationVisualStyle(
         icon: Icons.gavel_rounded,
         accentColor: AppColors.priceCrimson,
         backgroundColor: AppColors.priceCrimsonSoft,
         categoryLabel: 'Đấu giá',
+      );
+    }
+    if (item.isDisputeNotification) {
+      return const _NotificationVisualStyle(
+        icon: Icons.assignment_return_outlined,
+        accentColor: Color(0xFFC25E00),
+        backgroundColor: Color(0xFFFFF3E0),
+        categoryLabel: 'Khiếu nại / Trả hàng',
       );
     }
     if (item.isReviewType) {
@@ -149,6 +166,11 @@ class _NotificationCenterScreenState
     NotificationItemModel item,
     NotificationViewModel notifVm,
   ) {
+    if (item.isDisputeNotification) {
+      notifVm.handleNotificationTap(context, item);
+      return;
+    }
+
     if (item.isSellerOrderNotification) {
       notifVm.handleNotificationTap(context, item);
       return;
@@ -344,13 +366,25 @@ class _NotificationCenterScreenState
   ) {
     final style = _resolveVisualStyle(item);
     final isAuctionWon = _isAuctionWonNotification(item);
-
+    final isNegative = item.isRejectedOrNegative;
     final isRead = item.isRead;
+    final roleKey = item.perspectiveRoleKey;
+
+    final Color cardBgColor = isRead
+        ? AppColors.surfaceCard.withValues(alpha: 0.72)
+        : (isNegative
+            ? const Color(0xFFFEF2F2)
+            : style.backgroundColor.withValues(alpha: 0.48));
+    final Color cardBorderColor = isRead
+        ? (isNegative
+            ? const Color(0xFFFCA5A5).withValues(alpha: 0.65)
+            : AppColors.borderWarm.withValues(alpha: 0.75))
+        : (isNegative
+            ? const Color(0xFFFCA5A5)
+            : style.accentColor.withValues(alpha: 0.48));
 
     return Material(
-      color: isRead
-          ? AppColors.surfaceCard.withValues(alpha: 0.72)
-          : style.backgroundColor.withValues(alpha: 0.48),
+      color: cardBgColor,
       borderRadius: DesignTokens.borderRadiusLg,
       child: InkWell(
         key: Key('notification_tile_${item.id}'),
@@ -362,9 +396,7 @@ class _NotificationCenterScreenState
           decoration: BoxDecoration(
             borderRadius: DesignTokens.borderRadiusLg,
             border: Border.all(
-              color: isRead
-                  ? AppColors.borderWarm.withValues(alpha: 0.75)
-                  : style.accentColor.withValues(alpha: 0.48),
+              color: cardBorderColor,
               width: isRead ? 1 : 1.35,
             ),
             boxShadow: isRead ? null : DesignTokens.cardElevation,
@@ -377,20 +409,26 @@ class _NotificationCenterScreenState
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: isRead
-                      ? style.backgroundColor.withValues(alpha: 0.55)
-                      : style.backgroundColor,
+                  color: isNegative
+                      ? const Color(0xFFFEE2E2)
+                      : (isRead
+                          ? style.backgroundColor.withValues(alpha: 0.55)
+                          : style.backgroundColor),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: style.accentColor
-                        .withValues(alpha: isRead ? 0.16 : 0.32),
+                    color: isNegative
+                        ? const Color(0xFFFCA5A5)
+                        : style.accentColor
+                            .withValues(alpha: isRead ? 0.16 : 0.32),
                   ),
                 ),
                 child: Icon(
                   style.icon,
-                  color: isRead
-                      ? style.accentColor.withValues(alpha: 0.58)
-                      : style.accentColor,
+                  color: isNegative
+                      ? const Color(0xFFDC2626)
+                      : (isRead
+                          ? style.accentColor.withValues(alpha: 0.58)
+                          : style.accentColor),
                   size: 21,
                 ),
               ),
@@ -402,54 +440,93 @@ class _NotificationCenterScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isRead
-                                ? style.backgroundColor.withValues(alpha: 0.5)
-                                : style.backgroundColor,
-                            borderRadius: DesignTokens.borderRadiusFull,
-                            border: Border.all(
-                              color: style.accentColor
-                                  .withValues(alpha: isRead ? 0.15 : 0.28),
-                            ),
-                          ),
-                          child: Text(
-                            style.categoryLabel,
-                            style: AppTypography.caption.copyWith(
-                              fontSize: 10,
-                              fontWeight:
-                                  isRead ? FontWeight.w600 : FontWeight.w800,
-                              color: isRead
-                                  ? style.accentColor.withValues(alpha: 0.65)
-                                  : style.accentColor,
-                            ),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 5,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isNegative
+                                      ? const Color(0xFFFEE2E2)
+                                      : (isRead
+                                          ? style.backgroundColor
+                                              .withValues(alpha: 0.5)
+                                          : style.backgroundColor),
+                                  borderRadius: DesignTokens.borderRadiusFull,
+                                  border: Border.all(
+                                    color: isNegative
+                                        ? const Color(0xFFFCA5A5)
+                                        : style.accentColor.withValues(
+                                            alpha: isRead ? 0.15 : 0.28,
+                                          ),
+                                  ),
+                                ),
+                                child: Text(
+                                  style.categoryLabel,
+                                  style: AppTypography.caption.copyWith(
+                                    fontSize: 10,
+                                    fontWeight: isRead
+                                        ? FontWeight.w600
+                                        : FontWeight.w800,
+                                    color: isNegative
+                                        ? const Color(0xFFDC2626)
+                                        : (isRead
+                                            ? style.accentColor
+                                                .withValues(alpha: 0.65)
+                                            : style.accentColor),
+                                  ),
+                                ),
+                              ),
+                              if (roleKey == 'SELLER')
+                                RoleBadgePill.seller(
+                                  label: 'Bán hàng',
+                                  showIcon: true,
+                                  isMuted: isRead,
+                                )
+                              else if (roleKey == 'BUYER')
+                                RoleBadgePill.buyer(
+                                  label: 'Mua hàng',
+                                  showIcon: true,
+                                  isMuted: isRead,
+                                ),
+                            ],
                           ),
                         ),
-                        const Spacer(),
-                        Text(
-                          item.formattedTime,
-                          style: AppTypography.caption.copyWith(
-                            color: AppColors.textMuted
-                                .withValues(alpha: isRead ? 0.72 : 1.0),
-                            fontSize: 11,
-                          ),
-                        ),
-                        if (!isRead) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: style.accentColor,
-                              shape: BoxShape.circle,
+                        const SizedBox(width: 6),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              item.formattedTime,
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textMuted
+                                    .withValues(alpha: isRead ? 0.72 : 1.0),
+                                fontSize: 11,
+                              ),
                             ),
-                          ),
-                        ],
+                            if (!isRead) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: isNegative
+                                      ? const Color(0xFFDC2626)
+                                      : style.accentColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -459,10 +536,14 @@ class _NotificationCenterScreenState
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.labelStrong.copyWith(
                         fontSize: 14,
-                        fontWeight: isRead ? FontWeight.w500 : FontWeight.w800,
-                        color: isRead
-                            ? AppColors.textMuted
-                            : AppColors.textCharcoal,
+                        fontWeight: isRead ? FontWeight.w600 : FontWeight.w800,
+                        color: isNegative
+                            ? (isRead
+                                ? const Color(0xFF991B1B).withValues(alpha: 0.78)
+                                : const Color(0xFF991B1B))
+                            : (isRead
+                                ? AppColors.textMuted
+                                : AppColors.textCharcoal),
                       ),
                     ),
                     const SizedBox(height: 4),

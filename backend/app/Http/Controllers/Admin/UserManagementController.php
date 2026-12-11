@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\OrderStatus;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Dispute;
@@ -21,6 +22,8 @@ use Illuminate\View\View;
 
 class UserManagementController extends Controller
 {
+    use HandlesTimeFilter;
+
     public function __construct(
         protected UserGovernanceService $userGovernanceService,
         protected AuditLogService $auditLogService
@@ -56,6 +59,9 @@ class UserManagementController extends Controller
             $query->where('status', '!=', UserStatus::ACTIVE);
         }
 
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
         // Summary Stats (App users only, excluding internal staff)
         $stats = [
             'total' => $appUsersQuery()->count(),
@@ -66,10 +72,10 @@ class UserManagementController extends Controller
             })->count(),
         ];
 
-        // Keep ACTIVE accounts on top, push locked/banned accounts to the bottom
+        $sortDirection = $this->resolveSortDirection($request);
         $users = $query
-            ->orderByRaw("CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END ASC")
-            ->orderByDesc('id')
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
             ->paginate(15)
             ->withQueryString();
 
@@ -129,6 +135,9 @@ class UserManagementController extends Controller
             $query->where('status', $statusMap[$statusFilter]);
         }
 
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
         $stats = [
             'total' => User::whereIn('role', $staffRoles)->count(),
             'admins' => User::where('role', UserRole::ADMIN)->count(),
@@ -137,9 +146,10 @@ class UserManagementController extends Controller
             'suspended' => User::whereIn('role', $staffRoles)->where('status', UserStatus::SUSPENDED)->count(),
         ];
 
+        $sortDirection = $this->resolveSortDirection($request);
         $staffMembers = $query
-            ->orderByRaw("CASE WHEN role = 'admin' THEN 1 ELSE 2 END")
-            ->orderBy('id')
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
             ->paginate(15)
             ->withQueryString();
 

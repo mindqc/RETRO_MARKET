@@ -97,52 +97,45 @@
             </a>
         </div>
 
-        <form method="GET" action="{{ route('admin.escrow.index') }}" class="flex flex-col md:flex-row gap-3">
+        <form method="GET" action="{{ route('admin.escrow.index') }}" class="space-y-3">
             <input type="hidden" name="tab" value="{{ $tab }}">
-            <div class="flex-1 relative">
-                <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="{{ $tab === 'wallet' ? 'Tìm theo mã giao dịch ví, mã đơn hàng, tên người bán...' : 'Tìm theo mã giao dịch, mã đơn hàng, tên người mua hoặc người bán...' }}"
-                       class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                </svg>
+            <div class="flex flex-col md:flex-row gap-3">
+                <div class="flex-1 relative">
+                    <input type="text" name="search" value="{{ request('search') }}"
+                           placeholder="{{ $tab === 'wallet' ? 'Tìm theo mã giao dịch ví, mã đơn hàng, tên người bán...' : 'Tìm theo mã giao dịch, mã đơn hàng, tên người mua hoặc người bán...' }}"
+                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
+                </div>
+
+                @if($tab === 'escrow')
+                    <div class="w-full md:w-52">
+                        <select name="transaction_type" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả nghiệp vụ</option>
+                            <option value="HOLD" {{ request('transaction_type') === 'HOLD' ? 'selected' : '' }}>Tạm giữ tiền</option>
+                            <option value="RELEASE" {{ request('transaction_type') === 'RELEASE' ? 'selected' : '' }}>Giải ngân người bán</option>
+                            <option value="FULL_REFUND" {{ request('transaction_type') === 'FULL_REFUND' ? 'selected' : '' }}>Hoàn tiền toàn bộ</option>
+                            <option value="PARTIAL_REFUND" {{ request('transaction_type') === 'PARTIAL_REFUND' ? 'selected' : '' }}>Hoàn một phần</option>
+                        </select>
+                    </div>
+                @else
+                    <div class="w-full md:w-52">
+                        <select name="entry_type" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả biến động</option>
+                            <option value="CREDIT" {{ request('entry_type') === 'CREDIT' ? 'selected' : '' }}>Cộng tiền</option>
+                            <option value="DEBIT" {{ request('entry_type') === 'DEBIT' ? 'selected' : '' }}>Trừ tiền</option>
+                        </select>
+                    </div>
+                @endif
             </div>
 
-            @if($tab === 'escrow')
-                <div class="flex items-center gap-2">
-                    <select name="transaction_type" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả nghiệp vụ</option>
-                        <option value="HOLD" {{ request('transaction_type') === 'HOLD' ? 'selected' : '' }}>Tạm giữ tiền</option>
-                        <option value="RELEASE" {{ request('transaction_type') === 'RELEASE' ? 'selected' : '' }}>Giải ngân người bán</option>
-                        <option value="FULL_REFUND" {{ request('transaction_type') === 'FULL_REFUND' ? 'selected' : '' }}>Hoàn tiền toàn bộ</option>
-                        <option value="PARTIAL_REFUND" {{ request('transaction_type') === 'PARTIAL_REFUND' ? 'selected' : '' }}>Hoàn một phần</option>
-                    </select>
-                    <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
-                        Lọc
-                    </button>
-                    @if(request()->hasAny(['search', 'transaction_type']))
-                        <a href="{{ route('admin.escrow.index', ['tab' => 'escrow']) }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
-                            Xóa lọc
-                        </a>
-                    @endif
-                </div>
-            @else
-                <div class="flex items-center gap-2">
-                    <select name="entry_type" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả biến động</option>
-                        <option value="CREDIT" {{ request('entry_type') === 'CREDIT' ? 'selected' : '' }}>Cộng tiền</option>
-                        <option value="DEBIT" {{ request('entry_type') === 'DEBIT' ? 'selected' : '' }}>Trừ tiền</option>
-                    </select>
-                    <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
-                        Lọc
-                    </button>
-                    @if(request()->hasAny(['search', 'entry_type']))
-                        <a href="{{ route('admin.escrow.index', ['tab' => 'wallet']) }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
-                            Xóa lọc
-                        </a>
-                    @endif
-                </div>
-            @endif
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.escrow.index', ['tab' => $tab]),
+                'activeFilterKeys' => $tab === 'wallet'
+                    ? ['search', 'entry_type']
+                    : ['search', 'transaction_type'],
+            ])
         </form>
     </div>
 
@@ -227,7 +220,7 @@
             border-color: #FED7AA;
         }
         .escrow-timeline-wrap {
-            padding: 16px 24px 18px 56px;
+            padding: 16px 24px 18px 24px;
             background-color: #F8FAFC;
         }
         .escrow-timeline-list {
@@ -274,8 +267,7 @@
                 <table class="w-full min-w-[1160px] text-left border-collapse text-sm">
                     <thead>
                         <tr class="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs font-semibold text-[#64748B]">
-                            <th class="py-3.5 pl-4 pr-2 w-11 text-center"></th>
-                            <th class="py-3.5 px-4">Đơn hàng</th>
+                            <th class="py-3.5 pl-5 pr-4">Đơn hàng</th>
                             <th class="py-3.5 px-4">Người mua / Người bán</th>
                             <th class="py-3.5 px-4 text-center whitespace-nowrap">Trạng thái</th>
                             <th class="py-3.5 px-4 text-right whitespace-nowrap">Tổng giao dịch</th>
@@ -284,6 +276,7 @@
                             <th class="py-3.5 px-4 text-right whitespace-nowrap">Hoàn tiền mua</th>
                             <th class="py-3.5 px-4 text-right whitespace-nowrap">Phí sàn</th>
                             <th class="py-3.5 px-4 whitespace-nowrap">Cập nhật lúc</th>
+                            <th class="py-3.5 pl-2 pr-5 text-right whitespace-nowrap">Thao tác</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-[#E2E8F0]">
@@ -312,20 +305,7 @@
                                 $eventsCount = count($timelineEvents);
                             @endphp
                             <tr class="escrow-order-row" data-escrow-order-id="{{ $order->id }}" onclick="toggleEscrowDetail({{ $order->id }}, event)">
-                                <td class="py-4 pl-4 pr-2 text-center">
-                                    <button
-                                        type="button"
-                                        class="escrow-expand-btn"
-                                        id="escrow-toggle-btn-{{ $order->id }}"
-                                        aria-expanded="false"
-                                        aria-controls="escrow-detail-{{ $order->id }}"
-                                        title="Xem lịch sử dòng tiền"
-                                        onclick="toggleEscrowDetail({{ $order->id }}, event, true)"
-                                    >
-                                        <span class="escrow-expand-icon">&#9662;</span>
-                                    </button>
-                                </td>
-                                <td class="py-4 px-4 text-xs whitespace-nowrap">
+                                <td class="py-4 pl-5 pr-4 text-xs whitespace-nowrap">
                                     <a href="{{ route('admin.orders.show', $order->id) }}"
                                        onclick="event.stopPropagation()"
                                        class="font-mono font-bold text-[#148F68] hover:underline">
@@ -368,6 +348,44 @@
                                 </td>
                                 <td class="py-4 px-4 text-xs font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                                     {{ $updatedAt ? \Illuminate\Support\Carbon::parse($updatedAt)->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i') : '—' }}
+                                </td>
+                                <td class="py-4 pl-2 pr-5 text-right whitespace-nowrap">
+                                    @php
+                                        $canApproveRelease = !empty($summary['can_manual_release'])
+                                            && auth()->user()
+                                            && (auth()->user()->isAdmin() || auth()->user()->isModerator());
+                                    @endphp
+                                    <div class="inline-flex items-center justify-end gap-2">
+                                        @if($canApproveRelease)
+                                            <form
+                                                method="POST"
+                                                action="{{ route('admin.escrow.release', $order->id) }}"
+                                                onclick="event.stopPropagation()"
+                                                onsubmit="return confirm('Xác nhận duyệt giải ngân tiền hàng đơn #{{ $order->order_code }} vào số dư khả dụng của người bán?');"
+                                                class="inline-block"
+                                            >
+                                                @csrf
+                                                <button
+                                                    type="submit"
+                                                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#148F68] hover:bg-[#0F7655] text-white text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                                                    title="Duyệt giải ngân tiền hàng cho người bán"
+                                                >
+                                                    Duyệt giải ngân
+                                                </button>
+                                            </form>
+                                        @endif
+                                        <button
+                                            type="button"
+                                            class="escrow-expand-btn"
+                                            id="escrow-toggle-btn-{{ $order->id }}"
+                                            aria-expanded="false"
+                                            aria-controls="escrow-detail-{{ $order->id }}"
+                                            title="Xem lịch sử dòng tiền"
+                                            onclick="toggleEscrowDetail({{ $order->id }}, event, true)"
+                                        >
+                                            <span class="escrow-expand-icon">&#9662;</span>
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
 

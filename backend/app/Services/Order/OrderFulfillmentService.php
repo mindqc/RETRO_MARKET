@@ -28,7 +28,7 @@ class OrderFulfillmentService
     public function listSellerOrders(User $seller, array $filters = [], int $perPage = 12): LengthAwarePaginator
     {
         $query = Order::where('seller_id', $seller->id)
-            ->with(['items.product.primaryImage', 'items.product.images', 'buyer.profile', 'shipment', 'dispute']);
+            ->with(['items.product.primaryImage', 'items.product.images', 'buyer.profile', 'shipment', 'escrowTransactions', 'dispute']);
 
         if (! empty($filters['status']) && is_string($filters['status'])) {
             $rawStatus = strtoupper(trim($filters['status']));

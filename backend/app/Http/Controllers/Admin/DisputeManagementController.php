@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\DisputeStatus;
 use App\Enums\EscrowStatus;
 use App\Exceptions\RolePermissionDeniedException;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Dispute;
@@ -21,6 +22,8 @@ use Illuminate\View\View;
 
 class DisputeManagementController extends Controller
 {
+    use HandlesTimeFilter;
+
     public function __construct(
         protected DisputeService $disputeService,
         protected AuditLogService $auditLogService
@@ -158,16 +161,44 @@ class DisputeManagementController extends Controller
             });
         }
 
-        // Status Filter (supports PENDING, REFUNDED, REJECTED as well as raw OPEN, NEED_MORE_INFO, RESOLVED)
+        // Status Filter (supports group aliases PENDING, IN_RETURN, REFUNDED, REJECTED and all raw DisputeStatus values)
         if ($status = strtoupper(trim((string) $request->input('status', '')))) {
             if ($status === 'PENDING') {
-                $query->whereIn('status', [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value]);
+                $query->whereIn('status', [
+                    DisputeStatus::OPEN->value,
+                    DisputeStatus::UNDER_REVIEW->value,
+                    DisputeStatus::NEED_MORE_INFO->value,
+                    DisputeStatus::NEED_MORE_EVIDENCE->value,
+                    DisputeStatus::SELLER_DISPUTING->value,
+                ]);
+            } elseif ($status === 'IN_RETURN') {
+                $query->whereIn('status', [
+                    DisputeStatus::RETURN_APPROVED->value,
+                    DisputeStatus::PARTIAL_OFFERED->value,
+                    DisputeStatus::WAITING_FOR_RETURN->value,
+                    DisputeStatus::RETURNING->value,
+                    DisputeStatus::RETURN_DELIVERED->value,
+                ]);
             } elseif ($status === 'REFUNDED') {
-                $query->where('status', DisputeStatus::RESOLVED->value)
-                    ->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND']);
+                $query->where(function ($sub) {
+                    $sub->whereIn('status', [
+                        DisputeStatus::REFUNDED->value,
+                        DisputeStatus::INSTANT_REFUNDED->value,
+                    ])->orWhere(function ($legacy) {
+                        $legacy->where('status', DisputeStatus::RESOLVED->value)
+                            ->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND']);
+                    });
+                });
             } elseif ($status === 'REJECTED') {
-                $query->where('status', DisputeStatus::RESOLVED->value)
-                    ->where('admin_verdict', 'RELEASE_TO_SELLER');
+                $query->where(function ($sub) {
+                    $sub->whereIn('status', [
+                        DisputeStatus::REJECTED->value,
+                        DisputeStatus::CANCELLED->value,
+                    ])->orWhere(function ($legacy) {
+                        $legacy->where('status', DisputeStatus::RESOLVED->value)
+                            ->where('admin_verdict', 'RELEASE_TO_SELLER');
+                    });
+                });
             } else {
                 $query->where('status', $status);
             }
@@ -192,9 +223,13 @@ class DisputeManagementController extends Controller
             }
         }
 
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
         // Summary Statistics
+        $activeDisputeValues = DisputeStatus::activeValues();
         if ($canViewAll) {
-            $frozenAmount = (float) Order::where('dispute_status', '!=', DisputeStatus::NONE)
+            $frozenAmount = (float) Order::whereIn('dispute_status', $activeDisputeValues)
                 ->where('escrow_status', EscrowStatus::HELD)
                 ->sum('item_subtotal');
         } else {
@@ -208,36 +243,93 @@ class DisputeManagementController extends Controller
             $frozenAmount = empty($scopedOrderIds)
                 ? 0.0
                 : (float) Order::whereIn('id', $scopedOrderIds)
-                    ->where('dispute_status', '!=', DisputeStatus::NONE)
+                    ->whereIn('dispute_status', $activeDisputeValues)
                     ->where('escrow_status', EscrowStatus::HELD)
                     ->sum('item_subtotal');
         }
 
         $stats = [
             'total' => $baseQuery()->count(),
-            'pending' => $baseQuery()->whereIn('status', [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value])->count(),
+            'pending' => $baseQuery()->whereIn('status', [
+                DisputeStatus::OPEN->value,
+                DisputeStatus::UNDER_REVIEW->value,
+                DisputeStatus::NEED_MORE_INFO->value,
+                DisputeStatus::NEED_MORE_EVIDENCE->value,
+                DisputeStatus::SELLER_DISPUTING->value,
+            ])->count(),
             'open' => $baseQuery()->where('status', DisputeStatus::OPEN)->count(),
-            'need_more_info' => $baseQuery()->where('status', DisputeStatus::NEED_MORE_INFO)->count(),
-            'refunded' => $baseQuery()->where('status', DisputeStatus::RESOLVED->value)->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND'])->count(),
-            'rejected' => $baseQuery()->where('status', DisputeStatus::RESOLVED->value)->where('admin_verdict', 'RELEASE_TO_SELLER')->count(),
-            'resolved' => $baseQuery()->where('status', DisputeStatus::RESOLVED)->count(),
+            'need_more_info' => $baseQuery()->whereIn('status', [
+                DisputeStatus::NEED_MORE_INFO->value,
+                DisputeStatus::NEED_MORE_EVIDENCE->value,
+            ])->count(),
+            'seller_disputing' => $baseQuery()->where('status', DisputeStatus::SELLER_DISPUTING)->count(),
+            'in_return' => $baseQuery()->whereIn('status', [
+                DisputeStatus::RETURN_APPROVED->value,
+                DisputeStatus::PARTIAL_OFFERED->value,
+                DisputeStatus::WAITING_FOR_RETURN->value,
+                DisputeStatus::RETURNING->value,
+                DisputeStatus::RETURN_DELIVERED->value,
+            ])->count(),
+            'refunded' => $baseQuery()->where(function ($sub) {
+                $sub->whereIn('status', [
+                    DisputeStatus::REFUNDED->value,
+                    DisputeStatus::INSTANT_REFUNDED->value,
+                ])->orWhere(function ($legacy) {
+                    $legacy->where('status', DisputeStatus::RESOLVED->value)
+                        ->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND']);
+                });
+            })->count(),
+            'rejected' => $baseQuery()->where(function ($sub) {
+                $sub->whereIn('status', [
+                    DisputeStatus::REJECTED->value,
+                    DisputeStatus::CANCELLED->value,
+                ])->orWhere(function ($legacy) {
+                    $legacy->where('status', DisputeStatus::RESOLVED->value)
+                        ->where('admin_verdict', 'RELEASE_TO_SELLER');
+                });
+            })->count(),
+            'resolved' => $baseQuery()->whereIn('status', DisputeStatus::terminalValues())->count(),
             'frozen_amount' => $frozenAmount,
         ];
+
+        $sortDirection = $this->resolveSortDirection($request);
 
         $disputes = $query
             ->orderByRaw(
                 "CASE
-                    WHEN UPPER(CAST(status AS TEXT)) IN ('OPEN', 'NEED_MORE_INFO', 'PENDING', 'UNDER_REVIEW') THEN 0
-                    ELSE 1
+                    WHEN UPPER(CAST(status AS TEXT)) IN ('OPEN', 'UNDER_REVIEW', 'NEED_MORE_INFO', 'NEED_MORE_EVIDENCE', 'SELLER_DISPUTING', 'PENDING') THEN 0
+                    WHEN UPPER(CAST(status AS TEXT)) IN ('RETURN_APPROVED', 'PARTIAL_OFFERED', 'WAITING_FOR_RETURN', 'RETURNING', 'RETURN_DELIVERED', 'INSTANT_REFUNDED') THEN 1
+                    ELSE 2
                 END ASC"
             )
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
             ->paginate(15)
             ->withQueryString();
         $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
 
         return view('admin.disputes.index', compact('disputes', 'stats', 'isAdmin', 'canViewAll', 'staffMembers'));
+    }
+
+    /**
+     * Normalize a media path or external URL while blocking unsafe schemes (javascript:, data:, etc.).
+     */
+    protected function normalizeSafeMediaUrl(?string $rawUrl): string
+    {
+        $url = trim((string) ($rawUrl ?? ''));
+        if ($url === '') {
+            return '';
+        }
+
+        if (preg_match('#^(javascript|data|vbscript):#i', $url)) {
+            return '';
+        }
+
+        if (preg_match('#^(https?://|/)#i', $url)) {
+            return $url;
+        }
+
+        return '/storage/' . ltrim($url, '/');
     }
 
     /**
@@ -315,18 +407,35 @@ class DisputeManagementController extends Controller
         $staffMembers = $isAdmin ? $this->loadAssignableStaffMembers() : collect();
 
         // Resolve primary unboxing video URL (normalized to public /storage/... path)
-        $unboxingVideoUrl = trim((string) ($dispute->video_url ?? ''));
+        $unboxingVideoUrl = $this->normalizeSafeMediaUrl($dispute->video_url);
         if ($unboxingVideoUrl === '') {
             foreach ($dispute->evidences as $ev) {
                 $candidate = trim((string) ($ev->file_url ?? ''));
-                if ($candidate !== '' && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $candidate)) {
-                    $unboxingVideoUrl = $candidate;
+                if (
+                    $candidate !== ''
+                    && strtoupper((string) ($ev->uploader_role ?? '')) === 'BUYER'
+                    && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $candidate)
+                ) {
+                    $unboxingVideoUrl = $this->normalizeSafeMediaUrl($candidate);
                     break;
                 }
             }
         }
-        if ($unboxingVideoUrl !== '' && ! preg_match('#^(https?://|/)#i', $unboxingVideoUrl)) {
-            $unboxingVideoUrl = '/storage/' . ltrim($unboxingVideoUrl, '/');
+
+        // Resolve Seller counter-dispute video URL (packing / return unboxing video)
+        $sellerCounterVideoUrl = $this->normalizeSafeMediaUrl($dispute->seller_counter_video_url);
+        if ($sellerCounterVideoUrl === '') {
+            foreach ($dispute->evidences as $ev) {
+                $candidate = trim((string) ($ev->file_url ?? ''));
+                if (
+                    $candidate !== ''
+                    && in_array((string) $ev->evidence_type, ['SELLER_RETURN_COUNTER', 'SELLER_COUNTER_PROOF'], true)
+                    && preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', $candidate)
+                ) {
+                    $sellerCounterVideoUrl = $this->normalizeSafeMediaUrl($candidate);
+                    break;
+                }
+            }
         }
 
         return view('admin.disputes.show', compact(
@@ -336,7 +445,8 @@ class DisputeManagementController extends Controller
             'staffMembers',
             'isAdmin',
             'canResolve',
-            'unboxingVideoUrl'
+            'unboxingVideoUrl',
+            'sellerCounterVideoUrl'
         ));
     }
 
@@ -408,7 +518,7 @@ class DisputeManagementController extends Controller
     }
 
     /**
-     * Support & Admin request additional evidence (STAFF_REQUEST_NOTE -> NEED_MORE_INFO).
+     * Support & Admin request additional evidence from BUYER, SELLER, or BOTH -> NEED_MORE_EVIDENCE + real Notification(s).
      */
     public function requestInfo(Request $request, int $id): RedirectResponse
     {
@@ -419,29 +529,30 @@ class DisputeManagementController extends Controller
         $this->ensureStaffCanAccessDispute($actor, $dispute);
 
         $validated = $request->validate([
+            'evidence_requested_from' => 'required|string|in:BUYER,SELLER,BOTH',
             'message_note' => 'required|string|min:5|max:1000',
         ], [
+            'evidence_requested_from.required' => 'Vui lòng chọn đối tượng cần bổ sung chứng cứ.',
+            'evidence_requested_from.in' => 'Đối tượng yêu cầu bổ sung chứng cứ không hợp lệ.',
             'message_note.required' => 'Vui lòng nhập nội dung yêu cầu bổ sung bằng chứng.',
             'message_note.min' => 'Nội dung yêu cầu phải có ít nhất 5 ký tự.',
         ]);
 
-        $previousStatus = $dispute->status instanceof \BackedEnum
-            ? (string) $dispute->status->value
-            : (string) $dispute->status;
+        $previousStatus = $dispute->statusValue();
+        $requestedFrom = strtoupper(trim($validated['evidence_requested_from']));
         $messageNote = trim($validated['message_note']);
         $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
         try {
-            $this->disputeService->submitEvidenceOrResponse(
+            $this->disputeService->requestMoreEvidence(
                 $actor,
                 $dispute,
-                ['message_note' => $messageNote]
+                $requestedFrom,
+                $messageNote
             );
 
             $dispute->refresh();
-            $newStatus = $dispute->status instanceof \BackedEnum
-                ? (string) $dispute->status->value
-                : (string) $dispute->status;
+            $newStatus = $dispute->statusValue();
 
             $auditLogged = AuditLog::query()
                 ->where('id', '>', $latestAuditLogIdBefore)
@@ -452,24 +563,31 @@ class DisputeManagementController extends Controller
             if (! $auditLogged) {
                 $this->auditLogService->record(
                     actor: $actor,
-                    action: 'DISPUTE_REQUEST_MORE_INFO',
+                    action: 'DISPUTE_REQUEST_MORE_EVIDENCE',
                     targetType: 'disputes',
                     targetId: $dispute->id,
-                    reason: "Yêu cầu bổ sung bằng chứng khiếu nại {$dispute->dispute_code}: {$messageNote}",
+                    reason: "Yêu cầu bổ sung chứng cứ ({$requestedFrom}) cho khiếu nại {$dispute->dispute_code}: {$messageNote}",
                     oldValues: [
                         'status' => $previousStatus,
                     ],
                     newValues: [
                         'status' => $newStatus,
                         'dispute_code' => $dispute->dispute_code,
+                        'evidence_requested_from' => $requestedFrom,
                         'message_note' => $messageNote,
                     ],
                     ipAddress: $request->ip()
                 );
             }
 
+            $targetText = match ($requestedFrom) {
+                'BUYER' => 'Người mua',
+                'SELLER' => 'Người bán',
+                default => 'cả Người mua và Người bán',
+            };
+
             return redirect()->route('admin.disputes.show', $dispute->id)
-                ->with('success', 'Đã gửi yêu cầu bổ sung bằng chứng (STAFF_REQUEST_NOTE) thành công.');
+                ->with('success', "Đã chuyển trạng thái sang Chờ bổ sung chứng cứ và gửi thông báo tới {$targetText}.");
         } catch (\Exception $e) {
             return redirect()->back()
                 ->with('error', $e->getMessage())
@@ -478,7 +596,11 @@ class DisputeManagementController extends Controller
     }
 
     /**
-     * Admin or Moderator executes Return/Refund verdict (Chấp nhận hoàn tiền / Từ chối khiếu nại).
+     * Stage 1 -> Stage 2: Admin or Moderator executes initial decision:
+     * - INSTANT_REFUND (Hoàn tiền ngay - Không trả hàng)
+     * - APPROVE_RETURN (Duyệt Trả hàng & Hoàn tiền - hạn trả 6 ngày)
+     * - REJECT_DISPUTE (Từ chối khiếu nại)
+     * Also accepts legacy verdict codes seamlessly.
      */
     public function verdict(Request $request, int $id): RedirectResponse
     {
@@ -497,7 +619,7 @@ class DisputeManagementController extends Controller
         $request->merge(['admin_note' => $rawNote]);
 
         $validated = $request->validate([
-            'verdict' => 'required|string|in:APPROVE_BUYER_REFUND,RELEASE_TO_SELLER,PARTIAL_REFUND',
+            'verdict' => 'required|string|in:INSTANT_REFUND,APPROVE_RETURN,REJECT_DISPUTE,APPROVE_BUYER_REFUND,RELEASE_TO_SELLER,PARTIAL_REFUND',
             'partial_refund_to_buyer' => 'nullable|numeric|min:1',
             'admin_note' => 'required|string|min:5|max:2000',
         ], [
@@ -507,9 +629,7 @@ class DisputeManagementController extends Controller
             'admin_note.min' => 'Ghi chú xử lý phải có ít nhất 5 ký tự.',
         ]);
 
-        $previousStatus = $dispute->status instanceof \BackedEnum
-            ? (string) $dispute->status->value
-            : (string) $dispute->status;
+        $previousStatus = $dispute->statusValue();
         $resolutionNote = trim($validated['admin_note']);
         $latestAuditLogIdBefore = (int) (AuditLog::max('id') ?? 0);
 
@@ -518,18 +638,16 @@ class DisputeManagementController extends Controller
                 ? (float) $validated['partial_refund_to_buyer']
                 : null;
 
-            $this->disputeService->resolveDisputeByAdmin(
+            $this->disputeService->adminExecuteDecision(
                 $actor,
                 $dispute,
                 $validated['verdict'],
-                $partialAmount,
-                $resolutionNote
+                $resolutionNote,
+                $partialAmount
             );
 
             $dispute->refresh();
-            $newStatus = $dispute->status instanceof \BackedEnum
-                ? (string) $dispute->status->value
-                : (string) $dispute->status;
+            $newStatus = $dispute->statusValue();
 
             $auditLogged = AuditLog::query()
                 ->where('id', '>', $latestAuditLogIdBefore)
@@ -539,6 +657,9 @@ class DisputeManagementController extends Controller
 
             if (! $auditLogged) {
                 $verdictLabel = match ($validated['verdict']) {
+                    'INSTANT_REFUND' => 'Hoàn tiền ngay (Không trả hàng)',
+                    'APPROVE_RETURN' => 'Duyệt Trả hàng & Hoàn tiền (hạn 6 ngày)',
+                    'REJECT_DISPUTE' => 'Từ chối khiếu nại',
                     'APPROVE_BUYER_REFUND' => 'Chấp nhận Trả hàng / Hoàn tiền cho người mua',
                     'RELEASE_TO_SELLER' => 'Từ chối khiếu nại (Giữ nguyên đơn cho người bán)',
                     'PARTIAL_REFUND' => 'Hoàn tiền một phần',
@@ -547,7 +668,7 @@ class DisputeManagementController extends Controller
 
                 $this->auditLogService->record(
                     actor: $actor,
-                    action: 'DISPUTE_RESOLVED',
+                    action: 'DISPUTE_DECISION_' . $validated['verdict'],
                     targetType: 'disputes',
                     targetId: $dispute->id,
                     reason: "Ra quyết định xử lý khiếu nại {$dispute->dispute_code} ({$verdictLabel}): {$resolutionNote}",
@@ -566,10 +687,64 @@ class DisputeManagementController extends Controller
             }
 
             $successMessage = match ($validated['verdict']) {
+                'INSTANT_REFUND' => 'Đã thực hiện Hoàn tiền ngay (Không trả hàng) cho người mua. Người bán có 2 ngày để gửi khiếu nại ngược nếu có bằng chứng.',
+                'APPROVE_RETURN' => 'Đã duyệt Trả hàng & Hoàn tiền (hạn trả 6 ngày) và gửi thông báo cho Người bán chọn phương án xử lý.',
+                'REJECT_DISPUTE' => 'Đã từ chối khiếu nại, mở khóa tạm giữ đơn hàng và gửi thông báo cho hai bên.',
                 'APPROVE_BUYER_REFUND' => 'Đã chấp nhận Trả hàng / Hoàn tiền và gửi thông báo cho hai bên.',
                 'RELEASE_TO_SELLER' => 'Đã từ chối khiếu nại, giữ nguyên trạng thái hoàn tất đơn và gửi thông báo cho hai bên.',
                 default => 'Đã thực thi quyết định xử lý khiếu nại thành công.',
             };
+
+            return redirect()->route('admin.disputes.show', $dispute->id)
+                ->with('success', $successMessage);
+        } catch (\Exception $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage())
+                ->withInput();
+        }
+    }
+
+    /**
+     * Stage 4: Admin or Moderator executes final verdict on a Seller's counter-dispute (SELLER_DISPUTING).
+     * - COMPENSATE_SELLER (Chấp nhận đền bù cho Shop -> COMPENSATED)
+     * - KEEP_BUYER_REFUND (Giữ nguyên hoàn tiền cho Người mua -> CLOSED)
+     */
+    public function counterVerdict(Request $request, int $id): RedirectResponse
+    {
+        /** @var \App\Models\User|null $actor */
+        $actor = Auth::guard('web')->user() ?? $request->user();
+        $dispute = Dispute::findOrFail($id);
+
+        $this->ensureStaffCanAccessDispute($actor, $dispute);
+
+        if (! $this->canHandleDisputes($actor)) {
+            abort(403, 'Chỉ Quản trị viên (Admin) hoặc Nhân viên kiểm duyệt (Moderator) mới có quyền phán quyết khiếu nại ngược.');
+        }
+
+        $rawNote = trim((string) ($request->input('admin_note') ?? $request->input('resolution_note') ?? ''));
+        $request->merge(['admin_note' => $rawNote]);
+
+        $validated = $request->validate([
+            'verdict' => 'required|string|in:COMPENSATE_SELLER,KEEP_BUYER_REFUND',
+            'admin_note' => 'required|string|min:5|max:2000',
+        ], [
+            'verdict.required' => 'Vui lòng chọn phán quyết cuối cùng cho khiếu nại ngược.',
+            'verdict.in' => 'Phán quyết khiếu nại ngược không hợp lệ.',
+            'admin_note.required' => 'Vui lòng nhập ghi chú phán quyết cuối cùng.',
+            'admin_note.min' => 'Ghi chú phán quyết phải có ít nhất 5 ký tự.',
+        ]);
+
+        try {
+            $this->disputeService->adminResolveSellerCounterDispute(
+                $actor,
+                $dispute,
+                $validated['verdict'],
+                trim($validated['admin_note'])
+            );
+
+            $successMessage = $validated['verdict'] === 'COMPENSATE_SELLER'
+                ? 'Đã chấp nhận đền bù cho Shop, ghi có vào ví khả dụng của người bán và gửi thông báo cho hai bên.'
+                : 'Đã giữ nguyên hoàn tiền cho Người mua, đóng hồ sơ khiếu nại và gửi thông báo cho hai bên.';
 
             return redirect()->route('admin.disputes.show', $dispute->id)
                 ->with('success', $successMessage);

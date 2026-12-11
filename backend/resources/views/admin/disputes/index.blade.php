@@ -57,58 +57,72 @@
 
     <!-- Filter & Search Toolbar -->
     <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.disputes.index') }}" class="flex flex-col md:flex-row gap-3">
-            <div class="flex-1 relative">
-                <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm theo mã khiếu nại, mã đơn hàng, người mua hoặc người bán..."
-                       class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                </svg>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-                <select name="status" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả trạng thái</option>
-                    <option value="PENDING" {{ in_array($selectedStatus, ['PENDING', 'OPEN', 'NEED_MORE_INFO'], true) ? 'selected' : '' }}>Chờ xử lý</option>
-                    <option value="REFUNDED" {{ $selectedStatus === 'REFUNDED' ? 'selected' : '' }}>Đã hoàn tiền</option>
-                    <option value="REJECTED" {{ $selectedStatus === 'REJECTED' ? 'selected' : '' }}>Đã từ chối</option>
-                </select>
-
-                <select name="reason_category" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <option value="">Tất cả lý do</option>
-                    <option value="ITEM_NOT_AS_DESCRIBED" {{ request('reason_category') === 'ITEM_NOT_AS_DESCRIBED' ? 'selected' : '' }}>Hàng không đúng mô tả</option>
-                    <option value="DAMAGED_DEFECTIVE" {{ request('reason_category') === 'DAMAGED_DEFECTIVE' ? 'selected' : '' }}>Sản phẩm bị lỗi / hư hỏng</option>
-                    <option value="MISSING_WRONG_SIZE" {{ request('reason_category') === 'MISSING_WRONG_SIZE' ? 'selected' : '' }}>Thiếu hàng / sai kích cỡ</option>
-                    <option value="COUNTERFEIT_FAKE" {{ request('reason_category') === 'COUNTERFEIT_FAKE' ? 'selected' : '' }}>Nghi vấn hàng giả / nhái</option>
-                    <option value="DAMAGED_IN_TRANSIT" {{ request('reason_category') === 'DAMAGED_IN_TRANSIT' ? 'selected' : '' }}>Hư hỏng trong quá trình vận chuyển</option>
-                    <option value="ITEM_NOT_RECEIVED" {{ request('reason_category') === 'ITEM_NOT_RECEIVED' ? 'selected' : '' }}>Chưa nhận được hàng</option>
-                    <option value="DEFECT_NOT_DISCLOSED" {{ request('reason_category') === 'DEFECT_NOT_DISCLOSED' ? 'selected' : '' }}>Có lỗi chưa khai báo</option>
-                    <option value="COUNTERFEIT_SUSPECTED" {{ request('reason_category') === 'COUNTERFEIT_SUSPECTED' ? 'selected' : '' }}>Nghi vấn hàng giả</option>
-                    <option value="PARCEL_EMPTY_OR_WRONG" {{ request('reason_category') === 'PARCEL_EMPTY_OR_WRONG' ? 'selected' : '' }}>Giao sai hoặc thiếu hàng</option>
-                    <option value="OTHER" {{ request('reason_category') === 'OTHER' ? 'selected' : '' }}>Lý do khác</option>
-                </select>
-
-                @if($isAdminView)
-                    <select name="assigned_support_id" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả người phụ trách</option>
-                        <option value="unassigned" {{ request('assigned_support_id') === 'unassigned' ? 'selected' : '' }}>Chưa phân công</option>
-                        @foreach($assignableStaff as $staff)
-                            <option value="{{ $staff->id }}" {{ (string) request('assigned_support_id') === (string) $staff->id ? 'selected' : '' }}>
-                                {{ $staff->display_name ?? $staff->email }}
-                            </option>
-                        @endforeach
+        <form method="GET" action="{{ route('admin.disputes.index') }}" class="space-y-3">
+            <div class="flex flex-col md:flex-row gap-3">
+                <div class="flex-1 relative">
+                    <input type="text" name="search" value="{{ request('search') }}"
+                           placeholder="Tìm theo mã khiếu nại, mã đơn hàng, người mua hoặc người bán..."
+                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <select name="status" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả trạng thái</option>
+                        <option value="PENDING" {{ $selectedStatus === 'PENDING' ? 'selected' : '' }}>Cần Admin xử lý</option>
+                        <option value="OPEN" {{ $selectedStatus === 'OPEN' ? 'selected' : '' }}>Mới mở (Chờ xử lý)</option>
+                        <option value="UNDER_REVIEW" {{ $selectedStatus === 'UNDER_REVIEW' ? 'selected' : '' }}>Đang xem xét</option>
+                        <option value="NEED_MORE_EVIDENCE" {{ in_array($selectedStatus, ['NEED_MORE_EVIDENCE', 'NEED_MORE_INFO'], true) ? 'selected' : '' }}>Chờ bổ sung chứng cứ</option>
+                        <option value="SELLER_DISPUTING" {{ $selectedStatus === 'SELLER_DISPUTING' ? 'selected' : '' }}>Shop khiếu nại ngược</option>
+                        <option value="IN_RETURN" {{ $selectedStatus === 'IN_RETURN' ? 'selected' : '' }}>Đang quy trình trả hàng</option>
+                        <option value="RETURN_APPROVED" {{ $selectedStatus === 'RETURN_APPROVED' ? 'selected' : '' }}>Đã duyệt trả hàng (Chờ Shop)</option>
+                        <option value="PARTIAL_OFFERED" {{ $selectedStatus === 'PARTIAL_OFFERED' ? 'selected' : '' }}>Shop đề xuất hoàn một phần</option>
+                        <option value="WAITING_FOR_RETURN" {{ $selectedStatus === 'WAITING_FOR_RETURN' ? 'selected' : '' }}>Chờ gửi hàng hoàn (6 ngày)</option>
+                        <option value="RETURNING" {{ $selectedStatus === 'RETURNING' ? 'selected' : '' }}>Đang gửi trả hàng</option>
+                        <option value="RETURN_DELIVERED" {{ $selectedStatus === 'RETURN_DELIVERED' ? 'selected' : '' }}>Đã giao hàng hoàn cho Shop</option>
+                        <option value="INSTANT_REFUNDED" {{ $selectedStatus === 'INSTANT_REFUNDED' ? 'selected' : '' }}>Hoàn tiền ngay (Không trả hàng)</option>
+                        <option value="REFUNDED" {{ $selectedStatus === 'REFUNDED' ? 'selected' : '' }}>Đã hoàn tiền</option>
+                        <option value="COMPENSATED" {{ $selectedStatus === 'COMPENSATED' ? 'selected' : '' }}>Đã đền bù cho Shop</option>
+                        <option value="REJECTED" {{ $selectedStatus === 'REJECTED' ? 'selected' : '' }}>Đã từ chối</option>
+                        <option value="CANCELLED" {{ $selectedStatus === 'CANCELLED' ? 'selected' : '' }}>Đã hủy (Quá hạn trả hàng)</option>
+                        <option value="CLOSED" {{ $selectedStatus === 'CLOSED' ? 'selected' : '' }}>Đã đóng</option>
                     </select>
-                @endif
 
-                <button type="submit" class="px-4 py-2.5 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer">
-                    Lọc
-                </button>
-                @if(request()->hasAny($isAdminView ? ['search', 'status', 'reason_category', 'assigned_support_id'] : ['search', 'status', 'reason_category']))
-                    <a href="{{ route('admin.disputes.index') }}" class="px-3.5 py-2.5 text-sm font-medium border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]">
-                        Xóa lọc
-                    </a>
-                @endif
+                    <select name="reason_category" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                        <option value="">Tất cả lý do</option>
+                        <option value="ITEM_NOT_AS_DESCRIBED" {{ request('reason_category') === 'ITEM_NOT_AS_DESCRIBED' ? 'selected' : '' }}>Hàng không đúng mô tả</option>
+                        <option value="DAMAGED_DEFECTIVE" {{ request('reason_category') === 'DAMAGED_DEFECTIVE' ? 'selected' : '' }}>Sản phẩm bị lỗi / hư hỏng</option>
+                        <option value="MISSING_WRONG_SIZE" {{ request('reason_category') === 'MISSING_WRONG_SIZE' ? 'selected' : '' }}>Thiếu hàng / sai kích cỡ</option>
+                        <option value="COUNTERFEIT_FAKE" {{ request('reason_category') === 'COUNTERFEIT_FAKE' ? 'selected' : '' }}>Nghi vấn hàng giả / nhái</option>
+                        <option value="DAMAGED_IN_TRANSIT" {{ request('reason_category') === 'DAMAGED_IN_TRANSIT' ? 'selected' : '' }}>Hư hỏng trong quá trình vận chuyển</option>
+                        <option value="ITEM_NOT_RECEIVED" {{ request('reason_category') === 'ITEM_NOT_RECEIVED' ? 'selected' : '' }}>Chưa nhận được hàng</option>
+                        <option value="DEFECT_NOT_DISCLOSED" {{ request('reason_category') === 'DEFECT_NOT_DISCLOSED' ? 'selected' : '' }}>Có lỗi chưa khai báo</option>
+                        <option value="COUNTERFEIT_SUSPECTED" {{ request('reason_category') === 'COUNTERFEIT_SUSPECTED' ? 'selected' : '' }}>Nghi vấn hàng giả</option>
+                        <option value="PARCEL_EMPTY_OR_WRONG" {{ request('reason_category') === 'PARCEL_EMPTY_OR_WRONG' ? 'selected' : '' }}>Giao sai hoặc thiếu hàng</option>
+                        <option value="OTHER" {{ request('reason_category') === 'OTHER' ? 'selected' : '' }}>Lý do khác</option>
+                    </select>
+
+                    @if($isAdminView)
+                        <select name="assigned_support_id" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
+                            <option value="">Tất cả người phụ trách</option>
+                            <option value="unassigned" {{ request('assigned_support_id') === 'unassigned' ? 'selected' : '' }}>Chưa phân công</option>
+                            @foreach($assignableStaff as $staff)
+                                <option value="{{ $staff->id }}" {{ (string) request('assigned_support_id') === (string) $staff->id ? 'selected' : '' }}>
+                                    {{ $staff->display_name ?? $staff->email }}
+                                </option>
+                            @endforeach
+                        </select>
+                    @endif
+                </div>
             </div>
+
+            @include('admin.partials.time_filter', [
+                'resetUrl' => route('admin.disputes.index'),
+                'activeFilterKeys' => $isAdminView
+                    ? ['search', 'status', 'reason_category', 'assigned_support_id']
+                    : ['search', 'status', 'reason_category'],
+            ])
         </form>
     </div>
 
@@ -134,25 +148,26 @@
                 <tbody class="divide-y divide-[#E2E8F0]">
                     @forelse($disputes as $dispute)
                         @php
-                            $st = $dispute->status instanceof \App\Enums\DisputeStatus ? $dispute->status : \App\Enums\DisputeStatus::tryFrom($dispute->status);
-                            $isResolvedRow = ($st === \App\Enums\DisputeStatus::RESOLVED);
+                            $statusVal = $dispute->statusValue();
+                            $isTerminalRow = $dispute->isTerminal();
                             $verdictRow = strtoupper((string) ($dispute->admin_verdict ?? ''));
 
-                            if ($isResolvedRow && in_array($verdictRow, ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND'], true)) {
+                            if ($statusVal === 'RESOLVED' && in_array($verdictRow, ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND'], true)) {
                                 $statusLabel = 'Đã hoàn tiền';
                                 $statusColor = 'text-[#148F68]';
-                            } elseif ($isResolvedRow && $verdictRow === 'RELEASE_TO_SELLER') {
+                            } elseif ($statusVal === 'RESOLVED' && $verdictRow === 'RELEASE_TO_SELLER') {
                                 $statusLabel = 'Đã từ chối';
                                 $statusColor = 'text-[#475569]';
-                            } elseif ($st === \App\Enums\DisputeStatus::NEED_MORE_INFO) {
-                                $statusLabel = 'Chờ bổ sung';
-                                $statusColor = 'text-amber-700';
-                            } elseif ($st === \App\Enums\DisputeStatus::OPEN) {
-                                $statusLabel = 'Chờ xử lý';
-                                $statusColor = 'text-rose-600';
                             } else {
-                                $statusLabel = $st?->label() ?? (string) $dispute->status;
-                                $statusColor = 'text-[#64748B]';
+                                $statusLabel = \App\Enums\DisputeStatus::labelFor($statusVal);
+                                $statusColor = match ($statusVal) {
+                                    'OPEN', 'SELLER_DISPUTING' => 'text-rose-600',
+                                    'NEED_MORE_INFO', 'NEED_MORE_EVIDENCE', 'PARTIAL_OFFERED', 'WAITING_FOR_RETURN' => 'text-amber-700',
+                                    'UNDER_REVIEW', 'RETURN_APPROVED', 'RETURNING', 'RETURN_DELIVERED' => 'text-blue-700',
+                                    'INSTANT_REFUNDED', 'REFUNDED', 'COMPENSATED' => 'text-[#148F68]',
+                                    'REJECTED', 'CANCELLED', 'CLOSED', 'RESOLVED' => 'text-[#475569]',
+                                    default => 'text-[#64748B]',
+                                };
                             }
 
                             $normalizedReason = strtoupper(trim((string) ($dispute->reason_category ?? '')));
@@ -174,6 +189,7 @@
 
                             $hasVideo = !empty(trim((string) ($dispute->video_url ?? '')))
                                 || $dispute->evidences->contains(fn ($ev) => preg_match('/\.(mp4|mov|webm|m4v)(\?|$)/i', (string) ($ev->file_url ?? '')));
+                            $hasCounterVideo = !empty(trim((string) ($dispute->seller_counter_video_url ?? '')));
 
                             $assignedStaffRow = $dispute->assignedSupport ?? $dispute->resolvedByAdmin;
                             $currentAssigneeId = $dispute->assigned_support_id
@@ -215,6 +231,11 @@
                                             Video unbox
                                         </span>
                                     @endif
+                                    @if($hasCounterVideo)
+                                        <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-semibold text-rose-700">
+                                            Video shop phản hồi
+                                        </span>
+                                    @endif
                                 </div>
                                 <p class="text-[#64748B] truncate max-w-[220px] mt-0.5" title="{{ $dispute->buyer_description }}">
                                     {{ $dispute->buyer_description }}
@@ -222,7 +243,7 @@
                             </td>
                             @if($isAdminView)
                                 <td class="py-4 px-5 text-xs whitespace-nowrap">
-                                    @if(!$isResolvedRow && $assignableStaff->isNotEmpty())
+                                    @if(!$isTerminalRow && $assignableStaff->isNotEmpty())
                                         <form method="POST" action="{{ route('admin.disputes.assign', $dispute->id) }}" class="flex items-center gap-1.5">
                                             @csrf
                                             <select

@@ -8,6 +8,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
+import '../../../core/widgets/role_identity_widgets.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
 import '../models/seller_dashboard_model.dart';
@@ -51,9 +52,20 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
         backgroundColor: AppColors.canvasParchment,
         elevation: 0,
         scrolledUnderElevation: 0,
-        title: Text(
-          'Kênh người bán',
-          style: AppTypography.headingMedium.copyWith(fontSize: 20),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                'Kênh người bán',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.headingMedium.copyWith(fontSize: 20),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const RoleBadgePill.seller(label: 'Shop', showIcon: true),
+          ],
         ),
         actions: [
           RetroHeaderIconButton(

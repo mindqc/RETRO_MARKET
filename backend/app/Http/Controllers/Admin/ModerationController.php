@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\AuctionStatus;
 use App\Enums\ProductCondition;
 use App\Enums\ProductStatus;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\Auction;
 use App\Models\AuditLog;
@@ -24,6 +25,8 @@ use Illuminate\View\View;
 
 class ModerationController extends Controller
 {
+    use HandlesTimeFilter;
+
     public function __construct(
         protected ProductModerationService $moderationService,
         protected AuditLogService $auditLogService
@@ -110,8 +113,14 @@ class ModerationController extends Controller
                 $query->where('status', ProductStatus::REJECTED);
             }
 
+            // Filter: Date range (date_from / date_to)
+            $this->applyRawDateRangeFilter($query, $request, $reviewedAtExpr);
+
+            $sortDirection = $this->resolveSortDirection($request);
+            $sqlDir = strtoupper($sortDirection);
+
             $products = $query
-                ->orderByRaw("({$reviewedAtExpr}) DESC, products.id DESC")
+                ->orderByRaw("({$reviewedAtExpr}) {$sqlDir}, products.id {$sqlDir}")
                 ->paginate(12)
                 ->withQueryString();
 
@@ -186,9 +195,14 @@ class ModerationController extends Controller
                 $query->where('brand_id', $brandId);
             }
 
+            // Filter: Date range (date_from / date_to)
+            $this->applyDateRangeFilter($query, $request, 'created_at');
+
+            $sortDirection = $this->resolveSortDirection($request);
+
             $products = $query
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
+                ->orderBy('created_at', $sortDirection)
+                ->orderBy('id', $sortDirection)
                 ->paginate(12)
                 ->withQueryString();
         }
@@ -216,6 +230,9 @@ class ModerationController extends Controller
                 'month',
                 'sale_type',
                 'result',
+                'date_from',
+                'date_to',
+                'sort_dir',
             ]),
         ]);
     }

@@ -49,6 +49,12 @@ class NotificationItemModel {
       if (json['auction_id'] != null &&
           !(payload?.containsKey('auction_id') ?? false))
         'auction_id': json['auction_id'],
+      if (json['dispute_id'] != null &&
+          !(payload?.containsKey('dispute_id') ?? false))
+        'dispute_id': json['dispute_id'],
+      if (json['order_id'] != null &&
+          !(payload?.containsKey('order_id') ?? false))
+        'order_id': json['order_id'],
     };
     final effectivePayload = mergedPayload.isNotEmpty ? mergedPayload : null;
 
@@ -70,7 +76,10 @@ class NotificationItemModel {
       json['target_type'] ?? payload?['target_type'],
     )?.toUpperCase();
     final parsedTargetId = SafeJsonParser.toNullableInt(
-      json['target_id'] ?? payload?['target_id'] ?? payload?['order_id'],
+      json['target_id'] ??
+          payload?['target_id'] ??
+          payload?['dispute_id'] ??
+          payload?['order_id'],
     );
     final parsedDeepLink = SafeJsonParser.toNullableString(
       json['deep_link_route'] ??
@@ -82,7 +91,7 @@ class NotificationItemModel {
     final combinedSignal =
         '$rawCategoryHint|$rawType|${parsedTargetType ?? ''}|${SafeJsonParser.toNullableString(effectivePayload?['listing_type'])?.toUpperCase() ?? ''}';
 
-    // Normalize category into AUCTION, ORDER (includes shop review), SHOP_PROMO, SYSTEM (izithrift program)
+    // Normalize category into AUCTION, ORDER (includes dispute & shop review), SHOP_PROMO, SYSTEM (izithrift program)
     String cat = 'SYSTEM';
     if (combinedSignal.contains('AUCTION') ||
         combinedSignal.contains('BID') ||
@@ -92,6 +101,10 @@ class NotificationItemModel {
         combinedSignal.contains('DELIVERY') ||
         combinedSignal.contains('SHIP') ||
         combinedSignal.contains('DISPUTE') ||
+        combinedSignal.contains('RETURN') ||
+        combinedSignal.contains('REFUND') ||
+        combinedSignal.contains('EVIDENCE') ||
+        combinedSignal.contains('PARTIAL_OFFER') ||
         combinedSignal.contains('ESCROW') ||
         combinedSignal.contains('REVIEW') ||
         combinedSignal.contains('RATING') ||
@@ -179,9 +192,77 @@ class NotificationItemModel {
     return aid != null && aid > 0;
   }
 
+  int? get disputeId {
+    final fromData = SafeJsonParser.toNullableInt(data?['dispute_id']);
+    if (fromData != null && fromData > 0) return fromData;
+
+    final link = deepLinkRoute?.trim();
+    if (link != null && link.isNotEmpty) {
+      final match = RegExp(
+        r'^/(?:(?:buyer|seller)/)?disputes/(\d+)',
+      ).firstMatch(link);
+      if (match != null) {
+        final parsed = int.tryParse(match.group(1)!);
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    }
+
+    final normalizedTargetType = targetType?.trim().toUpperCase();
+    if (normalizedTargetType == 'DISPUTE' &&
+        targetId != null &&
+        targetId! > 0) {
+      return targetId;
+    }
+
+    return null;
+  }
+
+  bool get isDisputeNotification {
+    if (disputeId != null && disputeId! > 0) return true;
+
+    final normalizedTargetType = targetType?.trim().toUpperCase();
+    if (normalizedTargetType == 'DISPUTE') return true;
+
+    final link = deepLinkRoute?.trim() ?? '';
+    if (link.contains('/disputes/')) return true;
+
+    final upperType = type.trim().toUpperCase();
+    if (upperType.contains('DISPUTE') ||
+        upperType.contains('EVIDENCE') ||
+        upperType.contains('PARTIAL_OFFER') ||
+        upperType.contains('RETURN_APPROVED') ||
+        upperType.contains('RETURN_SHIPPED') ||
+        upperType.contains('RETURN_DELIVERED') ||
+        upperType.contains('INSTANT_REFUND') ||
+        upperType.contains('COUNTER_DISPUTE')) {
+      return true;
+    }
+
+    final lowerTitle = title.toLowerCase();
+    return lowerTitle.contains('khiếu nại') ||
+        lowerTitle.contains('bổ sung chứng cứ') ||
+        lowerTitle.contains('bổ sung bằng chứng') ||
+        lowerTitle.contains('đề xuất hoàn tiền') ||
+        lowerTitle.contains('đề xuất hoàn một phần') ||
+        lowerTitle.contains('gửi trả hàng') ||
+        lowerTitle.contains('hàng hoàn');
+  }
+
   int? get orderId {
     final fromData = SafeJsonParser.toNullableInt(data?['order_id']);
     if (fromData != null && fromData > 0) return fromData;
+    final link = deepLinkRoute?.trim();
+    if (link != null && link.isNotEmpty) {
+      final match = RegExp(
+        r'^/(?:(?:buyer|seller)/)?orders/(\d+)',
+      ).firstMatch(link);
+      if (match != null) {
+        final parsed = int.tryParse(match.group(1)!);
+        if (parsed != null && parsed > 0) return parsed;
+      }
+    }
+    final normalizedTargetType = targetType?.trim().toUpperCase();
+    if (normalizedTargetType == 'DISPUTE') return null;
     final fromTarget = targetId;
     if (fromTarget != null && fromTarget > 0) return fromTarget;
     return null;
@@ -267,8 +348,103 @@ class NotificationItemModel {
         lowerTitle.contains('đánh giá');
   }
 
+  /// True when the notification communicates a rejection, cancellation, clawback,
+  /// penalty, or failure so it renders with clear red alert styling.
+  bool get isRejectedOrNegative {
+    final upperType = type.trim().toUpperCase();
+    if (upperType.contains('REJECT') ||
+        upperType.contains('CANCEL') ||
+        upperType.contains('CLAWBACK') ||
+        upperType.contains('PENALTY')) {
+      return true;
+    }
+
+    final lowerTitle = title.toLowerCase();
+    const negativeKeywords = [
+      'từ chối',
+      'bị hủy',
+      'bị huỷ',
+      'đã hủy',
+      'đã huỷ',
+      'khấu trừ',
+      'không được duyệt',
+      'thất bại',
+    ];
+    for (final keyword in negativeKeywords) {
+      if (lowerTitle.contains(keyword)) return true;
+    }
+    return false;
+  }
+
+  /// Resolves whether this notification is oriented toward the Seller ('Bán hàng')
+  /// or Buyer ('Mua hàng') role, or null for generic platform-wide notices.
+  String? get perspectiveRoleKey {
+    final rawRole = role;
+    if (rawRole == 'seller') return 'SELLER';
+    if (rawRole == 'buyer') return 'BUYER';
+
+    final link = deepLinkRoute?.trim() ?? '';
+    if (link.startsWith('/seller/')) return 'SELLER';
+    if (link.startsWith('/buyer/')) return 'BUYER';
+
+    if (isSellerOrderNotification) return 'SELLER';
+
+    final upperType = type.trim().toUpperCase();
+    if (upperType.contains('SELLER') ||
+        upperType.contains('PAYOUT') ||
+        upperType.contains('WALLET') ||
+        upperType.contains('WITHDRAW') ||
+        upperType.contains('CLAWBACK') ||
+        upperType.contains('ESCROW_RELEASE') ||
+        upperType.contains('PRODUCT_APPROV') ||
+        upperType.contains('PRODUCT_REJECT') ||
+        upperType.contains('LISTING_') ||
+        upperType.contains('AUCTION_APPROV') ||
+        upperType.contains('AUCTION_REJECT') ||
+        upperType.contains('SHOP_REVIEW') ||
+        upperType.contains('ORDER_REVIEW') ||
+        upperType.contains('RETURN_SHIPPED')) {
+      return 'SELLER';
+    }
+
+    final combinedText = '${title.toLowerCase()} ${body.toLowerCase()}';
+    const sellerKeywords = [
+      'bài đăng',
+      'tin đăng',
+      'sản phẩm của bạn',
+      'phiên đấu giá của bạn',
+      'đơn bán',
+      'đơn hàng mới',
+      'giải ngân',
+      'ví người bán',
+      'ví khả dụng',
+      'rút tiền',
+      'khấu trừ',
+      'tiệm của bạn',
+      'shop của bạn',
+      'khách mua',
+      'người mua đã gửi',
+      'người mua gửi trả',
+      'khiếu nại từ người mua',
+      'yêu cầu hủy đơn',
+      'yêu cầu huỷ đơn',
+      'đánh giá mới',
+      'chờ người bán',
+      'chọn phương án',
+    ];
+    for (final kw in sellerKeywords) {
+      if (combinedText.contains(kw)) return 'SELLER';
+    }
+
+    if (isOrderType || isAuctionType || isDisputeNotification || isReviewType) {
+      return 'BUYER';
+    }
+    return null;
+  }
+
   String get displayCategoryLabel {
     if (isAuctionType) return 'Đấu giá';
+    if (isDisputeNotification) return 'Khiếu nại / Trả hàng';
     if (isReviewType) return 'Đánh giá shop';
     if (isOrderType) return 'Đơn hàng';
     if (isShopPromoType) return 'Khuyến mãi Shop';

@@ -26,9 +26,40 @@ class DisputeEvidenceModel {
     this.createdAt,
   });
 
-  bool get isBuyerProof => evidenceType == 'BUYER_PROOF' || uploaderRole == 'BUYER';
-  bool get isSellerCounterProof => evidenceType == 'SELLER_COUNTER_PROOF' || uploaderRole == 'SELLER';
-  bool get isStaffNote => evidenceType == 'STAFF_REQUEST_NOTE' || uploaderRole == 'STAFF' || uploaderRole == 'ADMIN';
+  bool get isStaffNote =>
+      evidenceType == 'STAFF_REQUEST_NOTE' ||
+      evidenceType.startsWith('ADMIN_') ||
+      uploaderRole == 'STAFF' ||
+      uploaderRole == 'ADMIN';
+
+  bool get isSellerCounterProof =>
+      !isStaffNote &&
+      (evidenceType == 'SELLER_COUNTER_PROOF' ||
+          evidenceType == 'SELLER_ADDITIONAL_EVIDENCE' ||
+          evidenceType == 'SELLER_PARTIAL_OFFER' ||
+          evidenceType == 'SELLER_RETURN_COUNTER' ||
+          evidenceType.startsWith('SELLER_') ||
+          uploaderRole == 'SELLER');
+
+  bool get isBuyerProof =>
+      !isStaffNote &&
+      !isSellerCounterProof &&
+      (evidenceType == 'BUYER_PROOF' ||
+          evidenceType == 'BUYER_ADDITIONAL_EVIDENCE' ||
+          evidenceType == 'BUYER_RETURN_SHIPPED' ||
+          evidenceType.startsWith('BUYER_') ||
+          uploaderRole == 'BUYER');
+
+  String get roleBadgeLabel {
+    if (isStaffNote) return 'Admin izithrift';
+    if (evidenceType == 'SELLER_PARTIAL_OFFER') return 'Shop đề xuất hoàn tiền';
+    if (evidenceType == 'SELLER_RETURN_COUNTER') return 'Shop khiếu nại hàng hoàn';
+    if (evidenceType == 'SELLER_ADDITIONAL_EVIDENCE') return 'Shop bổ sung chứng cứ';
+    if (isSellerCounterProof) return 'Chủ tiệm bán';
+    if (evidenceType == 'BUYER_RETURN_SHIPPED') return 'Người mua gửi trả hàng';
+    if (evidenceType == 'BUYER_ADDITIONAL_EVIDENCE') return 'Người mua bổ sung chứng cứ';
+    return 'Người mua';
+  }
 
   factory DisputeEvidenceModel.fromJson(Map<String, dynamic> json) {
     String uName = 'Người dùng';

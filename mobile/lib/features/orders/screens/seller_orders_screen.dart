@@ -12,6 +12,7 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
+import '../../../core/widgets/role_identity_widgets.dart';
 import '../../../core/widgets/state_feedback_views.dart';
 import '../../../core/widgets/status_pill_badge.dart';
 import '../models/order_model.dart';
@@ -430,14 +431,14 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
                     width: 32,
                     height: 32,
                     decoration: BoxDecoration(
-                      color: AppColors.creamBadgeSoft,
+                      color: RoleIdentityStyle.buyer.background,
                       shape: BoxShape.circle,
-                      border: Border.all(color: AppColors.creamBadgeBorder),
+                      border: Border.all(color: RoleIdentityStyle.buyer.border),
                     ),
-                    child: const Icon(
-                      Icons.person_outline_rounded,
+                    child: Icon(
+                      RoleIdentityStyle.buyer.icon,
                       size: 17,
-                      color: AppColors.pineDeep,
+                      color: RoleIdentityStyle.buyer.foreground,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -445,14 +446,24 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          order.buyerName,
-                          style: AppTypography.headingSmall.copyWith(
-                            fontSize: 14.5,
-                            color: AppColors.pineDeep,
-                          ),
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          children: [
+                            const RoleBadgePill.buyer(label: 'Khách mua'),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                order.buyerName,
+                                style: AppTypography.headingSmall.copyWith(
+                                  fontSize: 14,
+                                  color: RoleIdentityStyle.buyer.foreground,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
+                        const SizedBox(height: 2),
                         Text(
                           '#${order.orderCode}',
                           style: AppTypography.caption.copyWith(
@@ -959,27 +970,37 @@ class _SellerOrdersScreenState extends ConsumerState<SellerOrdersScreen>
       );
     }
 
-    // 4. COMPLETED -> Doanh số / Giải ngân badge + Chi tiết
+    // 4. COMPLETED -> Trạng thái giải ngân Escrow + Chi tiết
     if (order.isCompleted) {
+      final bool isReleased = order.isEscrowReleased;
+      final Color statusColor =
+          isReleased ? AppColors.verifiedLeaf : const Color(0xFFD97706);
+      final IconData statusIcon = isReleased
+          ? Icons.verified_rounded
+          : Icons.hourglass_top_rounded;
+      final String statusText = isReleased
+          ? (order.isCod
+              ? 'COD • Đã cộng doanh số'
+              : 'Đã giải ngân vào ví & cộng doanh số')
+          : 'Đang tạm giữ • Chờ giải ngân';
+
       return Row(
         children: [
           Expanded(
             child: Row(
               children: [
-                const Icon(
-                  Icons.verified_rounded,
+                Icon(
+                  statusIcon,
                   size: 15,
-                  color: AppColors.verifiedLeaf,
+                  color: statusColor,
                 ),
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(
-                    order.isCod
-                        ? 'COD • Đã cộng doanh số'
-                        : 'Đã giải ngân vào ví & cộng doanh số',
-                    style: const TextStyle(
+                    statusText,
+                    style: TextStyle(
                       fontSize: 11.5,
-                      color: AppColors.verifiedLeaf,
+                      color: statusColor,
                       fontWeight: FontWeight.w700,
                     ),
                     maxLines: 1,

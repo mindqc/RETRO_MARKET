@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\PaymentStatus;
+use App\Http\Controllers\Admin\Concerns\HandlesTimeFilter;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use Illuminate\Http\Request;
@@ -10,6 +11,7 @@ use Illuminate\View\View;
 
 class PaymentManagementController extends Controller
 {
+    use HandlesTimeFilter;
     /**
      * Display list of QR payment sessions and transactions (Screen A-PM-01).
      */
@@ -32,6 +34,9 @@ class PaymentManagementController extends Controller
             $query->where('status', $status);
         }
 
+        // Filter: Date range (date_from / date_to)
+        $this->applyDateRangeFilter($query, $request, 'created_at');
+
         // Summary Statistics
         $stats = [
             'total' => Payment::count(),
@@ -41,7 +46,12 @@ class PaymentManagementController extends Controller
             'expired_count' => Payment::where('status', PaymentStatus::EXPIRED)->count(),
         ];
 
-        $payments = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $sortDirection = $this->resolveSortDirection($request);
+        $payments = $query
+            ->orderBy('created_at', $sortDirection)
+            ->orderBy('id', $sortDirection)
+            ->paginate(15)
+            ->withQueryString();
 
         return view('admin.payments.index', compact('payments', 'stats'));
     }

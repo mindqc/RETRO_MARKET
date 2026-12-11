@@ -151,9 +151,13 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/payments', [PaymentManagementController::class, 'index'])
             ->name('payments.index');
 
-        // P8-04: Immutable Escrow & Wallet Ledger Explorer (A-ES-01) - Strictly Read-Only
+        // P8-04: Immutable Escrow & Wallet Ledger Explorer (A-ES-01) & Manual Escrow Release (Admin & Moderator)
         Route::get('/escrow', [EscrowLedgerController::class, 'index'])
             ->name('escrow.index');
+
+        Route::post('/escrow/{order}/release', [EscrowLedgerController::class, 'release'])
+            ->whereNumber('order')
+            ->name('escrow.release');
 
         // P8-04: Dispute Management Queue & 2-Way Evidence Case Room (A-DP-01, A-DP-02)
         Route::prefix('disputes')->name('disputes.')->group(function () {
@@ -172,6 +176,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
             Route::post('/{id}/verdict', [DisputeManagementController::class, 'verdict'])
                 ->name('verdict');
+
+            Route::post('/{id}/counter-verdict', [DisputeManagementController::class, 'counterVerdict'])
+                ->name('counter_verdict');
         });
 
         // P8-04: Violation / Moderation Reports Management (A-CM-01)
