@@ -823,7 +823,7 @@ class OrdersPaymentsAndEscrowSeeder extends Seeder
             ?? $product->images->sortBy('sort_order')->first()?->image_url
             ?? '';
 
-        return OrderItem::updateOrCreate(
+        return OrderItem::firstOrCreate(
             [
                 'order_id' => $order->id,
                 'product_id' => $product->id,
