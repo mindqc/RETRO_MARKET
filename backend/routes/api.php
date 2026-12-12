@@ -36,7 +36,7 @@ Route::prefix('v1')->group(function () {
     Route::get('/bootstrap', [BootstrapController::class, 'bootstrap'])
         ->middleware(['optional.sanctum', 'active.user']);
 
-    // Public media serving route (bypasses Windows public/storage symlink 403 & adds CORS for Flutter Web)
+    // Public media serving route (bypasses static /storage CORS & Windows symlink 403 for Flutter Web)
     Route::match(['GET', 'HEAD', 'OPTIONS'], '/media/{path}', function (string $path) {
         if (request()->isMethod('OPTIONS')) {
             return response('', 204, [
@@ -47,22 +47,23 @@ Route::prefix('v1')->group(function () {
             ]);
         }
 
-        $cleanPath = ltrim(str_replace('\\', '/', rawurldecode($path)), '/');
+        $decodedPath = str_replace('\\', '/', rawurldecode($path));
         if (
-            $cleanPath === ''
-            || str_contains($cleanPath, "\0")
-            || preg_match('#(^|/)\.\.(/|$)#', $cleanPath) === 1
+            str_contains($decodedPath, "\0")
+            || str_contains($decodedPath, '..')
         ) {
             abort(400, 'Invalid media path.');
         }
 
-        $disk = \Illuminate\Support\Facades\Storage::disk('public');
-        if (! $disk->exists($cleanPath)) {
+        $cleanPath = ltrim((string) preg_replace('#^/?(storage/)+#i', '', $decodedPath), '/');
+        if ($cleanPath === '') {
             abort(404);
         }
 
         $baseDir = realpath(storage_path('app/public'));
-        $fullPath = realpath($disk->path($cleanPath));
+        $candidatePath = storage_path('app/public/' . $cleanPath);
+        $fullPath = realpath($candidatePath);
+
         if ($baseDir === false || $fullPath === false || ! is_file($fullPath)) {
             abort(404);
         }
@@ -76,7 +77,7 @@ Route::prefix('v1')->group(function () {
             abort(403);
         }
 
-        $mimeType = $disk->mimeType($cleanPath) ?: (@mime_content_type($fullPath) ?: 'application/octet-stream');
+        $mimeType = @mime_content_type($fullPath) ?: 'application/octet-stream';
 
         return response()->file($fullPath, [
             'Content-Type' => $mimeType,

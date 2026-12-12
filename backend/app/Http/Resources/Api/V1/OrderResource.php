@@ -132,7 +132,7 @@ class OrderResource extends JsonResource
             'active_dispute_id' => $this->whenLoaded('dispute', function () {
                 return $this->dispute?->id;
             }),
-            'dispute' => $this->whenLoaded('dispute', function () use ($appTz) {
+            'dispute' => $this->whenLoaded('dispute', function () use ($appTz, $request) {
                 if (! $this->dispute) {
                     return null;
                 }
@@ -148,6 +148,8 @@ class OrderResource extends JsonResource
                         }
                     }
                 }
+                $normalizedVideoUrl = DisputeEvidenceResource::normalizeMediaUrl($videoUrl, $request);
+                $normalizedCounterVideoUrl = DisputeEvidenceResource::normalizeMediaUrl($d->seller_counter_video_url, $request);
 
                 $disputeStatusValue = $d->status instanceof \App\Enums\DisputeStatus
                     ? $d->status->value
@@ -165,8 +167,8 @@ class OrderResource extends JsonResource
                     'reason_category' => $d->reason_category,
                     'description' => $d->buyer_description,
                     'buyer_description' => $d->buyer_description,
-                    'video_url' => $videoUrl !== '' ? $videoUrl : null,
-                    'evidence_video_url' => $videoUrl !== '' ? $videoUrl : null,
+                    'video_url' => $normalizedVideoUrl,
+                    'evidence_video_url' => $normalizedVideoUrl,
                     'evidence_requested_from' => $d->evidence_requested_from,
                     'evidence_request_note' => $d->evidence_request_note,
                     'seller_offer_amount' => $d->seller_offer_amount !== null ? (float) $d->seller_offer_amount : null,
@@ -177,7 +179,7 @@ class OrderResource extends JsonResource
                     'return_delivered_at' => $d->return_delivered_at?->copy()->setTimezone($appTz)->toIso8601String(),
                     'seller_dispute_deadline_at' => $d->seller_dispute_deadline_at?->copy()->setTimezone($appTz)->toIso8601String(),
                     'seller_counter_reason' => $d->seller_counter_reason,
-                    'seller_counter_video_url' => $d->seller_counter_video_url,
+                    'seller_counter_video_url' => $normalizedCounterVideoUrl,
                     'partial_refund_to_buyer' => $d->partial_refund_to_buyer !== null ? (float) $d->partial_refund_to_buyer : null,
                     'admin_verdict' => $d->admin_verdict,
                     'admin_note' => $d->resolution_note,

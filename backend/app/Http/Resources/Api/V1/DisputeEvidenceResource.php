@@ -35,7 +35,8 @@ class DisputeEvidenceResource extends JsonResource
     }
 
     /**
-     * Normalize stored dispute media path into a full valid URL without duplicate storage/storage/ segments.
+     * Normalize stored dispute media path into a full CORS-safe `/api/v1/media/...` URL
+     * for internal storage files, while preserving external URLs (Pexels, Unsplash, etc.).
      */
     public static function normalizeMediaUrl(?string $rawUrl, Request $request): ?string
     {
@@ -45,42 +46,46 @@ class DisputeEvidenceResource extends JsonResource
         }
 
         $requestBase = rtrim((string) $request->getSchemeAndHttpHost(), '/');
+        $buildMediaUrl = static function (string $relativePath, string $query = '') use ($requestBase): ?string {
+            $normalizedRelative = ltrim(str_replace('\\', '/', $relativePath), '/');
+            $normalizedRelative = ltrim((string) preg_replace('#^((api/v1/media|storage)/)+#i', '', $normalizedRelative), '/');
+            if ($normalizedRelative === '' || str_contains($normalizedRelative, '..')) {
+                return null;
+            }
+
+            $base = $requestBase !== ''
+                ? $requestBase . '/api/v1/media/' . $normalizedRelative
+                : url('/api/v1/media/' . $normalizedRelative);
+
+            return $base . $query;
+        };
 
         if (preg_match('#^https?://#i', $clean)) {
             $parsed = parse_url($clean);
             $path = isset($parsed['path']) ? (string) $parsed['path'] : '';
             $query = isset($parsed['query']) ? '?' . $parsed['query'] : '';
-            $dedupedPath = preg_replace('#(/storage)+/#i', '/storage/', $path) ?: $path;
             $host = strtolower((string) ($parsed['host'] ?? ''));
 
-            // Rewrite local dev hosts (localhost / 127.0.0.1) to match the active API request host+port
-            if ($requestBase !== '' && in_array($host, ['localhost', '127.0.0.1', '0.0.0.0'], true) && preg_match('#^/(storage|api/v1/media)/#i', $dedupedPath)) {
-                return $requestBase . $dedupedPath . $query;
+            $requestHost = strtolower((string) $request->getHost());
+            $appUrlHost = strtolower((string) (parse_url((string) config('app.url'), PHP_URL_HOST) ?? ''));
+            $internalHosts = array_values(array_filter(array_unique([
+                'localhost',
+                '127.0.0.1',
+                '0.0.0.0',
+                '10.0.2.2',
+                $requestHost,
+                $appUrlHost,
+            ])));
+
+            $isInternalHost = $host !== '' && in_array($host, $internalHosts, true);
+            if ($isInternalHost && preg_match('#^/(storage|api/v1/media)/#i', $path)) {
+                return $buildMediaUrl($path, $query);
             }
 
-            if ($dedupedPath !== $path) {
-                $scheme = $parsed['scheme'] ?? 'http';
-                $port = isset($parsed['port']) ? ':' . $parsed['port'] : '';
-
-                return "{$scheme}://{$parsed['host']}{$port}{$dedupedPath}{$query}";
-            }
-
+            // External link (e.g. Pexels, Unsplash, CDN) -> keep unchanged
             return $clean;
         }
 
-        if (preg_match('#^/?api/v1/media/#i', $clean)) {
-            $mediaPath = '/' . ltrim($clean, '/');
-
-            return $requestBase !== '' ? $requestBase . $mediaPath : asset(ltrim($mediaPath, '/'));
-        }
-
-        $relativePath = ltrim((string) preg_replace('#^/?(storage/)+#i', '', $clean), '/');
-        if ($relativePath === '') {
-            return null;
-        }
-
-        return $requestBase !== ''
-            ? $requestBase . '/storage/' . $relativePath
-            : asset('storage/' . $relativePath);
+        return $buildMediaUrl($clean);
     }
 }
