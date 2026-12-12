@@ -348,8 +348,8 @@ class EscrowReleaseService
     }
 
     /**
-     * Release Escrow funds for a COMPLETED (or dispute-resolved DELIVERED) order that is still HELD.
-     * Used by manual Admin/Moderator approval, background 3-day auto-release command, and Dispute verdicts.
+     * Release Escrow funds for a COMPLETED (or Admin-approved HELD / dispute-resolved DELIVERED) order that is still HELD.
+     * Used by Admin manual PIN-verified release, background 3-day auto-release command, and Dispute verdicts.
      *
      * @throws InvalidStateTransitionException
      */
@@ -357,42 +357,51 @@ class EscrowReleaseService
         Order $order,
         ?User $triggeredBy = null,
         string $note = '',
-        bool $fromAdminDisputeVerdict = false
+        bool $fromAdminDisputeVerdict = false,
+        bool $allowAdminForceRelease = false
     ): Order {
-        return DB::transaction(function () use ($order, $triggeredBy, $note, $fromAdminDisputeVerdict): Order {
+        return DB::transaction(function () use ($order, $triggeredBy, $note, $fromAdminDisputeVerdict, $allowAdminForceRelease): Order {
             /** @var Order $lockedOrder */
             $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
 
             $disputeStatus = $lockedOrder->dispute_status instanceof DisputeStatus
                 ? $lockedOrder->dispute_status->value
-                : (string) $lockedOrder->dispute_status;
+                : strtoupper((string) $lockedOrder->dispute_status);
 
             if (! $fromAdminDisputeVerdict) {
+                $activeDisputeValues = array_merge(DisputeStatus::activeValues(), ['DISPUTED']);
                 $hasOpenDispute = $lockedOrder->dispute()
-                    ->whereIn('status', DisputeStatus::activeValues())
+                    ->whereIn('status', $activeDisputeValues)
                     ->exists();
 
-                if ($disputeStatus !== DisputeStatus::NONE->value || $lockedOrder->escrow_frozen_at !== null || $hasOpenDispute) {
+                if (in_array($disputeStatus, $activeDisputeValues, true) || $lockedOrder->escrow_frozen_at !== null || $hasOpenDispute) {
                     throw new InvalidStateTransitionException('Đơn hàng đang có khiếu nại hoặc Escrow bị đóng băng nên không thể giải ngân.');
                 }
             }
 
             $currentOrderStatus = $lockedOrder->order_status instanceof OrderStatus
                 ? $lockedOrder->order_status->value
-                : (string) $lockedOrder->order_status;
+                : strtoupper((string) $lockedOrder->order_status);
             $paymentStatus = $lockedOrder->payment_status instanceof PaymentStatus
                 ? $lockedOrder->payment_status->value
-                : (string) $lockedOrder->payment_status;
+                : strtoupper((string) $lockedOrder->payment_status);
             $escrowStatus = $lockedOrder->escrow_status instanceof EscrowStatus
                 ? $lockedOrder->escrow_status->value
-                : (string) $lockedOrder->escrow_status;
+                : strtoupper((string) $lockedOrder->escrow_status);
 
-            $allowedOrderStatuses = $fromAdminDisputeVerdict
-                ? [OrderStatus::COMPLETED->value, OrderStatus::DELIVERED->value]
-                : [OrderStatus::COMPLETED->value];
+            if ($allowAdminForceRelease) {
+                $blockedOrderStatuses = ['CANCELLED', 'REFUNDED', 'PENDING_PAYMENT', 'UNPAID'];
+                if (in_array($currentOrderStatus, $blockedOrderStatuses, true)) {
+                    throw new InvalidStateTransitionException('Không thể giải ngân cho đơn hàng đã hủy, đã hoàn tiền hoặc chưa thanh toán.');
+                }
+            } else {
+                $allowedOrderStatuses = $fromAdminDisputeVerdict
+                    ? [OrderStatus::COMPLETED->value, OrderStatus::DELIVERED->value]
+                    : [OrderStatus::COMPLETED->value];
 
-            if (! in_array($currentOrderStatus, $allowedOrderStatuses, true)) {
-                throw new InvalidStateTransitionException('Chỉ có thể giải ngân cho đơn hàng đã hoàn thành (COMPLETED).');
+                if (! in_array($currentOrderStatus, $allowedOrderStatuses, true)) {
+                    throw new InvalidStateTransitionException('Chỉ có thể giải ngân cho đơn hàng đã hoàn thành (COMPLETED).');
+                }
             }
 
             $hasTerminalEscrowTx = EscrowTransaction::where('order_id', $lockedOrder->id)
@@ -406,7 +415,7 @@ class EscrowReleaseService
                 throw new InvalidStateTransitionException('Đơn hàng này đã được giải ngân hoặc hoàn tiền trước đó.');
             }
 
-            if ($paymentStatus !== PaymentStatus::PAID->value || $escrowStatus !== EscrowStatus::HELD->value) {
+            if ($paymentStatus !== PaymentStatus::PAID->value || ! in_array($escrowStatus, [EscrowStatus::HELD->value, 'HOLD'], true)) {
                 throw new InvalidStateTransitionException('Đơn hàng phải đang ở trạng thái Tạm giữ tiền (PAID/HELD) mới có thể giải ngân.');
             }
 

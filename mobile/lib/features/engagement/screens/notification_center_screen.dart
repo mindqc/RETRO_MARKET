@@ -15,18 +15,26 @@ import '../../cart/viewmodels/cart_view_model.dart';
 import '../models/notification_item_model.dart';
 import '../viewmodels/notification_view_model.dart';
 
-/// Visual styling tokens per notification category.
+/// Visual styling tokens per notification category or sentiment.
 class _NotificationVisualStyle {
   final IconData icon;
   final Color accentColor;
   final Color backgroundColor;
   final String categoryLabel;
+  final Color? cardUnreadBackgroundColor;
+  final Color? cardBorderColor;
+  final Color? titleColor;
+  final bool isSentimentStyled;
 
   const _NotificationVisualStyle({
     required this.icon,
     required this.accentColor,
     required this.backgroundColor,
     required this.categoryLabel,
+    this.cardUnreadBackgroundColor,
+    this.cardBorderColor,
+    this.titleColor,
+    this.isSentimentStyled = false,
   });
 }
 
@@ -50,12 +58,41 @@ class _NotificationCenterScreenState
   }
 
   _NotificationVisualStyle _resolveVisualStyle(NotificationItemModel item) {
-    if (item.isRejectedOrNegative) {
+    final sentiment = item.resolvedSentiment;
+    if (sentiment == 'POSITIVE') {
+      return _NotificationVisualStyle(
+        icon: Icons.check_circle_outline,
+        accentColor: const Color(0xFF059669),
+        backgroundColor: const Color(0xFFD1FAE5),
+        categoryLabel: item.displayCategoryLabel,
+        cardUnreadBackgroundColor: const Color(0xFFECFDF5),
+        cardBorderColor: const Color(0xFF6EE7B7),
+        titleColor: const Color(0xFF065F46),
+        isSentimentStyled: true,
+      );
+    }
+    if (sentiment == 'NEGATIVE') {
       return _NotificationVisualStyle(
         icon: Icons.cancel_outlined,
         accentColor: const Color(0xFFDC2626),
         backgroundColor: const Color(0xFFFEE2E2),
         categoryLabel: item.displayCategoryLabel,
+        cardUnreadBackgroundColor: const Color(0xFFFEF2F2),
+        cardBorderColor: const Color(0xFFFCA5A5),
+        titleColor: const Color(0xFF991B1B),
+        isSentimentStyled: true,
+      );
+    }
+    if (sentiment == 'WARNING') {
+      return _NotificationVisualStyle(
+        icon: Icons.assignment_late_outlined,
+        accentColor: const Color(0xFFD97706),
+        backgroundColor: const Color(0xFFFEF3C7),
+        categoryLabel: item.displayCategoryLabel,
+        cardUnreadBackgroundColor: const Color(0xFFFFFBEB),
+        cardBorderColor: const Color(0xFFFCD34D),
+        titleColor: const Color(0xFF92400E),
+        isSentimentStyled: true,
       );
     }
     if (item.isAuctionType) {
@@ -366,21 +403,21 @@ class _NotificationCenterScreenState
   ) {
     final style = _resolveVisualStyle(item);
     final isAuctionWon = _isAuctionWonNotification(item);
-    final isNegative = item.isRejectedOrNegative;
+    final hasSentimentStyle = style.isSentimentStyled;
     final isRead = item.isRead;
     final roleKey = item.perspectiveRoleKey;
 
     final Color cardBgColor = isRead
         ? AppColors.surfaceCard.withValues(alpha: 0.72)
-        : (isNegative
-            ? const Color(0xFFFEF2F2)
+        : (hasSentimentStyle && style.cardUnreadBackgroundColor != null
+            ? style.cardUnreadBackgroundColor!
             : style.backgroundColor.withValues(alpha: 0.48));
     final Color cardBorderColor = isRead
-        ? (isNegative
-            ? const Color(0xFFFCA5A5).withValues(alpha: 0.65)
+        ? (hasSentimentStyle && style.cardBorderColor != null
+            ? style.cardBorderColor!.withValues(alpha: 0.65)
             : AppColors.borderWarm.withValues(alpha: 0.75))
-        : (isNegative
-            ? const Color(0xFFFCA5A5)
+        : (hasSentimentStyle && style.cardBorderColor != null
+            ? style.cardBorderColor!
             : style.accentColor.withValues(alpha: 0.48));
 
     return Material(
@@ -404,28 +441,28 @@ class _NotificationCenterScreenState
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Category Icon
+              // Category / Sentiment Icon
               Container(
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: isNegative
-                      ? const Color(0xFFFEE2E2)
+                  color: hasSentimentStyle
+                      ? style.backgroundColor
                       : (isRead
                           ? style.backgroundColor.withValues(alpha: 0.55)
                           : style.backgroundColor),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: isNegative
-                        ? const Color(0xFFFCA5A5)
+                    color: hasSentimentStyle && style.cardBorderColor != null
+                        ? style.cardBorderColor!
                         : style.accentColor
                             .withValues(alpha: isRead ? 0.16 : 0.32),
                   ),
                 ),
                 child: Icon(
                   style.icon,
-                  color: isNegative
-                      ? const Color(0xFFDC2626)
+                  color: hasSentimentStyle
+                      ? style.accentColor
                       : (isRead
                           ? style.accentColor.withValues(alpha: 0.58)
                           : style.accentColor),
@@ -454,16 +491,17 @@ class _NotificationCenterScreenState
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: isNegative
-                                      ? const Color(0xFFFEE2E2)
+                                  color: hasSentimentStyle
+                                      ? style.backgroundColor
                                       : (isRead
                                           ? style.backgroundColor
                                               .withValues(alpha: 0.5)
                                           : style.backgroundColor),
                                   borderRadius: DesignTokens.borderRadiusFull,
                                   border: Border.all(
-                                    color: isNegative
-                                        ? const Color(0xFFFCA5A5)
+                                    color: hasSentimentStyle &&
+                                            style.cardBorderColor != null
+                                        ? style.cardBorderColor!
                                         : style.accentColor.withValues(
                                             alpha: isRead ? 0.15 : 0.28,
                                           ),
@@ -476,8 +514,8 @@ class _NotificationCenterScreenState
                                     fontWeight: isRead
                                         ? FontWeight.w600
                                         : FontWeight.w800,
-                                    color: isNegative
-                                        ? const Color(0xFFDC2626)
+                                    color: hasSentimentStyle
+                                        ? style.accentColor
                                         : (isRead
                                             ? style.accentColor
                                                 .withValues(alpha: 0.65)
@@ -518,9 +556,7 @@ class _NotificationCenterScreenState
                                 width: 8,
                                 height: 8,
                                 decoration: BoxDecoration(
-                                  color: isNegative
-                                      ? const Color(0xFFDC2626)
-                                      : style.accentColor,
+                                  color: style.accentColor,
                                   shape: BoxShape.circle,
                                 ),
                               ),
@@ -537,10 +573,10 @@ class _NotificationCenterScreenState
                       style: AppTypography.labelStrong.copyWith(
                         fontSize: 14,
                         fontWeight: isRead ? FontWeight.w600 : FontWeight.w800,
-                        color: isNegative
+                        color: hasSentimentStyle && style.titleColor != null
                             ? (isRead
-                                ? const Color(0xFF991B1B).withValues(alpha: 0.78)
-                                : const Color(0xFF991B1B))
+                                ? style.titleColor!.withValues(alpha: 0.78)
+                                : style.titleColor!)
                             : (isRead
                                 ? AppColors.textMuted
                                 : AppColors.textCharcoal),

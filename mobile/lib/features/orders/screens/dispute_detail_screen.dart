@@ -118,10 +118,11 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
     final bool isSeller =
         dispute != null && currentUserId != null && currentUserId == dispute.sellerId;
 
-    final bool showGeneralEvidenceBottomBar = dispute != null &&
-        !dispute.isTerminal &&
-        !dispute.isInstantRefunded &&
-        !dispute.needsEvidenceFromRole(isBuyer: isBuyer, isSeller: isSeller);
+    final bool canSubmitEvidence = dispute != null &&
+        dispute.canSubmitEvidenceForRole(
+          isBuyer: isBuyer,
+          isSeller: isSeller,
+        );
 
     return Scaffold(
       backgroundColor: AppColors.canvasParchment,
@@ -130,15 +131,14 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         title: Text(
-          dispute != null
-              ? 'Hồ sơ khiếu nại ${dispute.disputeCode}'
-              : 'Chi tiết khiếu nại',
+          isSeller
+              ? 'Xử lý khiếu nại từ khách'
+              : (isBuyer ? 'Yêu cầu trả hàng / hoàn tiền' : 'Chi tiết khiếu nại'),
           style: AppTypography.headingMedium.copyWith(fontSize: 18),
         ),
       ),
-      bottomNavigationBar: showGeneralEvidenceBottomBar
-          ? _buildBottomActionBar(dispute)
-          : null,
+      bottomNavigationBar:
+          canSubmitEvidence ? _buildBottomActionBar(dispute) : null,
       body: SafeArea(
         child: vm.state.when(
           initial: () => const Center(
@@ -174,32 +174,17 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
     required bool isBuyer,
     required bool isSeller,
   }) {
-    return Column(
-      children: [
-        if (isBuyer || isSeller)
-          RoleContextBanner(
-            role: isSeller
-                ? UserPerspectiveRole.seller
-                : UserPerspectiveRole.buyer,
-            counterpartyName: isSeller
-                ? dispute.order?.buyerName
-                : dispute.order?.shopName,
-          ),
-        Expanded(
-          child: RefreshIndicator(
-            color: AppColors.pineDeep,
-            onRefresh: () => ref
-                .read(disputeViewModelProvider)
-                .loadDisputeDetail(widget.disputeId),
-            child: _buildDisputeBody(
-              dispute,
-              vm,
-              isBuyer: isBuyer,
-              isSeller: isSeller,
-            ),
-          ),
-        ),
-      ],
+    return RefreshIndicator(
+      color: AppColors.pineDeep,
+      onRefresh: () => ref
+          .read(disputeViewModelProvider)
+          .loadDisputeDetail(widget.disputeId),
+      child: _buildDisputeBody(
+        dispute,
+        vm,
+        isBuyer: isBuyer,
+        isSeller: isSeller,
+      ),
     );
   }
 
@@ -221,8 +206,12 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
         _buildFourStageStepperCard(dispute),
         const SizedBox(height: 14),
 
-        // 3. Evidence Request Banner (NEED_MORE_EVIDENCE / NEED_MORE_INFO)
-        if (dispute.isNeedMoreEvidence) ...[
+        // 3. Evidence Request Banner (NEED_MORE_EVIDENCE / NEED_MORE_INFO — supports multiple rounds)
+        if (dispute.isNeedMoreEvidence ||
+            dispute.isEvidenceRequestedForRole(
+              isBuyer: isBuyer,
+              isSeller: isSeller,
+            )) ...[
           _buildEvidenceRequestBanner(
             dispute,
             vm,
@@ -414,15 +403,34 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
     required bool isBuyer,
     required bool isSeller,
   }) {
-    final String roleTag = isBuyer
-        ? 'Vai trò: Người mua'
-        : (isSeller ? 'Vai trò: Người bán (Shop)' : 'Đơn hàng: ${dispute.orderCode}');
+    final String buyerName = dispute.order?.buyerName.trim() ?? '';
+    final String sellerName = dispute.order?.shopName.trim() ?? '';
+    final String? rolePillLabel = isSeller
+        ? (buyerName.isNotEmpty
+            ? 'Khiếu nại từ khách • Khách: $buyerName'
+            : 'Khiếu nại từ khách')
+        : (isBuyer
+            ? (sellerName.isNotEmpty
+                ? 'Khiếu nại của bạn • Shop: $sellerName'
+                : 'Khiếu nại của bạn')
+            : null);
 
-    return RetroPineSpotlightContainer(
+    return RoleHeaderSpotlightContainer(
+      role: isSeller ? UserPerspectiveRole.seller : UserPerspectiveRole.buyer,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (rolePillLabel != null) ...[
+            RoleHeaderContextPill(
+              icon: isSeller
+                  ? Icons.storefront_rounded
+                  : Icons.shopping_bag_outlined,
+              label: rolePillLabel,
+              uppercase: false,
+            ),
+            const SizedBox(height: 10),
+          ],
           Row(
             children: [
               Expanded(
@@ -433,15 +441,17 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
                       'Mã khiếu nại: ${dispute.disputeCode}',
                       style: AppTypography.headingSmall.copyWith(
                         fontSize: 15,
-                        color: AppColors.textLight,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Đơn ${dispute.orderCode} • $roleTag',
+                      'Đơn hàng: ${dispute.orderCode}',
                       style: AppTypography.caption.copyWith(
-                        fontSize: 11.5,
-                        color: AppColors.creamBadgeBg.withValues(alpha: 0.88),
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.9),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -666,7 +676,7 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
     required bool isBuyer,
     required bool isSeller,
   }) {
-    final bool isMyTurn = dispute.needsEvidenceFromRole(
+    final bool isMyTurn = dispute.isEvidenceRequestedForRole(
       isBuyer: isBuyer,
       isSeller: isSeller,
     );
@@ -1946,8 +1956,13 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
               spacing: 8,
               runSpacing: 8,
               children: evidence.attachmentUrls.map((rawUrl) {
+                final cleanedRaw = rawUrl.trim().replaceAll(
+                      RegExp(r'(/storage)+/', caseSensitive: false),
+                      '/storage/',
+                    );
                 final normalized =
-                    ProductImageResolver.normalizeImageUrl(rawUrl) ?? rawUrl;
+                    ProductImageResolver.normalizeImageUrl(cleanedRaw) ??
+                        cleanedRaw;
                 final isVideo = DisputeModel.isVideoPath(normalized);
 
                 if (isVideo) {
@@ -1991,27 +2006,61 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
 
                 return InkWell(
                   borderRadius: DesignTokens.borderRadiusMd,
-                  onTap: () => _openMediaUrl(normalized),
+                  onTap: () => _showEvidenceImageLightbox(
+                    normalized,
+                    caption: '${evidence.roleBadgeLabel} • ${evidence.uploaderName}',
+                  ),
                   child: ClipRRect(
                     borderRadius: DesignTokens.borderRadiusMd,
                     child: Container(
-                      width: 66,
-                      height: 66,
+                      width: 78,
+                      height: 78,
                       decoration: BoxDecoration(
                         borderRadius: DesignTokens.borderRadiusMd,
                         border: Border.all(color: AppColors.borderWarm),
                         color: AppColors.surfaceWarm,
                       ),
-                      child: CachedNetworkImage(
-                        imageUrl: normalized,
-                        fit: BoxFit.cover,
-                        errorWidget: (_, _, _) => const Center(
-                          child: Icon(
-                            Icons.image_outlined,
-                            size: 22,
-                            color: AppColors.pineDeep,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CachedNetworkImage(
+                            imageUrl: normalized,
+                            fit: BoxFit.cover,
+                            placeholder: (_, __) => const Center(
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.pineDeep,
+                                ),
+                              ),
+                            ),
+                            errorWidget: (_, __, ___) => const Center(
+                              child: Icon(
+                                Icons.broken_image_outlined,
+                                size: 22,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
                           ),
-                        ),
+                          Positioned(
+                            right: 4,
+                            bottom: 4,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Icon(
+                                Icons.zoom_in_rounded,
+                                size: 12,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -2021,6 +2070,105 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  Future<void> _showEvidenceImageLightbox(
+    String imageUrl, {
+    String? caption,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.88),
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(14),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: ClipRRect(
+                      borderRadius: DesignTokens.borderRadiusLg,
+                      child: InteractiveViewer(
+                        minScale: 1.0,
+                        maxScale: 4.0,
+                        child: CachedNetworkImage(
+                          imageUrl: imageUrl,
+                          fit: BoxFit.contain,
+                          placeholder: (_, __) => const SizedBox(
+                            width: 160,
+                            height: 160,
+                            child: Center(
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          errorWidget: (_, __, ___) => Container(
+                            padding: const EdgeInsets.all(24),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceCard,
+                              borderRadius: DesignTokens.borderRadiusLg,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.broken_image_outlined,
+                                  size: 36,
+                                  color: AppColors.textMuted,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Không tải được ảnh bằng chứng',
+                                  style: AppTypography.bodySmall.copyWith(
+                                    color: AppColors.textCharcoal,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                TextButton(
+                                  onPressed: () => _openMediaUrl(imageUrl),
+                                  child: const Text('Mở bằng trình duyệt'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (caption != null && caption.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      caption,
+                      textAlign: TextAlign.center,
+                      style: AppTypography.caption.copyWith(
+                        color: Colors.white.withValues(alpha: 0.92),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: IconButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -2040,7 +2188,7 @@ class _DisputeDetailScreenState extends ConsumerState<DisputeDetailScreen> {
             key: const Key('btn_submit_counter_evidence'),
             icon: const Icon(Icons.add_photo_alternate_outlined, size: 19),
             label: const Text(
-              'Nộp thêm chứng cứ giải trình',
+              'Bổ sung thêm chứng cứ',
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
             style: ElevatedButton.styleFrom(

@@ -351,28 +351,31 @@
                                 </td>
                                 <td class="py-4 pl-2 pr-5 text-right whitespace-nowrap">
                                     @php
-                                        $canApproveRelease = !empty($summary['can_manual_release'])
-                                            && auth()->user()
-                                            && (auth()->user()->isAdmin() || auth()->user()->isModerator());
+                                        $authUser = auth()->user();
+                                        $authRole = $authUser?->role instanceof \BackedEnum
+                                            ? strtoupper((string) $authUser->role->value)
+                                            : strtoupper((string) ($authUser?->role ?? ''));
+                                        $isAdminUser = $authRole === 'ADMIN';
+                                        $canApproveRelease = $isAdminUser && !empty($summary['can_manual_release']);
+                                        $releaseAmount = (float) ($summary['release_amount'] ?? ($order->seller_net_amount > 0 ? $order->seller_net_amount : $order->item_subtotal));
                                     @endphp
                                     <div class="inline-flex items-center justify-end gap-2">
                                         @if($canApproveRelease)
-                                            <form
-                                                method="POST"
-                                                action="{{ route('admin.escrow.release', $order->id) }}"
-                                                onclick="event.stopPropagation()"
-                                                onsubmit="return confirm('Xác nhận duyệt giải ngân tiền hàng đơn #{{ $order->order_code }} vào số dư khả dụng của người bán?');"
-                                                class="inline-block"
+                                            <button
+                                                type="button"
+                                                onclick="openEscrowReleaseModal(this, event)"
+                                                data-action-url="{{ route('admin.escrow.release', $order->id) }}"
+                                                data-order-code="#{{ $order->order_code }}"
+                                                data-seller-name="{{ $sellerName }}"
+                                                data-release-amount="{{ number_format($releaseAmount) }} đ"
+                                                style="background-color: #0F6E50; color: #FFFFFF;"
+                                                onmouseover="this.style.backgroundColor='#0B533C'"
+                                                onmouseout="this.style.backgroundColor='#0F6E50'"
+                                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap border-0"
+                                                title="Admin chủ động giải ngân tiền hàng cho người bán"
                                             >
-                                                @csrf
-                                                <button
-                                                    type="submit"
-                                                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#148F68] hover:bg-[#0F7655] text-white text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                                                    title="Duyệt giải ngân tiền hàng cho người bán"
-                                                >
-                                                    Duyệt giải ngân
-                                                </button>
-                                            </form>
+                                                Giải ngân
+                                            </button>
                                         @endif
                                         <button
                                             type="button"
@@ -514,6 +517,108 @@
                 </div>
             @endif
 
+            @php
+                $modalAuthUser = auth()->user();
+                $modalAuthRole = $modalAuthUser?->role instanceof \BackedEnum
+                    ? strtoupper((string) $modalAuthUser->role->value)
+                    : strtoupper((string) ($modalAuthUser?->role ?? ''));
+            @endphp
+            @if($modalAuthRole === 'ADMIN')
+                <!-- Modal xác nhận mã PIN giải ngân Escrow -->
+                <div
+                    id="escrow-release-pin-modal"
+                    style="display: none; position: fixed; inset: 0; z-index: 60; background-color: rgba(15, 23, 42, 0.55); align-items: center; justify-content: center; padding: 16px;"
+                    onclick="if (event.target === this) closeEscrowReleaseModal();"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="escrow-release-modal-title"
+                >
+                    <div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl w-full max-w-md overflow-hidden" onclick="event.stopPropagation()">
+                        <div class="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-3 bg-[#F8FAFC]">
+                            <div class="flex items-center gap-2.5">
+                                <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#ECFDF5] text-[#0F6E50] border border-[#A7F3D0]">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                    </svg>
+                                </span>
+                                <h3 id="escrow-release-modal-title" class="text-sm font-bold text-[#0F172A]">
+                                    Xác nhận giải ngân Escrow
+                                </h3>
+                            </div>
+                            <button
+                                type="button"
+                                onclick="closeEscrowReleaseModal()"
+                                class="text-[#64748B] hover:text-[#0F172A] p-1 rounded-lg cursor-pointer"
+                                aria-label="Đóng hộp thoại"
+                            >
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        </div>
+
+                        <form id="escrow-release-pin-form" method="POST" action="">
+                            @csrf
+                            <div class="p-6 space-y-4">
+                                <div class="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-2.5 text-xs">
+                                    <div class="flex items-center justify-between gap-3">
+                                        <span class="text-[#64748B]">Mã đơn hàng</span>
+                                        <span id="escrow-modal-order-code" class="font-mono font-bold text-[#0F172A]">—</span>
+                                    </div>
+                                    <div class="flex items-center justify-between gap-3">
+                                        <span class="text-[#64748B]">Người bán nhận tiền</span>
+                                        <span id="escrow-modal-seller-name" class="font-semibold text-[#0F172A] text-right">—</span>
+                                    </div>
+                                    <div class="flex items-center justify-between gap-3 pt-2 border-t border-[#E2E8F0]">
+                                        <span class="text-[#64748B] font-medium">Số tiền thực nhận</span>
+                                        <span id="escrow-modal-release-amount" class="font-mono text-sm font-bold text-[#0F6E50] tabular-nums">—</span>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label for="escrow-release-pin-input" class="block text-xs font-semibold text-[#0F172A] mb-1.5">
+                                        Mã PIN bảo mật Quản trị viên (6 số)
+                                    </label>
+                                    <input
+                                        type="password"
+                                        id="escrow-release-pin-input"
+                                        name="pin"
+                                        inputmode="numeric"
+                                        maxlength="6"
+                                        autocomplete="off"
+                                        required
+                                        placeholder="Nhập mã PIN 6 số"
+                                        class="w-full px-3.5 py-2.5 text-center font-mono text-base tracking-[0.35em] border border-[#CBD5E1] rounded-xl bg-white text-[#0F172A] placeholder:tracking-normal placeholder:font-sans placeholder:text-xs placeholder:text-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#0F6E50]/25 focus:border-[#0F6E50]"
+                                    >
+                                    <p class="text-[11px] text-[#64748B] mt-1.5">
+                                        Tiền hàng sẽ được chuyển ngay vào số dư ví khả dụng của người bán và ghi nhận vào lịch sử sổ cái.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="px-6 py-4 bg-[#F8FAFC] border-t border-[#E2E8F0] flex items-center justify-end gap-2.5">
+                                <button
+                                    type="button"
+                                    onclick="closeEscrowReleaseModal()"
+                                    class="px-4 py-2 rounded-lg text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] transition-colors cursor-pointer"
+                                >
+                                    Hủy
+                                </button>
+                                <button
+                                    type="submit"
+                                    style="background-color: #0F6E50; color: #FFFFFF;"
+                                    onmouseover="this.style.backgroundColor='#0B533C'"
+                                    onmouseout="this.style.backgroundColor='#0F6E50'"
+                                    class="px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer border-0"
+                                >
+                                    Xác nhận giải ngân
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            @endif
+
             <script>
                 function toggleEscrowDetail(orderId, event, fromButton) {
                     if (!fromButton && event && event.target && event.target.closest('a, button')) {
@@ -546,6 +651,51 @@
                         }
                     }
                 }
+
+                function openEscrowReleaseModal(button, event) {
+                    if (event) {
+                        event.stopPropagation();
+                    }
+                    var modal = document.getElementById('escrow-release-pin-modal');
+                    var form = document.getElementById('escrow-release-pin-form');
+                    var pinInput = document.getElementById('escrow-release-pin-input');
+                    if (!modal || !form || !button) {
+                        return;
+                    }
+
+                    form.action = button.dataset.actionUrl || '';
+                    var orderEl = document.getElementById('escrow-modal-order-code');
+                    var sellerEl = document.getElementById('escrow-modal-seller-name');
+                    var amountEl = document.getElementById('escrow-modal-release-amount');
+                    if (orderEl) orderEl.textContent = button.dataset.orderCode || '—';
+                    if (sellerEl) sellerEl.textContent = button.dataset.sellerName || '—';
+                    if (amountEl) amountEl.textContent = button.dataset.releaseAmount || '—';
+
+                    if (pinInput) {
+                        pinInput.value = '';
+                    }
+                    modal.style.display = 'flex';
+                    if (pinInput) {
+                        setTimeout(function () { pinInput.focus(); }, 30);
+                    }
+                }
+
+                function closeEscrowReleaseModal() {
+                    var modal = document.getElementById('escrow-release-pin-modal');
+                    var pinInput = document.getElementById('escrow-release-pin-input');
+                    if (pinInput) {
+                        pinInput.value = '';
+                    }
+                    if (modal) {
+                        modal.style.display = 'none';
+                    }
+                }
+
+                document.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') {
+                        closeEscrowReleaseModal();
+                    }
+                });
             </script>
         @else
             <div class="overflow-x-auto">

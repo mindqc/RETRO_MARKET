@@ -162,18 +162,93 @@
     $latestResultItems = session('job_result') ? $formatResultSummary(session('job_result')) : [];
 @endphp
 
+@if(!($isUnlocked ?? false))
+    <div class="space-y-6">
+        <div>
+            <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
+                <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A] transition-colors">Tổng quan</a>
+                <span>&rsaquo;</span>
+                <span class="text-[#0F172A] font-medium">Công cụ chạy thử</span>
+            </nav>
+            <h1 class="text-2xl font-bold tracking-tight text-[#0F172A]">Công cụ chạy thử</h1>
+        </div>
+
+        <div class="max-w-md mx-auto pt-4 pb-8">
+            <div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+                <div class="px-6 pt-7 pb-5 text-center border-b border-[#F1F5F9]">
+                    <span class="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#ECFDF5] text-[#148F68] border border-[#A7F3D0] mb-3.5">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                        </svg>
+                    </span>
+                    <h2 class="text-base font-bold text-[#0F172A]">Cổng xác thực mã PIN</h2>
+                    <p class="text-xs text-[#64748B] mt-1.5 leading-relaxed">
+                        Khu vực này dành riêng cho Quản trị viên để điều phối dữ liệu chạy thử. Vui lòng nhập mã PIN bảo mật để tiếp tục.
+                    </p>
+                </div>
+
+                <form method="POST" action="{{ route('admin.dev_tools.unlock') }}" class="p-6 space-y-4">
+                    @csrf
+                    <div>
+                        <label for="dev-tools-pin-input" class="block text-xs font-semibold text-[#0F172A] mb-1.5">
+                            Mã PIN bảo mật (6 số)
+                        </label>
+                        <input
+                            type="password"
+                            id="dev-tools-pin-input"
+                            name="pin"
+                            inputmode="numeric"
+                            maxlength="6"
+                            autocomplete="off"
+                            autofocus
+                            required
+                            placeholder="Nhập mã PIN"
+                            class="w-full px-4 py-3 text-center font-mono text-lg tracking-[0.4em] border border-[#CBD5E1] rounded-xl bg-white text-[#0F172A] placeholder:tracking-normal placeholder:font-sans placeholder:text-xs placeholder:text-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/25 focus:border-[#148F68]"
+                        >
+                    </div>
+
+                    <button
+                        type="submit"
+                        style="background-color: #148F68; color: #FFFFFF;"
+                        onmouseover="this.style.backgroundColor='#0F7655'"
+                        onmouseout="this.style.backgroundColor='#148F68'"
+                        class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl transition-colors cursor-pointer border-0"
+                    >
+                        <span>Mở khóa Công cụ chạy thử</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+@else
 <div class="space-y-6">
     <!-- Đường dẫn và tiêu đề trang -->
-    <div>
-        <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
-            <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A] transition-colors">Tổng quan</a>
-            <span>&rsaquo;</span>
-            <span class="text-[#0F172A] font-medium">Công cụ chạy thử</span>
-        </nav>
-        <h1 class="text-2xl font-bold tracking-tight text-[#0F172A]">Công cụ chạy thử</h1>
-        <p class="text-sm text-[#64748B] mt-1">
-            Hỗ trợ làm mới dữ liệu mẫu, nạp nhanh bài chờ duyệt và tua nhanh các chu trình tự động khi trình diễn ứng dụng.
-        </p>
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+            <nav class="flex items-center gap-2 text-xs text-[#64748B] mb-1.5">
+                <a href="{{ route('admin.dashboard') }}" class="hover:text-[#0F172A] transition-colors">Tổng quan</a>
+                <span>&rsaquo;</span>
+                <span class="text-[#0F172A] font-medium">Công cụ chạy thử</span>
+            </nav>
+            <h1 class="text-2xl font-bold tracking-tight text-[#0F172A]">Công cụ chạy thử</h1>
+            <p class="text-sm text-[#64748B] mt-1">
+                Hỗ trợ làm mới dữ liệu mẫu, nạp nhanh bài chờ duyệt và tua nhanh các chu trình tự động khi trình diễn ứng dụng.
+            </p>
+        </div>
+
+        <form method="POST" action="{{ route('admin.dev_tools.lock') }}" class="shrink-0 sm:pt-4">
+            @csrf
+            <button
+                type="submit"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#475569] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] hover:text-[#0F172A] transition-colors cursor-pointer"
+                title="Khóa lại phiên truy cập Công cụ chạy thử"
+            >
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span>Khóa lại</span>
+            </button>
+        </form>
     </div>
 
     <!-- Thanh trạng thái chế độ chạy thử & 3 mốc thời gian rút gọn -->
@@ -263,10 +338,9 @@
                 <form
                     method="POST"
                     action="{{ route('admin.dev-tools.reset-app-data') }}"
-                    onsubmit="return handleResetAppDataSubmit(this)"
+                    onsubmit="return confirm('Xác nhận khôi phục toàn bộ phiên đấu giá mẫu về trạng thái đang diễn ra? Các lượt trả giá cũ trên phiên mẫu sẽ bị xóa.');"
                 >
                     @csrf
-                    <input type="hidden" name="pin" value="">
                     <button
                         type="submit"
                         class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
@@ -455,18 +529,5 @@
         </div>
     </div>
 </div>
-
-<script>
-    function handleResetAppDataSubmit(form) {
-        const pin = window.prompt('Nhập mã PIN (123456) để xác nhận khôi phục dữ liệu đấu giá mẫu:');
-        if (pin === null || pin.trim() === '') {
-            return false;
-        }
-        const pinInput = form.querySelector('input[name="pin"]');
-        if (pinInput) {
-            pinInput.value = pin.trim();
-        }
-        return true;
-    }
-</script>
+@endif
 @endsection

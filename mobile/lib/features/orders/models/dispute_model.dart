@@ -28,6 +28,8 @@ class DisputeModel {
   // 4-Stage Return/Refund Workflow fields
   final String? evidenceRequestedFrom; // BUYER, SELLER, BOTH
   final String? evidenceRequestNote;
+  final bool? serverCanSubmitEvidence;
+  final bool? serverIsEvidenceRequestedForMe;
   final double? sellerOfferAmount;
   final String? sellerOfferNote;
   final String? returnTrackingCode;
@@ -63,6 +65,8 @@ class DisputeModel {
     this.adminResolutionNote,
     this.evidenceRequestedFrom,
     this.evidenceRequestNote,
+    this.serverCanSubmitEvidence,
+    this.serverIsEvidenceRequestedForMe,
     this.sellerOfferAmount,
     this.sellerOfferNote,
     this.returnTrackingCode,
@@ -111,6 +115,37 @@ class DisputeModel {
     final deadline = sellerDisputeDeadlineAt;
     if (deadline == null) return true;
     return DateTime.now().isBefore(deadline);
+  }
+
+  /// Server-backed flag indicating whether the current user can submit additional evidence.
+  bool get canSubmitEvidence =>
+      serverCanSubmitEvidence ??
+      (isOpen || isUnderReview || isNeedMoreEvidence || isSellerDisputing);
+
+  /// Server-backed flag indicating whether Admin is currently requesting evidence from the current user.
+  bool get isEvidenceRequestedForMe => serverIsEvidenceRequestedForMe ?? false;
+
+  /// Role-aware check for whether the active user may submit additional evidence (supports multiple rounds).
+  bool canSubmitEvidenceForRole({
+    required bool isBuyer,
+    required bool isSeller,
+  }) {
+    if (serverCanSubmitEvidence != null) {
+      return serverCanSubmitEvidence!;
+    }
+    return (isBuyer || isSeller) &&
+        (isOpen || isUnderReview || isNeedMoreEvidence || isSellerDisputing);
+  }
+
+  /// Role-aware check for whether Admin is actively requesting evidence from the current user.
+  bool isEvidenceRequestedForRole({
+    required bool isBuyer,
+    required bool isSeller,
+  }) {
+    if (serverIsEvidenceRequestedForMe != null) {
+      return serverIsEvidenceRequestedForMe!;
+    }
+    return needsEvidenceFromRole(isBuyer: isBuyer, isSeller: isSeller);
   }
 
   /// Checks whether Admin requested additional evidence from the current user's role.
@@ -366,6 +401,15 @@ class DisputeModel {
       evidenceRequestNote: SafeJsonParser.toNullableString(
         json['evidence_request_note'],
       ),
+      serverCanSubmitEvidence: json.containsKey('can_submit_evidence') &&
+              json['can_submit_evidence'] != null
+          ? SafeJsonParser.toBool(json['can_submit_evidence'])
+          : null,
+      serverIsEvidenceRequestedForMe:
+          json.containsKey('is_evidence_requested_for_me') &&
+                  json['is_evidence_requested_for_me'] != null
+              ? SafeJsonParser.toBool(json['is_evidence_requested_for_me'])
+              : null,
       sellerOfferAmount: SafeJsonParser.toNullableDouble(
         json['seller_offer_amount'],
       ),
@@ -421,6 +465,8 @@ class DisputeModel {
       'admin_resolution_note': adminResolutionNote,
       'evidence_requested_from': evidenceRequestedFrom,
       'evidence_request_note': evidenceRequestNote,
+      'can_submit_evidence': canSubmitEvidence,
+      'is_evidence_requested_for_me': isEvidenceRequestedForMe,
       'seller_offer_amount': sellerOfferAmount,
       'seller_offer_note': sellerOfferNote,
       'return_tracking_code': returnTrackingCode,

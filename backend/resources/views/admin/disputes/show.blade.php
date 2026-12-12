@@ -273,6 +273,7 @@
                             <button
                                 type="submit"
                                 class="shrink-0 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer"
+                                style="background-color: #148F68; color: #ffffff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;"
                             >
                                 Đổi
                             </button>
@@ -648,7 +649,9 @@
                             </div>
 
                             <div class="flex justify-end">
-                                <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition-colors cursor-pointer">
+                                <button type="submit"
+                                        class="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition-colors cursor-pointer"
+                                        style="background-color: #d97706; color: #ffffff; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 600; cursor: pointer;">
                                     Gửi yêu cầu bổ sung chứng cứ
                                 </button>
                             </div>
@@ -690,7 +693,8 @@
                                         name="verdict"
                                         value="INSTANT_REFUND"
                                         onclick="return confirm('Xác nhận HOÀN TIỀN NGAY (Không trả hàng) cho người mua? Hệ thống sẽ thực thi hoàn tiền ngay (trừ Escrow hoặc cấn trừ ví người bán) và mở thời hạn 2 ngày cho Shop khiếu nại ngược.');"
-                                        class="px-4 py-3 text-xs font-bold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer text-center">
+                                        class="px-4 py-3 text-xs font-bold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer text-center"
+                                        style="background-color: #148F68; color: #ffffff; border: none; padding: 12px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">
                                     Hoàn tiền ngay<br>
                                     <span class="font-normal opacity-90 text-[11px]">(Không trả hàng)</span>
                                 </button>
@@ -698,7 +702,8 @@
                                         name="verdict"
                                         value="APPROVE_RETURN"
                                         onclick="return confirm('Xác nhận DUYỆT TRẢ HÀNG & HOÀN TIỀN? Hệ thống sẽ đặt hạn gửi trả 6 ngày và gửi thông báo để Người bán chọn phương án xử lý.');"
-                                        class="px-4 py-3 text-xs font-bold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer text-center">
+                                        class="px-4 py-3 text-xs font-bold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer text-center"
+                                        style="background-color: #2563eb; color: #ffffff; border: none; padding: 12px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">
                                     Duyệt Trả hàng &amp; Hoàn tiền<br>
                                     <span class="font-normal opacity-90 text-[11px]">(Chuyển Shop chọn phương án)</span>
                                 </button>
@@ -706,7 +711,8 @@
                                         name="verdict"
                                         value="REJECT_DISPUTE"
                                         onclick="return confirm('Xác nhận TỪ CHỐI khiếu nại? Đơn hàng sẽ được mở khóa tạm giữ và thông báo kết quả cho hai bên.');"
-                                        class="px-4 py-3 text-xs font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer text-center">
+                                        class="px-4 py-3 text-xs font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer text-center"
+                                        style="background-color: #e11d48; color: #ffffff; border: none; padding: 12px 16px; border-radius: 8px; font-weight: 700; cursor: pointer;">
                                     Từ chối khiếu nại<br>
                                     <span class="font-normal opacity-90 text-[11px]">(Giữ nguyên đơn cho Shop)</span>
                                 </button>
@@ -753,14 +759,16 @@
                                         name="verdict"
                                         value="COMPENSATE_SELLER"
                                         onclick="return confirm('Xác nhận CHẤP NHẬN ĐỀN BÙ CHO SHOP? Hệ thống sẽ ghi có tiền đền bù vào ví khả dụng của Người bán và chuyển hồ sơ sang Đã đền bù cho Shop.');"
-                                        class="flex-1 px-5 py-3 text-xs font-bold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer text-center">
+                                        class="flex-1 px-5 py-3 text-xs font-bold rounded-lg bg-[#148F68] text-white hover:bg-[#0F7655] transition-colors cursor-pointer text-center"
+                                        style="background-color: #148F68; color: #ffffff; border: none; padding: 12px 20px; border-radius: 8px; font-weight: 700; cursor: pointer;">
                                     Chấp nhận đền bù cho Shop
                                 </button>
                                 <button type="submit"
                                         name="verdict"
                                         value="KEEP_BUYER_REFUND"
                                         onclick="return confirm('Xác nhận GIỮ NGUYÊN HOÀN TIỀN CHO NGƯỜI MUA? Hồ sơ khiếu nại sẽ được đóng lại (CLOSED) và gửi thông báo cho hai bên.');"
-                                        class="flex-1 px-5 py-3 text-xs font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer text-center">
+                                        class="flex-1 px-5 py-3 text-xs font-bold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer text-center"
+                                        style="background-color: #e11d48; color: #ffffff; border: none; padding: 12px 20px; border-radius: 8px; font-weight: 700; cursor: pointer;">
                                     Giữ nguyên hoàn tiền cho Người mua
                                 </button>
                             </div>

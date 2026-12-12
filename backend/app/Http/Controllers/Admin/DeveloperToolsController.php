@@ -39,23 +39,99 @@ class DeveloperToolsController extends Controller
         'https://images.unsplash.com/photo-1512436991641-6745cdb1723f?auto=format&fit=crop&w=900&q=80',
     ];
 
+    private const UNLOCK_SESSION_KEY = 'dev_tools_unlocked';
+
     public function __construct(
         protected SystemDevToolsService $devToolsService,
         protected PlatformConfigService $configService
     ) {}
 
     /**
-     * Check Dual-Gate Security (Admin Role + DEMO_MODE=true).
+     * Check Dual-Gate Security (Strict ADMIN Role + DEMO_MODE=true).
      */
     protected function ensureDualGate(Request $request): void
     {
-        if (!config('retromarket.demo_mode', false)) {
-            abort(403, 'Công cụ Developer Tools chỉ khả dụng khi hệ thống chạy ở chế độ DEMO_MODE=true (ADR-05).');
+        $user = $request->user();
+        $roleValue = $user?->role instanceof \BackedEnum
+            ? strtoupper((string) $user->role->value)
+            : strtoupper((string) ($user?->role ?? ''));
+
+        if (! $user || $roleValue !== 'ADMIN') {
+            abort(403, 'Chỉ Quản trị viên cấp cao (Admin) mới có quyền truy cập và thao tác trên Công cụ chạy thử.');
         }
 
-        if (!$request->user()?->isAdmin()) {
-            abort(403, 'Chỉ Quản trị viên cấp cao (Admin) mới có quyền truy cập và thao tác trên Developer Tools.');
+        if (! config('retromarket.demo_mode', false)) {
+            abort(403, 'Công cụ Developer Tools chỉ khả dụng khi hệ thống chạy ở chế độ DEMO_MODE=true (ADR-05).');
         }
+    }
+
+    /**
+     * Verify provided PIN against configured ADMIN_SECURITY_PIN in constant time.
+     */
+    protected function verifySecurityPin(?string $providedPin): bool
+    {
+        $expectedPin = (string) env('ADMIN_SECURITY_PIN', '123456');
+        $cleanPin = trim((string) ($providedPin ?? ''));
+
+        return $cleanPin !== '' && hash_equals($expectedPin, $cleanPin);
+    }
+
+    /**
+     * Determine whether Dev Tools is currently unlocked in this admin session.
+     */
+    protected function isDevToolsUnlocked(Request $request): bool
+    {
+        return $request->session()->get(self::UNLOCK_SESSION_KEY) === true;
+    }
+
+    /**
+     * Protect all POST actions inside Dev Demo against direct URL bypass when locked.
+     */
+    protected function ensureUnlockedOrPin(Request $request): ?RedirectResponse
+    {
+        if ($this->isDevToolsUnlocked($request)) {
+            return null;
+        }
+
+        if ($this->verifySecurityPin($request->input('pin'))) {
+            $request->session()->put(self::UNLOCK_SESSION_KEY, true);
+
+            return null;
+        }
+
+        return redirect()->route('admin.dev_tools.index')
+            ->with('error', 'Vui lòng xác thực mã PIN để mở khóa Công cụ chạy thử trước khi thao tác.');
+    }
+
+    /**
+     * Verify Admin security PIN and unlock Dev Demo for the current session.
+     */
+    public function unlock(Request $request): RedirectResponse
+    {
+        $this->ensureDualGate($request);
+
+        if (! $this->verifySecurityPin($request->input('pin'))) {
+            return redirect()->route('admin.dev_tools.index')
+                ->with('error', 'Mã PIN không chính xác.');
+        }
+
+        $request->session()->put(self::UNLOCK_SESSION_KEY, true);
+
+        return redirect()->route('admin.dev_tools.index')
+            ->with('success', 'Đã mở khóa Công cụ chạy thử.');
+    }
+
+    /**
+     * Re-lock Dev Demo access in the current session.
+     */
+    public function lock(Request $request): RedirectResponse
+    {
+        $this->ensureDualGate($request);
+
+        $request->session()->forget(self::UNLOCK_SESSION_KEY);
+
+        return redirect()->route('admin.dev_tools.index')
+            ->with('success', 'Đã khóa lại Công cụ chạy thử.');
     }
 
     /**
@@ -64,6 +140,16 @@ class DeveloperToolsController extends Controller
     public function index(Request $request): View
     {
         $this->ensureDualGate($request);
+
+        $isUnlocked = $this->isDevToolsUnlocked($request);
+        if (! $isUnlocked) {
+            return view('admin.dev_tools.index', [
+                'isUnlocked' => false,
+                'jobs' => [],
+                'demoTimers' => [],
+                'recentTriggers' => collect(),
+            ]);
+        }
 
         $jobs = [
             'OPEN_SCHEDULED_AUCTIONS' => [
@@ -121,15 +207,18 @@ class DeveloperToolsController extends Controller
             ->limit(8)
             ->get();
 
-        return view('admin.dev_tools.index', compact('jobs', 'demoTimers', 'recentTriggers'));
+        return view('admin.dev_tools.index', compact('isUnlocked', 'jobs', 'demoTimers', 'recentTriggers'));
     }
 
     /**
-     * Trigger a background job manually (Admin only in DEMO_MODE=true).
+     * Trigger a background job manually (Admin only + PIN unlocked in DEMO_MODE=true).
      */
     public function trigger(Request $request): RedirectResponse
     {
         $this->ensureDualGate($request);
+        if ($blocked = $this->ensureUnlockedOrPin($request)) {
+            return $blocked;
+        }
 
         $validated = $request->validate([
             'action_key' => 'required|string|in:OPEN_SCHEDULED_AUCTIONS,CLOSE_EXPIRED_AUCTIONS,EXPIRE_UNPAID_ORDERS,AUTO_COMPLETE_DELIVERED_ORDERS,RUN_ALL_LIFECYCLE_JOBS',
@@ -156,10 +245,8 @@ class DeveloperToolsController extends Controller
     public function resetAppData(Request $request): RedirectResponse
     {
         $this->ensureDualGate($request);
-
-        if ($request->input('pin') !== '123456') {
-            return redirect()->route('admin.dev_tools.index')
-                ->with('error', 'Mã PIN xác nhận không chính xác. Đã hủy thao tác khôi phục.');
+        if ($blocked = $this->ensureUnlockedOrPin($request)) {
+            return $blocked;
         }
 
         try {
@@ -524,6 +611,9 @@ class DeveloperToolsController extends Controller
     public function reopenAuctions(Request $request): RedirectResponse
     {
         $this->ensureDualGate($request);
+        if ($blocked = $this->ensureUnlockedOrPin($request)) {
+            return $blocked;
+        }
 
         try {
             if (!Schema::hasTable('auctions')) {
@@ -693,6 +783,9 @@ class DeveloperToolsController extends Controller
     public function fastForwardAuctions(Request $request): RedirectResponse
     {
         $this->ensureDualGate($request);
+        if ($blocked = $this->ensureUnlockedOrPin($request)) {
+            return $blocked;
+        }
 
         try {
             if (!Schema::hasTable('auctions')) {
@@ -814,6 +907,9 @@ class DeveloperToolsController extends Controller
     public function seedPendingProducts(Request $request): RedirectResponse
     {
         $this->ensureDualGate($request);
+        if ($blocked = $this->ensureUnlockedOrPin($request)) {
+            return $blocked;
+        }
 
         try {
             $count = max(1, min(10, (int) $request->input('count', 3)));

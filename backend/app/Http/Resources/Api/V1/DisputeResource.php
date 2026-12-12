@@ -12,10 +12,39 @@ class DisputeResource extends JsonResource
 
     public function toArray(Request $request): array
     {
-        $resolvedVideoUrl = $this->resolveVideoUrl();
+        $resolvedVideoUrl = DisputeEvidenceResource::normalizeMediaUrl($this->resolveVideoUrl(), $request);
+        $resolvedCounterVideoUrl = DisputeEvidenceResource::normalizeMediaUrl($this->seller_counter_video_url, $request);
         $statusValue = $this->status instanceof DisputeStatus
             ? $this->status->value
             : strtoupper((string) $this->status);
+
+        $user = $request->user();
+        $isBuyer = $user !== null && (int) $user->id === (int) $this->buyer_id;
+        $isSeller = $user !== null && (int) $user->id === (int) $this->seller_id;
+        $isParticipant = $isBuyer || $isSeller;
+
+        $openEvidenceStatuses = [
+            DisputeStatus::OPEN->value,
+            DisputeStatus::UNDER_REVIEW->value,
+            DisputeStatus::NEED_MORE_INFO->value,
+            DisputeStatus::NEED_MORE_EVIDENCE->value,
+            DisputeStatus::SELLER_DISPUTING->value,
+        ];
+        $canSubmitEvidence = $isParticipant && in_array($statusValue, $openEvidenceStatuses, true);
+
+        $requestedFrom = strtoupper(trim((string) ($this->evidence_requested_from ?? '')));
+        $isNeedMoreEvidenceStatus = in_array($statusValue, [
+            DisputeStatus::NEED_MORE_EVIDENCE->value,
+            DisputeStatus::NEED_MORE_INFO->value,
+        ], true);
+        $isEvidenceRequestedForMe = $isParticipant
+            && $isNeedMoreEvidenceStatus
+            && (
+                $requestedFrom === ''
+                || $requestedFrom === 'BOTH'
+                || ($requestedFrom === 'BUYER' && $isBuyer)
+                || ($requestedFrom === 'SELLER' && $isSeller)
+            );
 
         return [
             'id' => $this->id,
@@ -36,6 +65,8 @@ class DisputeResource extends JsonResource
             'status_label' => DisputeStatus::labelFor($statusValue),
             'evidence_requested_from' => $this->evidence_requested_from,
             'evidence_request_note' => $this->evidence_request_note,
+            'can_submit_evidence' => $canSubmitEvidence,
+            'is_evidence_requested_for_me' => $isEvidenceRequestedForMe,
             'admin_verdict' => $this->admin_verdict,
             'partial_refund_to_buyer' => $this->partial_refund_to_buyer !== null ? (float) $this->partial_refund_to_buyer : null,
             'seller_offer_amount' => $this->seller_offer_amount !== null ? (float) $this->seller_offer_amount : null,
@@ -46,7 +77,7 @@ class DisputeResource extends JsonResource
             'return_delivered_at' => $this->return_delivered_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
             'seller_dispute_deadline_at' => $this->seller_dispute_deadline_at?->copy()->setTimezone(self::TIMEZONE)->toIso8601String(),
             'seller_counter_reason' => $this->seller_counter_reason,
-            'seller_counter_video_url' => $this->seller_counter_video_url,
+            'seller_counter_video_url' => $resolvedCounterVideoUrl,
             'resolution_note' => $this->resolution_note,
             'admin_note' => $this->resolution_note,
             'resolved_by_admin_id' => $this->resolved_by_admin_id,

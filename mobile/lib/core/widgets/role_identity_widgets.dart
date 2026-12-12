@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import '../theme/design_tokens.dart';
 
@@ -108,8 +109,98 @@ class RoleBadgePill extends StatelessWidget {
   }
 }
 
-/// Slim banner placed directly beneath the AppBar on Order Detail and Dispute Detail screens
-/// so the user immediately knows whether they are acting as Buyer or Seller (Shop).
+/// Top spotlight header container that visually differentiates Buyer (izithrift Pine Green)
+/// and Seller (Deep Amber `#B45309` → `#D97706`) directly inside Order & Dispute header cards.
+class RoleHeaderSpotlightContainer extends StatelessWidget {
+  final UserPerspectiveRole role;
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  const RoleHeaderSpotlightContainer({
+    super.key,
+    required this.role,
+    required this.child,
+    this.padding = const EdgeInsets.all(DesignTokens.spaceLg),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isSeller = role == UserPerspectiveRole.seller;
+    final List<Color> gradientColors = isSeller
+        ? const [Color(0xFFB45309), Color(0xFFD97706)]
+        : const [AppColors.pineDeep, AppColors.pineBanner];
+    final Color borderColor = isSeller
+        ? const Color(0xFFFDE68A).withValues(alpha: 0.35)
+        : AppColors.accentVintageGold.withValues(alpha: 0.25);
+
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: gradientColors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: DesignTokens.borderRadiusBanner,
+        border: Border.all(color: borderColor, width: 1),
+        boxShadow: DesignTokens.bannerElevation,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Compact pill badge displayed inside dark Buyer/Seller spotlight header cards.
+class RoleHeaderContextPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool uppercase;
+
+  const RoleHeaderContextPill({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.uppercase = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.18),
+        borderRadius: DesignTokens.borderRadiusFull,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.32),
+          width: 0.9,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: Colors.white),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              uppercase ? label.toUpperCase() : label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.caption.copyWith(
+                fontSize: 10.5,
+                letterSpacing: uppercase ? 0.8 : 0.1,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+                height: 1.2,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Optional compact role context bar using friendly consumer-facing wording.
 class RoleContextBanner extends StatelessWidget {
   final UserPerspectiveRole role;
   final String? counterpartyLabel;
@@ -126,13 +217,12 @@ class RoleContextBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = RoleIdentityStyle.of(role);
     final bool isSeller = role == UserPerspectiveRole.seller;
-    final String primaryText = isSeller
-        ? 'Bạn đang xem với vai trò: Người bán (Shop)'
-        : 'Bạn đang xem với vai trò: Người mua';
+    final String primaryText =
+        isSeller ? 'Đơn khách đặt' : 'Đơn bạn đặt mua';
 
     final String trimmedCounterparty = counterpartyName?.trim() ?? '';
     final String effectiveCounterpartyLabel = counterpartyLabel ??
-        (isSeller ? 'Khách mua' : 'Shop');
+        (isSeller ? 'Khách hàng' : 'Mua từ shop');
 
     return Container(
       width: double.infinity,
@@ -154,7 +244,11 @@ class RoleContextBanner extends StatelessWidget {
               shape: BoxShape.circle,
               border: Border.all(color: style.border),
             ),
-            child: Icon(style.icon, size: 14, color: style.foreground),
+            child: Icon(
+              isSeller ? Icons.storefront_rounded : Icons.shopping_bag_outlined,
+              size: 14,
+              color: style.foreground,
+            ),
           ),
           const SizedBox(width: 9),
           Expanded(

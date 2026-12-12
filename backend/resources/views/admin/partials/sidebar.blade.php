@@ -2,10 +2,10 @@
     use App\Support\AdminPermission;
     $user = auth('web')->user();
     $roleValue = $user?->role instanceof \BackedEnum
-        ? strtolower((string) $user->role->value)
-        : strtolower((string) ($user?->role ?? ''));
-    $isAdmin = ($user?->isAdmin() ?? false) || $roleValue === 'admin';
-    $isModerator = $roleValue === 'moderator';
+        ? strtoupper((string) $user->role->value)
+        : strtoupper((string) ($user?->role ?? ''));
+    $isAdmin = $roleValue === 'ADMIN';
+    $isModerator = $roleValue === 'MODERATOR';
     $canAccessOperations = $isAdmin || $isModerator;
 @endphp
 
@@ -179,9 +179,9 @@
                 </a>
             @endif
 
-            @if (config('retromarket.demo_mode', false))
+            @if ($isAdmin && config('retromarket.demo_mode', false))
                 <a href="{{ route('admin.dev_tools.index') }}"
-                   class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.dev_tools.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#D6AE55] hover:bg-[#173B2D] hover:text-white' }}">
+                   class="flex items-center px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors {{ request()->routeIs('admin.dev_tools.*', 'admin.dev-tools.*') ? 'bg-[#148F68] text-white font-semibold' : 'text-[#D6AE55] hover:bg-[#173B2D] hover:text-white' }}">
                     <svg class="w-5 h-5 mr-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
                     </svg>

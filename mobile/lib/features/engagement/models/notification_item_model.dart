@@ -55,6 +55,12 @@ class NotificationItemModel {
       if (json['order_id'] != null &&
           !(payload?.containsKey('order_id') ?? false))
         'order_id': json['order_id'],
+      if (json['role_context'] != null &&
+          !(payload?.containsKey('role_context') ?? false))
+        'role_context': json['role_context'],
+      if (json['sentiment'] != null &&
+          !(payload?.containsKey('sentiment') ?? false))
+        'sentiment': json['sentiment'],
     };
     final effectivePayload = mergedPayload.isNotEmpty ? mergedPayload : null;
 
@@ -285,6 +291,26 @@ class NotificationItemModel {
     return (raw != null && raw.isNotEmpty) ? raw.toLowerCase() : null;
   }
 
+  /// Explicit backend role context (`BUYER` or `SELLER`) from `data['role_context']`.
+  String? get roleContext {
+    final raw = SafeJsonParser.toNullableString(data?['role_context'])?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final upper = raw.toUpperCase();
+    if (upper == 'BUYER' || upper == 'SELLER') return upper;
+    return null;
+  }
+
+  /// Explicit backend notification sentiment (`POSITIVE`, `NEGATIVE`, `WARNING`) from `data['sentiment']`.
+  String? get sentiment {
+    final raw = SafeJsonParser.toNullableString(data?['sentiment'])?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final upper = raw.toUpperCase();
+    if (upper == 'POSITIVE' || upper == 'NEGATIVE' || upper == 'WARNING') {
+      return upper;
+    }
+    return null;
+  }
+
   /// True when this notification represents a seller-side order event
   /// (e.g. `SELLER_NEW_ORDER`, `role == 'seller'`, or `/seller/orders/...` deep link).
   bool get isSellerOrderNotification {
@@ -348,18 +374,113 @@ class NotificationItemModel {
         lowerTitle.contains('đánh giá');
   }
 
-  /// True when the notification communicates a rejection, cancellation, clawback,
-  /// penalty, or failure so it renders with clear red alert styling.
-  bool get isRejectedOrNegative {
+  /// Resolves the notification sentiment (`POSITIVE`, `NEGATIVE`, `WARNING`, or null).
+  /// Strictly prioritizes backend `data['sentiment']`, with role-aware legacy fallbacks.
+  String? get resolvedSentiment {
+    final explicit = sentiment;
+    if (explicit != null) return explicit;
+
+    final resolvedRole = perspectiveRoleKey;
     final upperType = type.trim().toUpperCase();
+    final lowerTitle = title.toLowerCase();
+    final combinedText = '$lowerTitle ${body.toLowerCase()}';
+
+    if (resolvedRole == 'SELLER') {
+      if (combinedText.contains('từ chối khiếu nại') ||
+          combinedText.contains('giữ nguyên cho shop') ||
+          combinedText.contains('được bảo vệ') ||
+          combinedText.contains('mở khóa tạm giữ') ||
+          combinedText.contains('được chấp nhận đền bù') ||
+          upperType == 'DISPUTE_COMPENSATED') {
+        return 'POSITIVE';
+      }
+
+      if (combinedText.contains('đã hoàn tiền') ||
+          combinedText.contains('hoàn tiền ngay') ||
+          combinedText.contains('hoàn tiền cho người mua') ||
+          combinedText.contains('khấu trừ') ||
+          combinedText.contains('không được chấp nhận') ||
+          combinedText.contains('không được duyệt') ||
+          upperType.contains('CLAWBACK') ||
+          upperType.contains('PENALTY') ||
+          upperType == 'DISPUTE_INSTANT_REFUNDED') {
+        return 'NEGATIVE';
+      }
+
+      if (isDisputeNotification &&
+          (combinedText.contains('bổ sung') ||
+              combinedText.contains('chọn phương án') ||
+              combinedText.contains('đã gửi hàng hoàn') ||
+              combinedText.contains('yêu cầu trả hàng') ||
+              upperType == 'DISPUTE_EVIDENCE_REQUESTED' ||
+              upperType == 'DISPUTE_RETURN_APPROVED' ||
+              upperType == 'DISPUTE_OPENED')) {
+        return 'WARNING';
+      }
+
+      if (!isDisputeNotification &&
+          (upperType.contains('REJECT') ||
+              upperType.contains('CANCEL') ||
+              lowerTitle.contains('từ chối') ||
+              lowerTitle.contains('bị hủy') ||
+              lowerTitle.contains('bị huỷ') ||
+              lowerTitle.contains('đã hủy') ||
+              lowerTitle.contains('đã huỷ') ||
+              lowerTitle.contains('thất bại'))) {
+        return 'NEGATIVE';
+      }
+
+      return null;
+    }
+
+    if (resolvedRole == 'BUYER') {
+      if (combinedText.contains('bị từ chối') ||
+          combinedText.contains('không được chấp nhận') ||
+          combinedText.contains('không được duyệt') ||
+          combinedText.contains('bị hủy') ||
+          combinedText.contains('bị huỷ') ||
+          combinedText.contains('tự động hủy') ||
+          combinedText.contains('tự động huỷ') ||
+          lowerTitle.contains('từ chối') ||
+          lowerTitle.contains('đã hủy') ||
+          lowerTitle.contains('đã huỷ') ||
+          lowerTitle.contains('thất bại') ||
+          upperType.contains('REJECT') ||
+          upperType.contains('CANCEL')) {
+        return 'NEGATIVE';
+      }
+
+      if (combinedText.contains('đã hoàn tiền') ||
+          combinedText.contains('hoàn tiền ngay') ||
+          combinedText.contains('được chấp nhận') ||
+          combinedText.contains('đã được duyệt') ||
+          upperType == 'DISPUTE_INSTANT_REFUNDED' ||
+          upperType == 'DISPUTE_REFUNDED' ||
+          upperType == 'DISPUTE_RETURN_APPROVED') {
+        return 'POSITIVE';
+      }
+
+      if (isDisputeNotification &&
+          (combinedText.contains('bổ sung') ||
+              combinedText.contains('đề xuất hoàn') ||
+              combinedText.contains('gửi trả hàng') ||
+              combinedText.contains('khiếu nại ngược') ||
+              upperType == 'DISPUTE_EVIDENCE_REQUESTED' ||
+              upperType == 'DISPUTE_PARTIAL_OFFERED' ||
+              upperType == 'DISPUTE_WAITING_FOR_RETURN')) {
+        return 'WARNING';
+      }
+
+      return null;
+    }
+
     if (upperType.contains('REJECT') ||
         upperType.contains('CANCEL') ||
         upperType.contains('CLAWBACK') ||
         upperType.contains('PENALTY')) {
-      return true;
+      return 'NEGATIVE';
     }
 
-    final lowerTitle = title.toLowerCase();
     const negativeKeywords = [
       'từ chối',
       'bị hủy',
@@ -371,14 +492,22 @@ class NotificationItemModel {
       'thất bại',
     ];
     for (final keyword in negativeKeywords) {
-      if (lowerTitle.contains(keyword)) return true;
+      if (lowerTitle.contains(keyword)) return 'NEGATIVE';
     }
-    return false;
+    return null;
   }
+
+  /// True when the notification communicates a negative outcome for the recipient.
+  bool get isRejectedOrNegative => resolvedSentiment == 'NEGATIVE';
 
   /// Resolves whether this notification is oriented toward the Seller ('Bán hàng')
   /// or Buyer ('Mua hàng') role, or null for generic platform-wide notices.
+  /// Strictly prioritizes backend `data['role_context']` before legacy fallbacks.
   String? get perspectiveRoleKey {
+    final explicitContext = roleContext;
+    if (explicitContext == 'SELLER') return 'SELLER';
+    if (explicitContext == 'BUYER') return 'BUYER';
+
     final rawRole = role;
     if (rawRole == 'seller') return 'SELLER';
     if (rawRole == 'buyer') return 'BUYER';
@@ -409,17 +538,25 @@ class NotificationItemModel {
 
     final combinedText = '${title.toLowerCase()} ${body.toLowerCase()}';
     const sellerKeywords = [
+      'của người mua',
+      'giữ nguyên cho shop',
+      'cho shop',
+      'cho người mua',
+      'đơn bán',
+      'khấu trừ',
+      'giải ngân',
+      'duyệt sản phẩm',
+      'từ người mua',
+      'người mua quá hạn',
+      'mở khóa tạm giữ',
       'bài đăng',
       'tin đăng',
       'sản phẩm của bạn',
       'phiên đấu giá của bạn',
-      'đơn bán',
       'đơn hàng mới',
-      'giải ngân',
       'ví người bán',
       'ví khả dụng',
       'rút tiền',
-      'khấu trừ',
       'tiệm của bạn',
       'shop của bạn',
       'khách mua',

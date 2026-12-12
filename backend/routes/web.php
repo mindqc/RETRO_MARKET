@@ -151,11 +151,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/payments', [PaymentManagementController::class, 'index'])
             ->name('payments.index');
 
-        // P8-04: Immutable Escrow & Wallet Ledger Explorer (A-ES-01) & Manual Escrow Release (Admin & Moderator)
+        // P8-04: Immutable Escrow & Wallet Ledger Explorer (A-ES-01) & Manual Escrow Release (Admin only + PIN)
         Route::get('/escrow', [EscrowLedgerController::class, 'index'])
             ->name('escrow.index');
 
         Route::post('/escrow/{order}/release', [EscrowLedgerController::class, 'release'])
+            ->middleware(EnsureAdminRole::class)
             ->whereNumber('order')
             ->name('escrow.release');
 
@@ -250,10 +251,16 @@ Route::prefix('admin')->name('admin.')->group(function () {
                     ->name('index');
             });
 
-            // P8-05: Developer Tools & Manual Job Triggers (A-DT-01) - Dual-Gate Security (Admin + DEMO_MODE=true)
+            // P8-05: Developer Tools & Manual Job Triggers (A-DT-01) - Admin + PIN Gate + DEMO_MODE=true
             Route::prefix('dev-tools')->name('dev_tools.')->group(function () {
                 Route::get('/', [DeveloperToolsController::class, 'index'])
                     ->name('index');
+
+                Route::post('/unlock', [DeveloperToolsController::class, 'unlock'])
+                    ->name('unlock');
+
+                Route::post('/lock', [DeveloperToolsController::class, 'lock'])
+                    ->name('lock');
 
                 Route::post('/trigger', [DeveloperToolsController::class, 'trigger'])
                     ->name('trigger');

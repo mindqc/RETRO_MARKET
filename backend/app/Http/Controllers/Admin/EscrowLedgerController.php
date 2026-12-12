@@ -13,6 +13,7 @@ use App\Models\Order;
 use App\Models\SellerProfile;
 use App\Models\WalletTransaction;
 use App\Services\Escrow\EscrowReleaseService;
+use App\Services\Governance\AuditLogService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -22,7 +23,8 @@ class EscrowLedgerController extends Controller
     use HandlesTimeFilter;
 
     public function __construct(
-        protected EscrowReleaseService $escrowReleaseService
+        protected EscrowReleaseService $escrowReleaseService,
+        protected AuditLogService $auditLogService
     ) {}
 
     /**
@@ -268,20 +270,27 @@ class EscrowLedgerController extends Controller
                         true
                     );
                 });
-                $hasOpenDispute = $orderDisputeStatusValue !== DisputeStatus::NONE->value
+                $activeDisputeValues = array_merge(DisputeStatus::activeValues(), ['DISPUTED']);
+                $hasOpenDispute = in_array($orderDisputeStatusValue, $activeDisputeValues, true)
                     || $order->escrow_frozen_at !== null
-                    || in_array($activeDisputeStatus, [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value], true);
+                    || ($activeDisputeStatus !== null && in_array($activeDisputeStatus, $activeDisputeValues, true));
 
-                $canManualRelease = $orderStatusValue === OrderStatus::COMPLETED->value
-                    && $orderEscrowStatusValue === EscrowStatus::HELD->value
+                $blockedOrderStatuses = ['CANCELLED', 'REFUNDED', 'PENDING_PAYMENT', 'UNPAID'];
+                $canManualRelease = ! in_array($orderStatusValue, $blockedOrderStatuses, true)
+                    && in_array($orderEscrowStatusValue, [EscrowStatus::HELD->value, 'HOLD'], true)
                     && $latestType === 'HOLD'
                     && ! $hasTerminalEscrowTx
                     && ! $hasOpenDispute;
+
+                $releaseAmount = round((float) ((float) $order->seller_net_amount > 0
+                    ? $order->seller_net_amount
+                    : $order->item_subtotal), 2);
 
                 $order->setAttribute('escrow_summary', [
                     'status' => $latestType,
                     'order_status' => $orderStatusValue,
                     'can_manual_release' => $canManualRelease,
+                    'release_amount' => $releaseAmount,
                     'latest_tx_code' => $latestTx?->transaction_code,
                     'gross_amount' => $grossAmount,
                     'seller_released_amount' => $sellerReleasedTotal,
@@ -301,14 +310,24 @@ class EscrowLedgerController extends Controller
     }
 
     /**
-     * Manually approve and release HELD Escrow funds for a COMPLETED order without open disputes.
-     * Accessible to both Admin and Moderator.
+     * Proactively release HELD Escrow funds for an order without open disputes.
+     * Strictly ADMIN only + Security PIN verified.
      */
     public function release(Request $request, Order $order): RedirectResponse
     {
         $actor = $request->user();
-        if (! $actor || (! $actor->isAdmin() && ! $actor->isModerator())) {
-            abort(403, 'Bạn không có quyền duyệt giải ngân Escrow.');
+        $actorRole = $actor?->role instanceof \BackedEnum
+            ? strtoupper((string) $actor->role->value)
+            : strtoupper((string) ($actor?->role ?? ''));
+
+        if (! $actor || $actorRole !== 'ADMIN') {
+            abort(403, 'Chỉ Quản trị viên (Admin) mới có quyền chủ động giải ngân Escrow.');
+        }
+
+        $expectedPin = (string) env('ADMIN_SECURITY_PIN', '123456');
+        $providedPin = trim((string) $request->input('pin', ''));
+        if ($providedPin === '' || ! hash_equals($expectedPin, $providedPin)) {
+            return redirect()->back()->with('error', 'Mã PIN không chính xác.');
         }
 
         $orderStatusValue = $order->order_status instanceof OrderStatus
@@ -321,39 +340,62 @@ class EscrowLedgerController extends Controller
             ? $order->dispute_status->value
             : strtoupper((string) $order->dispute_status);
 
-        if ($orderStatusValue !== OrderStatus::COMPLETED->value) {
-            return redirect()->back()->with('error', "Đơn #{$order->order_code} chưa ở trạng thái Hoàn thành nên chưa thể duyệt giải ngân.");
+        $blockedOrderStatuses = ['CANCELLED', 'REFUNDED', 'PENDING_PAYMENT', 'UNPAID'];
+        if (in_array($orderStatusValue, $blockedOrderStatuses, true)) {
+            return redirect()->back()->with('error', "Đơn #{$order->order_code} không đủ điều kiện giải ngân ở trạng thái hiện tại.");
         }
 
         $hasTerminalEscrowTx = EscrowTransaction::where('order_id', $order->id)
             ->whereRaw("UPPER(CAST(transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')")
             ->exists();
 
-        if ($escrowStatusValue !== EscrowStatus::HELD->value || $hasTerminalEscrowTx) {
+        if (! in_array($escrowStatusValue, [EscrowStatus::HELD->value, 'HOLD'], true) || $hasTerminalEscrowTx) {
             return redirect()->back()->with('error', "Đơn #{$order->order_code} không còn ở trạng thái Tạm giữ (HOLD) để giải ngân.");
         }
 
-        $hasOpenDispute = $disputeStatusValue !== DisputeStatus::NONE->value
+        $activeDisputeValues = array_merge(DisputeStatus::activeValues(), ['DISPUTED']);
+        $hasOpenDispute = in_array($disputeStatusValue, $activeDisputeValues, true)
             || $order->escrow_frozen_at !== null
             || $order->dispute()
-                ->whereIn('status', [DisputeStatus::OPEN->value, DisputeStatus::NEED_MORE_INFO->value])
+                ->whereIn('status', $activeDisputeValues)
                 ->exists();
 
         if ($hasOpenDispute) {
-            return redirect()->back()->with('error', "Đơn #{$order->order_code} đang có khiếu nại nên không thể duyệt giải ngân.");
+            return redirect()->back()->with('error', "Đơn #{$order->order_code} đang có khiếu nại nên không thể giải ngân.");
         }
 
-        $roleLabel = $actor->isAdmin() ? 'Admin' : 'Moderator';
         $actorName = trim((string) ($actor->display_name ?: $actor->full_name ?: $actor->email));
+        $releaseAmount = round((float) ((float) $order->seller_net_amount > 0
+            ? $order->seller_net_amount
+            : $order->item_subtotal), 2);
 
         try {
             $this->escrowReleaseService->releaseCompletedOrderEscrow(
-                $order,
-                $actor,
-                "Duyệt giải ngân thủ công bởi {$roleLabel} {$actorName}"
+                order: $order,
+                triggeredBy: $actor,
+                note: "Admin chủ động giải ngân ({$actorName})",
+                fromAdminDisputeVerdict: false,
+                allowAdminForceRelease: true
             );
 
-            return redirect()->back()->with('success', "Đã duyệt giải ngân thành công đơn #{$order->order_code} vào số dư ví khả dụng của người bán.");
+            $this->auditLogService->record(
+                actor: $actor,
+                action: 'ADMIN_MANUAL_ESCROW_RELEASE',
+                targetType: 'orders',
+                targetId: $order->id,
+                reason: "Admin chủ động giải ngân đơn #{$order->order_code} (đã xác thực mã PIN)",
+                oldValues: [
+                    'order_status' => $orderStatusValue,
+                    'escrow_status' => $escrowStatusValue,
+                ],
+                newValues: [
+                    'order_status' => OrderStatus::COMPLETED->value,
+                    'escrow_status' => EscrowStatus::RELEASED->value,
+                    'seller_released_amount' => $releaseAmount,
+                ]
+            );
+
+            return redirect()->back()->with('success', "Admin đã chủ động giải ngân thành công đơn #{$order->order_code} vào số dư ví khả dụng của người bán.");
         } catch (InvalidStateTransitionException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         } catch (\Throwable $e) {

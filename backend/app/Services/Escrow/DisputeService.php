@@ -208,7 +208,9 @@ class DisputeService
                 title: 'Đơn hàng có yêu cầu Trả hàng / Hoàn tiền mới',
                 body: "Người mua đã gửi yêu cầu trả hàng / khiếu nại cho đơn hàng #{$lockedOrder->order_code}. Vui lòng kiểm tra và theo dõi hồ sơ.",
                 dispute: $dispute,
-                deepLinkRoute: "/disputes/{$dispute->id}"
+                deepLinkRoute: "/disputes/{$dispute->id}",
+                roleContext: 'SELLER',
+                sentiment: 'WARNING'
             );
 
             return $dispute->fresh(['order', 'buyer.profile', 'seller.sellerProfile', 'evidences']);
@@ -303,7 +305,9 @@ class DisputeService
                     body: $notifBody,
                     dispute: $lockedDispute,
                     deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                    extraData: $extraData
+                    extraData: $extraData,
+                    roleContext: 'BUYER',
+                    sentiment: 'WARNING'
                 );
             }
 
@@ -315,7 +319,9 @@ class DisputeService
                     body: $notifBody,
                     dispute: $lockedDispute,
                     deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                    extraData: $extraData
+                    extraData: $extraData,
+                    roleContext: 'SELLER',
+                    sentiment: 'WARNING'
                 );
             }
 
@@ -453,8 +459,23 @@ class DisputeService
                 $disputeUpdates['seller_response'] = $messageNote;
             }
 
-            // Auto-transition back to UNDER_REVIEW when evidence is submitted during initial review / evidence request
-            if (in_array($currentStatus, DisputeStatus::initialReviewValues(), true)) {
+            // Transition dispute status cleanly while allowing unlimited evidence submissions:
+            // - If Admin requested evidence from BOTH sides, keep NEED_MORE_EVIDENCE for the other side
+            //   until both have responded (or Admin updates the request again).
+            // - If Admin requested from the submitting party (or single side / OPEN), move to UNDER_REVIEW.
+            if (in_array($currentStatus, [DisputeStatus::NEED_MORE_EVIDENCE->value, DisputeStatus::NEED_MORE_INFO->value], true)) {
+                $requestedFrom = strtoupper(trim((string) ($lockedDispute->evidence_requested_from ?? '')));
+                if ($requestedFrom === 'BOTH') {
+                    $disputeUpdates['evidence_requested_from'] = $isSeller ? 'BUYER' : 'SELLER';
+                } elseif (
+                    $requestedFrom === ''
+                    || ($requestedFrom === 'BUYER' && $isBuyer)
+                    || ($requestedFrom === 'SELLER' && $isSeller)
+                ) {
+                    $disputeUpdates['status'] = DisputeStatus::UNDER_REVIEW;
+                    $lockedOrder->update(['dispute_status' => DisputeStatus::UNDER_REVIEW]);
+                }
+            } elseif ($currentStatus === DisputeStatus::OPEN->value) {
                 $disputeUpdates['status'] = DisputeStatus::UNDER_REVIEW;
                 $lockedOrder->update(['dispute_status' => DisputeStatus::UNDER_REVIEW]);
             }
@@ -569,7 +590,9 @@ class DisputeService
                     title: "Khiếu nại #{$lockedDispute->dispute_code} đã được hoàn tiền ngay",
                     body: "Đơn hàng #{$lockedOrder->order_code} đã được duyệt hoàn tiền ngay mà không cần trả hàng. Kết luận: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'POSITIVE'
                 );
 
                 $this->notifyUser(
@@ -579,7 +602,9 @@ class DisputeService
                     body: "Khiếu nại #{$lockedDispute->dispute_code} đã được duyệt hoàn tiền ngay cho người mua. Nếu có bằng chứng đóng gói hợp lệ, shop có thể gửi khiếu nại ngược trước {$sellerDeadline->format('d/m/Y H:i')}. Kết luận: {$cleanNote}",
                     dispute: $lockedDispute,
                     deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                    extraData: ['seller_dispute_deadline_at' => $sellerDeadline->toIso8601String()]
+                    extraData: ['seller_dispute_deadline_at' => $sellerDeadline->toIso8601String()],
+                    roleContext: 'SELLER',
+                    sentiment: 'NEGATIVE'
                 );
             } elseif ($normalized === 'APPROVE_RETURN') {
                 // Approve Return & Refund -> funds stay held/frozen until return completes or seller accepts partial/full
@@ -611,7 +636,9 @@ class DisputeService
                     body: "Admin đã duyệt yêu cầu Trả hàng & Hoàn tiền cho khiếu nại #{$lockedDispute->dispute_code}. Vui lòng chọn phương án: Đồng ý nhận hàng hoàn, Đề xuất hoàn một phần hoặc Hoàn tiền ngay. Ghi chú: {$cleanNote}",
                     dispute: $lockedDispute,
                     deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                    extraData: ['return_deadline_at' => $returnDeadline->toIso8601String()]
+                    extraData: ['return_deadline_at' => $returnDeadline->toIso8601String()],
+                    roleContext: 'SELLER',
+                    sentiment: 'WARNING'
                 );
 
                 $this->notifyUser(
@@ -621,7 +648,9 @@ class DisputeService
                     body: "Admin đã duyệt yêu cầu trả hàng cho đơn #{$lockedOrder->order_code}. Đang chờ người bán chọn phương án xử lý. Ghi chú: {$cleanNote}",
                     dispute: $lockedDispute,
                     deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                    extraData: ['return_deadline_at' => $returnDeadline->toIso8601String()]
+                    extraData: ['return_deadline_at' => $returnDeadline->toIso8601String()],
+                    roleContext: 'BUYER',
+                    sentiment: 'POSITIVE'
                 );
             } else {
                 // REJECT_DISPUTE
@@ -659,16 +688,20 @@ class DisputeService
                     title: "Khiếu nại #{$lockedDispute->dispute_code} đã bị từ chối",
                     body: "Yêu cầu Trả hàng / Hoàn tiền cho đơn #{$lockedOrder->order_code} không được chấp nhận. Lý do: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'NEGATIVE'
                 );
 
                 $this->notifyUser(
                     userId: (int) $lockedOrder->seller_id,
                     type: 'DISPUTE_REJECTED',
-                    title: "Khiếu nại đơn #{$lockedOrder->order_code} đã bị từ chối",
+                    title: "Đơn #{$lockedOrder->order_code} được bảo vệ — Khiếu nại bị từ chối",
                     body: "Admin đã từ chối khiếu nại #{$lockedDispute->dispute_code} của người mua. Đơn hàng giữ nguyên cho shop. Ghi chú: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'SELLER',
+                    sentiment: 'POSITIVE'
                 );
             }
 
@@ -821,7 +854,9 @@ class DisputeService
                     title: "Khiếu nại ngược #{$lockedDispute->dispute_code} được chấp nhận đền bù",
                     body: "Admin đã chấp nhận đền bù {$formattedAmt}đ vào ví khả dụng cho đơn hàng #{$lockedOrder->order_code}. Kết luận: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'SELLER',
+                    sentiment: 'POSITIVE'
                 );
 
                 $this->notifyUser(
@@ -830,7 +865,9 @@ class DisputeService
                     title: "Hồ sơ khiếu nại #{$lockedDispute->dispute_code} đã có phán quyết cuối",
                     body: "Khiếu nại ngược của shop cho đơn #{$lockedOrder->order_code} đã được sàn xem xét và đền bù cho shop. Kết luận: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'WARNING'
                 );
             } else {
                 // KEEP_BUYER_REFUND -> ensure buyer refund executed if not yet refunded (e.g. came from RETURNING)
@@ -864,7 +901,9 @@ class DisputeService
                     title: "Khiếu nại ngược #{$lockedDispute->dispute_code} không được chấp nhận",
                     body: "Admin giữ nguyên quyết định hoàn tiền cho người mua với đơn #{$lockedOrder->order_code}. Kết luận: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'SELLER',
+                    sentiment: 'NEGATIVE'
                 );
 
                 $this->notifyUser(
@@ -873,7 +912,9 @@ class DisputeService
                     title: "Giữ nguyên quyết định hoàn tiền cho khiếu nại #{$lockedDispute->dispute_code}",
                     body: "Admin đã hoàn tất xem xét và giữ nguyên hoàn tiền cho đơn hàng #{$lockedOrder->order_code}. Kết luận: {$cleanNote}",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'POSITIVE'
                 );
             }
 
@@ -961,7 +1002,9 @@ class DisputeService
                     body: "Vui lòng đóng gói và gửi trả hàng trước {$returnDeadline->copy()->setTimezone(self::TIMEZONE)->format('d/m/Y H:i')} để được hoàn tiền.",
                     dispute: $lockedDispute,
                     deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                    extraData: ['return_deadline_at' => $returnDeadline->toIso8601String()]
+                    extraData: ['return_deadline_at' => $returnDeadline->toIso8601String()],
+                    roleContext: 'BUYER',
+                    sentiment: 'WARNING'
                 );
             } elseif ($normalized === 'PROPOSE_PARTIAL') {
                 if ($offerAmount === null || $offerAmount <= 0 || $offerAmount >= $itemSubtotal) {
@@ -998,7 +1041,9 @@ class DisputeService
                     extraData: [
                         'seller_offer_amount' => $roundedOffer,
                         'seller_offer_note' => $cleanNote !== '' ? $cleanNote : null,
-                    ]
+                    ],
+                    roleContext: 'BUYER',
+                    sentiment: 'WARNING'
                 );
             } else {
                 // ACCEPT_FULL_REFUND -> refund immediately without return
@@ -1032,7 +1077,9 @@ class DisputeService
                     title: "Shop đồng ý hoàn tiền ngay cho đơn #{$lockedOrder->order_code}",
                     body: "Người bán đã chấp nhận hoàn tiền 100% cho khiếu nại #{$lockedDispute->dispute_code} mà không cần bạn gửi trả hàng.",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'POSITIVE'
                 );
             }
 
@@ -1101,7 +1148,9 @@ class DisputeService
                     title: "Người mua đồng ý hoàn một phần đơn #{$lockedOrder->order_code}",
                     body: "Người mua đã chấp nhận đề xuất hoàn {$formattedOffer}đ cho khiếu nại #{$lockedDispute->dispute_code}. Khiếu nại đã hoàn tất.",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'SELLER',
+                    sentiment: 'NEGATIVE'
                 );
             } else {
                 $returnDeadline = $lockedDispute->return_deadline_at ?? $now->copy()->addDays(self::RETURN_DEADLINE_DAYS);
@@ -1125,7 +1174,9 @@ class DisputeService
                     title: "Người mua từ chối hoàn một phần đơn #{$lockedOrder->order_code}",
                     body: "Người mua chọn gửi trả hàng cho khiếu nại #{$lockedDispute->dispute_code} (hạn gửi trả: {$returnDeadline->copy()->setTimezone(self::TIMEZONE)->format('d/m/Y H:i')}).",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'SELLER',
+                    sentiment: 'WARNING'
                 );
             }
 
@@ -1187,7 +1238,9 @@ class DisputeService
                 body: "Mã vận đơn hoàn: {$cleanCode}. Khi nhận được kiện hàng, vui lòng quay video khui hàng và xác nhận trên ứng dụng.",
                 dispute: $lockedDispute,
                 deepLinkRoute: "/disputes/{$lockedDispute->id}",
-                extraData: ['return_tracking_code' => $cleanCode]
+                extraData: ['return_tracking_code' => $cleanCode],
+                roleContext: 'SELLER',
+                sentiment: 'WARNING'
             );
 
             return $lockedDispute->fresh(['order', 'buyer.profile', 'seller.sellerProfile', 'evidences.uploader']);
@@ -1263,7 +1316,9 @@ class DisputeService
                     title: "Đã hoàn tiền cho đơn hàng #{$lockedOrder->order_code}",
                     body: "Người bán đã xác nhận nhận đủ hàng hoàn cho khiếu nại #{$lockedDispute->dispute_code}. Tiền đã được hoàn lại cho bạn.",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'POSITIVE'
                 );
             } else {
                 $cleanReason = trim((string) ($reason ?? ''));
@@ -1311,7 +1366,9 @@ class DisputeService
                     title: "Shop đã gửi khiếu nại ngược đơn #{$lockedOrder->order_code}",
                     body: "Người bán báo cáo vấn đề với kiện hàng hoàn cho khiếu nại #{$lockedDispute->dispute_code}. Sàn đang kiểm tra bằng chứng để ra phán quyết cuối.",
                     dispute: $lockedDispute,
-                    deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                    deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                    roleContext: 'BUYER',
+                    sentiment: 'WARNING'
                 );
             }
 
@@ -1454,16 +1511,20 @@ class DisputeService
                         title: "Khiếu nại #{$lockedDispute->dispute_code} đã tự động hủy",
                         body: "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã tự động hủy vì quá hạn 6 ngày chưa gửi hàng hoàn.",
                         dispute: $lockedDispute,
-                        deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                        deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                        roleContext: 'BUYER',
+                        sentiment: 'NEGATIVE'
                     );
 
                     $this->notifyUser(
                         userId: (int) $lockedOrder->seller_id,
                         type: 'DISPUTE_RETURN_EXPIRED',
-                        title: "Khiếu nại đơn #{$lockedOrder->order_code} đã tự động hủy",
-                        body: "Người mua quá hạn 6 ngày không gửi hàng hoàn cho khiếu nại #{$lockedDispute->dispute_code}. Khiếu nại đã tự động hủy và mở khóa tạm giữ đơn hàng.",
+                        title: "Đơn #{$lockedOrder->order_code} được bảo vệ — Khiếu nại đã tự động hủy",
+                        body: "Người mua quá hạn 6 ngày không gửi hàng hoàn cho khiếu nại #{$lockedDispute->dispute_code}. Khiếu nại đã tự động hủy và mở khóa tạm giữ đơn hàng cho shop.",
                         dispute: $lockedDispute,
-                        deepLinkRoute: "/disputes/{$lockedDispute->id}"
+                        deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                        roleContext: 'SELLER',
+                        sentiment: 'POSITIVE'
                     );
 
                     $cancelledIds[] = $lockedDispute->id;
@@ -1593,29 +1654,53 @@ class DisputeService
                 ]
             );
 
-            [$buyerTitle, $buyerBody, $sellerTitle, $sellerBody] = match ($verdict) {
+            [$buyerTitle, $buyerBody, $buyerSentiment, $sellerTitle, $sellerBody, $sellerSentiment] = match ($verdict) {
                 'APPROVE_BUYER_REFUND' => [
                     'Yêu cầu Trả hàng / Hoàn tiền đã được chấp nhận',
                     "Yêu cầu Trả hàng / Hoàn tiền cho đơn hàng #{$lockedOrder->order_code} đã được chấp nhận hoàn tiền. Kết luận: {$cleanNote}",
+                    'POSITIVE',
                     'Khiếu nại đơn hàng đã được chấp nhận hoàn tiền',
                     "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được chấp nhận hoàn tiền cho người mua. Kết luận: {$cleanNote}",
+                    'NEGATIVE',
                 ],
                 'RELEASE_TO_SELLER' => [
                     'Yêu cầu Trả hàng / Hoàn tiền đã bị từ chối',
                     "Yêu cầu khiếu nại cho đơn hàng #{$lockedOrder->order_code} đã bị từ chối và đơn hàng giữ nguyên trạng thái hoàn tất. Kết luận: {$cleanNote}",
-                    'Khiếu nại đơn hàng đã bị từ chối',
+                    'NEGATIVE',
+                    "Đơn #{$lockedOrder->order_code} được bảo vệ — Khiếu nại bị từ chối",
                     "Khiếu nại của người mua cho đơn hàng #{$lockedOrder->order_code} đã bị từ chối. Đơn hàng được giữ nguyên trạng thái hoàn tất cho shop. Kết luận: {$cleanNote}",
+                    'POSITIVE',
                 ],
                 default => [
                     'Khiếu nại đã có kết quả xử lý',
                     "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được giải quyết (hoàn một phần). Kết luận: {$cleanNote}",
+                    'POSITIVE',
                     'Khiếu nại đã có kết quả xử lý',
-                    "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được giải quyết (hoàn một phần). Kết luận: {$cleanNote}",
+                    "Khiếu nại đơn hàng #{$lockedOrder->order_code} đã được giải quyết (hoàn một phần cho người mua). Kết luận: {$cleanNote}",
+                    'NEGATIVE',
                 ],
             };
 
-            $this->notifyUser((int) $lockedOrder->buyer_id, 'DISPUTE_RESOLVED', $buyerTitle, $buyerBody, $lockedDispute, "/disputes/{$lockedDispute->id}");
-            $this->notifyUser((int) $lockedOrder->seller_id, 'DISPUTE_RESOLVED', $sellerTitle, $sellerBody, $lockedDispute, "/disputes/{$lockedDispute->id}");
+            $this->notifyUser(
+                userId: (int) $lockedOrder->buyer_id,
+                type: 'DISPUTE_RESOLVED',
+                title: $buyerTitle,
+                body: $buyerBody,
+                dispute: $lockedDispute,
+                deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                roleContext: 'BUYER',
+                sentiment: $buyerSentiment
+            );
+            $this->notifyUser(
+                userId: (int) $lockedOrder->seller_id,
+                type: 'DISPUTE_RESOLVED',
+                title: $sellerTitle,
+                body: $sellerBody,
+                dispute: $lockedDispute,
+                deepLinkRoute: "/disputes/{$lockedDispute->id}",
+                roleContext: 'SELLER',
+                sentiment: $sellerSentiment
+            );
 
             return $lockedDispute->fresh(['order', 'buyer.profile', 'seller.sellerProfile', 'evidences.uploader', 'resolvedByAdmin']);
         });
@@ -1910,8 +1995,9 @@ class DisputeService
 
         $fileName = $prefix . '_' . Str::random(12) . '.' . $safeExt;
         $path = $file->storeAs("disputes/{$disputeId}", $fileName, 'public');
+        $cleanPath = ltrim((string) preg_replace('#^/?(storage/)+#i', '', ltrim((string) $path, '/')), '/');
 
-        return Storage::url($path);
+        return '/storage/' . $cleanPath;
     }
 
     protected function resolveCounterVideoUrl(
@@ -1938,12 +2024,18 @@ class DisputeService
             return null;
         }
 
-        if (preg_match('#^/(storage|api/v1/media)/#i', $clean)) {
-            return $clean;
+        if (preg_match('#^/?(storage/)+#i', $clean)) {
+            $relative = ltrim((string) preg_replace('#^/?(storage/)+#i', '', $clean), '/');
+
+            return $relative !== '' ? '/storage/' . $relative : null;
+        }
+
+        if (preg_match('#^/?api/v1/media/#i', $clean)) {
+            return '/' . ltrim($clean, '/');
         }
 
         if (preg_match('#^https?://#i', $clean) && filter_var($clean, FILTER_VALIDATE_URL)) {
-            return $clean;
+            return preg_replace('#(/storage)+/#i', '/storage/', $clean) ?: $clean;
         }
 
         return null;
@@ -1981,8 +2073,36 @@ class DisputeService
         string $body,
         Dispute $dispute,
         string $deepLinkRoute,
-        array $extraData = []
+        array $extraData = [],
+        ?string $roleContext = null,
+        ?string $sentiment = null
     ): void {
+        $resolvedRoleContext = $roleContext ?? ($extraData['role_context'] ?? null);
+        if ($resolvedRoleContext === null) {
+            if ($userId === (int) $dispute->buyer_id) {
+                $resolvedRoleContext = 'BUYER';
+            } elseif ($userId === (int) $dispute->seller_id) {
+                $resolvedRoleContext = 'SELLER';
+            }
+        }
+
+        $resolvedSentiment = $sentiment ?? ($extraData['sentiment'] ?? null);
+
+        $dataPayload = array_merge([
+            'order_id' => (int) $dispute->order_id,
+            'dispute_id' => (int) $dispute->id,
+            'dispute_code' => (string) $dispute->dispute_code,
+            'status' => $dispute->statusValue(),
+        ], $extraData);
+
+        if ($resolvedRoleContext !== null && trim((string) $resolvedRoleContext) !== '') {
+            $dataPayload['role_context'] = strtoupper(trim((string) $resolvedRoleContext));
+        }
+
+        if ($resolvedSentiment !== null && trim((string) $resolvedSentiment) !== '') {
+            $dataPayload['sentiment'] = strtoupper(trim((string) $resolvedSentiment));
+        }
+
         Notification::create([
             'user_id' => $userId,
             'type' => $type,
@@ -1991,12 +2111,7 @@ class DisputeService
             'target_type' => 'disputes',
             'target_id' => $dispute->id,
             'deep_link_route' => $deepLinkRoute,
-            'data' => array_merge([
-                'order_id' => (int) $dispute->order_id,
-                'dispute_id' => (int) $dispute->id,
-                'dispute_code' => (string) $dispute->dispute_code,
-                'status' => $dispute->statusValue(),
-            ], $extraData),
+            'data' => $dataPayload,
             'is_read' => false,
         ]);
     }
@@ -2024,7 +2139,9 @@ class DisputeService
                 title: $title,
                 body: $body,
                 dispute: $dispute,
-                deepLinkRoute: "/admin/disputes/{$dispute->id}"
+                deepLinkRoute: "/admin/disputes/{$dispute->id}",
+                roleContext: 'STAFF',
+                sentiment: 'WARNING'
             );
         }
     }

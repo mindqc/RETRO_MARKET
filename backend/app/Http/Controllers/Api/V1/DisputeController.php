@@ -60,7 +60,12 @@ class DisputeController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
-        $dispute = Dispute::with(['order', 'buyer.profile', 'seller.sellerProfile', 'evidences.uploader'])->findOrFail($id);
+        $dispute = Dispute::with([
+            'order',
+            'buyer.profile',
+            'seller.sellerProfile',
+            'evidences' => fn ($q) => $q->orderBy('created_at')->orderBy('id')->with('uploader'),
+        ])->findOrFail($id);
         $user = $request->user();
 
         if ($user->id !== $dispute->buyer_id && $user->id !== $dispute->seller_id && !$user->isInternalStaff()) {
@@ -193,11 +198,16 @@ class DisputeController extends Controller
             $extraFiles
         );
 
-        $updatedDispute = $dispute->fresh(['order', 'buyer.profile', 'seller.sellerProfile', 'evidences.uploader']);
+        $updatedDispute = $dispute->fresh([
+            'order',
+            'buyer.profile',
+            'seller.sellerProfile',
+            'evidences' => fn ($q) => $q->orderBy('created_at')->orderBy('id')->with('uploader'),
+        ]);
 
         return ApiResponse::created(
             new DisputeResource($updatedDispute),
-            'Đã nộp bằng chứng bổ sung thành công. Hồ sơ khiếu nại đã chuyển sang trạng thái Đang xem xét.'
+            'Đã nộp bằng chứng bổ sung thành công.'
         );
     }
 

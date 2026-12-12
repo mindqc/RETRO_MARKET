@@ -1,3 +1,4 @@
+import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/safe_json_parser.dart';
 
 /// Represents a single piece of evidence or counter-statement uploaded during dispute resolution (M-DP-02..03).
@@ -61,6 +62,13 @@ class DisputeEvidenceModel {
     return 'Người mua';
   }
 
+  static String? normalizeAttachmentUrl(String? raw) {
+    if (raw == null) return null;
+    final cleaned = raw.trim().replaceAll(RegExp(r'(/storage)+/', caseSensitive: false), '/storage/');
+    if (cleaned.isEmpty) return null;
+    return ProductImageResolver.normalizeImageUrl(cleaned) ?? cleaned;
+  }
+
   factory DisputeEvidenceModel.fromJson(Map<String, dynamic> json) {
     String uName = 'Người dùng';
     String uRole = SafeJsonParser.toStringValue(json['uploader_role'], defaultValue: 'BUYER').toUpperCase();
@@ -71,23 +79,34 @@ class DisputeEvidenceModel {
         u['display_name'] ?? u['name'],
         defaultValue: 'Người dùng',
       );
-      if (u['role'] != null) {
+      if (uRole.isEmpty && u['role'] != null) {
         uRole = SafeJsonParser.toStringValue(u['role']).toUpperCase();
       }
     }
 
-    final rawAttachments = json['attachment_urls'] ?? json['attachments'];
     final List<String> urls = [];
-    if (rawAttachments is List) {
-      for (final a in rawAttachments) {
-        if (a != null && a.toString().isNotEmpty) {
-          urls.add(a.toString());
-        }
+    void appendUrl(dynamic raw) {
+      if (raw == null) return;
+      final normalized = normalizeAttachmentUrl(raw.toString());
+      if (normalized != null && normalized.isNotEmpty && !urls.contains(normalized)) {
+        urls.add(normalized);
       }
     }
-    final singleFile = SafeJsonParser.toNullableString(json['file_url']);
-    if (singleFile != null && !urls.contains(singleFile)) {
-      urls.insert(0, singleFile);
+
+    final singleFile = normalizeAttachmentUrl(
+      SafeJsonParser.toNullableString(json['evidence_url'] ?? json['file_url']),
+    );
+    if (singleFile != null) {
+      urls.add(singleFile);
+    }
+
+    for (final listKey in const ['attachment_urls', 'attachments', 'images']) {
+      final rawList = json[listKey];
+      if (rawList is List) {
+        for (final item in rawList) {
+          appendUrl(item);
+        }
+      }
     }
 
     return DisputeEvidenceModel(
@@ -97,7 +116,7 @@ class DisputeEvidenceModel {
       uploaderRole: uRole,
       uploaderName: uName,
       evidenceType: SafeJsonParser.toStringValue(json['evidence_type'], defaultValue: 'BUYER_PROOF').toUpperCase(),
-      fileUrl: singleFile,
+      fileUrl: singleFile ?? (urls.isNotEmpty ? urls.first : null),
       attachmentUrls: urls,
       messageNote: SafeJsonParser.toStringValue(
         json['message_note'] ?? json['note'] ?? json['message'],
@@ -116,6 +135,7 @@ class DisputeEvidenceModel {
       'uploader_name': uploaderName,
       'evidence_type': evidenceType,
       'file_url': fileUrl,
+      'evidence_url': fileUrl,
       'attachment_urls': attachmentUrls,
       'message_note': messageNote,
       'created_at': createdAt?.toIso8601String(),

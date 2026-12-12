@@ -159,7 +159,7 @@ class _SellerOrderDetailScreenState
       appBar: AppBar(
         backgroundColor: AppColors.canvasParchment,
         title: Text(
-          order != null ? 'Đơn bán ${order.orderCode}' : 'Chi tiết đơn bán',
+          isViewingAsBuyer ? 'Chi tiết đơn mua' : 'Chi tiết đơn bán',
         ),
         elevation: 0,
       ),
@@ -171,26 +171,16 @@ class _SellerOrderDetailScreenState
                 child: CircularProgressIndicator(color: AppColors.ctaTerracotta),
               )
             : order != null
-                ? Column(
-                    children: [
-                      RoleContextBanner(
-                        role: isViewingAsBuyer
-                            ? UserPerspectiveRole.buyer
-                            : UserPerspectiveRole.seller,
-                        counterpartyName: isViewingAsBuyer
-                            ? order.shopName
-                            : order.buyerName,
-                      ),
-                      Expanded(
-                        child: RefreshIndicator(
-                          color: AppColors.ctaTerracotta,
-                          onRefresh: () => ref
-                              .read(sellerOrderViewModelProvider)
-                              .loadOrderDetail(widget.orderId),
-                          child: _buildBody(order, vm),
-                        ),
-                      ),
-                    ],
+                ? RefreshIndicator(
+                    color: AppColors.ctaTerracotta,
+                    onRefresh: () => ref
+                        .read(sellerOrderViewModelProvider)
+                        .loadOrderDetail(widget.orderId),
+                    child: _buildBody(
+                      order,
+                      vm,
+                      isSeller: !isViewingAsBuyer,
+                    ),
                   )
                 : RetroErrorRetryView(
                     errorMessage: vm.actionErrorMessage ??
@@ -203,10 +193,21 @@ class _SellerOrderDetailScreenState
     );
   }
 
-  Widget _buildBody(OrderModel order, SellerOrderViewModel vm) {
+  Widget _buildBody(
+    OrderModel order,
+    SellerOrderViewModel vm, {
+    required bool isSeller,
+  }) {
     return ListView(
-      padding: const EdgeInsets.all(DesignTokens.spaceMd),
+      padding: const EdgeInsets.fromLTRB(
+        DesignTokens.spaceMd,
+        DesignTokens.spaceSm,
+        DesignTokens.spaceMd,
+        DesignTokens.spaceMd,
+      ),
       children: [
+        _buildOrderHero(order, isSeller: isSeller),
+        const SizedBox(height: DesignTokens.spaceMd),
         _buildStateSummaryCard(order),
         const SizedBox(height: DesignTokens.spaceMd),
         if (order.hasDispute) ...[
@@ -225,6 +226,151 @@ class _SellerOrderDetailScreenState
     );
   }
 
+  String _formatTimestamp(DateTime dt) {
+    final local = dt.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final year = local.year.toString();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day/$month/$year $hour:$minute';
+  }
+
+  Widget _buildOrderHero(OrderModel order, {required bool isSeller}) {
+    final String badgeStatus =
+        order.isDisputed ? 'DISPUTED' : order.orderStatus;
+    final String counterpartyName = isSeller
+        ? order.buyerName.trim()
+        : order.shopName.trim();
+    final Color subtleAccentColor =
+        isSeller ? Colors.white.withValues(alpha: 0.92) : AppColors.creamBadgeBg;
+    final bool showMetaBox =
+        order.createdAt != null || counterpartyName.isNotEmpty;
+
+    return RoleHeaderSpotlightContainer(
+      role: isSeller ? UserPerspectiveRole.seller : UserPerspectiveRole.buyer,
+      padding: const EdgeInsets.all(DesignTokens.spaceLg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Icon(
+                  isSeller
+                      ? Icons.storefront_rounded
+                      : Icons.shopping_bag_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    RoleHeaderContextPill(
+                      icon: isSeller
+                          ? Icons.storefront_rounded
+                          : Icons.shopping_bag_outlined,
+                      label: isSeller ? 'ĐƠN KHÁCH ĐẶT' : 'ĐƠN BẠN ĐẶT MUA',
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Mã đơn: ${order.orderCode}',
+                      style: AppTypography.headingSmall.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              StatusPillBadge(status: badgeStatus, isCompact: true),
+            ],
+          ),
+          if (showMetaBox) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: isSeller ? 0.14 : 0.08),
+                borderRadius: DesignTokens.borderRadiusMd,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: isSeller ? 0.24 : 0.18),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (order.createdAt != null)
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.schedule_rounded,
+                          size: 14,
+                          color: subtleAccentColor,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Thời gian đặt hàng: ${_formatTimestamp(order.createdAt!)}',
+                            style: AppTypography.caption.copyWith(
+                              color: Colors.white.withValues(alpha: 0.96),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (counterpartyName.isNotEmpty) ...[
+                    if (order.createdAt != null) const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Icon(
+                          isSeller
+                              ? Icons.person_outline_rounded
+                              : Icons.storefront_outlined,
+                          size: 14,
+                          color: subtleAccentColor,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            isSeller
+                                ? 'Khách hàng: $counterpartyName'
+                                : 'Mua từ shop: $counterpartyName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              color: Colors.white.withValues(alpha: 0.96),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildStateSummaryCard(OrderModel order) {
     return Container(
       padding: const EdgeInsets.all(DesignTokens.spaceMd),
@@ -238,7 +384,7 @@ class _SellerOrderDetailScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Tiến trình đơn bán: ${order.orderCode}',
+            'Tiến trình đơn bán',
             style: AppTypography.headingSmall.copyWith(
               fontSize: 15.5,
               color: AppColors.pineDeep,

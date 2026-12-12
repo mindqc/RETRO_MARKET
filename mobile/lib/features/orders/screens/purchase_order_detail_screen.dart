@@ -15,7 +15,6 @@ import '../../../core/utils/product_image_resolver.dart';
 import '../../../core/utils/vnd_formatter.dart';
 import '../../../core/widgets/condition_badge.dart';
 import '../../../core/widgets/price_breakdown_card.dart';
-import '../../../core/widgets/retro_design_primitives.dart';
 import '../../../core/widgets/role_identity_widgets.dart';
 import '../../../core/widgets/server_countdown_timer.dart';
 import '../../../core/widgets/state_feedback_views.dart';
@@ -314,7 +313,7 @@ class _PurchaseOrderDetailScreenState
       appBar: AppBar(
         backgroundColor: AppColors.canvasParchment,
         title: Text(
-          order != null ? 'Đơn hàng ${order.orderCode}' : 'Chi tiết đơn mua',
+          isViewingAsSeller ? 'Chi tiết đơn bán' : 'Chi tiết đơn mua',
         ),
         elevation: 0,
       ),
@@ -328,26 +327,16 @@ class _PurchaseOrderDetailScreenState
                 ),
               )
             : order != null
-                ? Column(
-                    children: [
-                      RoleContextBanner(
-                        role: isViewingAsSeller
-                            ? UserPerspectiveRole.seller
-                            : UserPerspectiveRole.buyer,
-                        counterpartyName: isViewingAsSeller
-                            ? order.buyerName
-                            : order.shopName,
-                      ),
-                      Expanded(
-                        child: RefreshIndicator(
-                          color: AppColors.ctaTerracotta,
-                          onRefresh: () => ref
-                              .read(buyerOrderViewModelProvider)
-                              .loadOrderDetail(widget.orderId),
-                          child: _buildOrderBody(order, vm),
-                        ),
-                      ),
-                    ],
+                ? RefreshIndicator(
+                    color: AppColors.ctaTerracotta,
+                    onRefresh: () => ref
+                        .read(buyerOrderViewModelProvider)
+                        .loadOrderDetail(widget.orderId),
+                    child: _buildOrderBody(
+                      order,
+                      vm,
+                      isSeller: isViewingAsSeller,
+                    ),
                   )
                 : RetroErrorRetryView(
                     errorMessage: vm.actionErrorMessage ??
@@ -360,7 +349,11 @@ class _PurchaseOrderDetailScreenState
     );
   }
 
-  Widget _buildOrderBody(OrderModel order, BuyerOrderViewModel vm) {
+  Widget _buildOrderBody(
+    OrderModel order,
+    BuyerOrderViewModel vm, {
+    required bool isSeller,
+  }) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spaceMd,
@@ -369,7 +362,7 @@ class _PurchaseOrderDetailScreenState
         DesignTokens.spaceMd,
       ),
       children: [
-        _buildOrderHero(order),
+        _buildOrderHero(order, isSeller: isSeller),
         const SizedBox(height: DesignTokens.spaceMd),
         if (order.hasDispute) ...[
           _buildBuyerDisputeInfoCard(order),
@@ -400,14 +393,23 @@ class _PurchaseOrderDetailScreenState
     );
   }
 
-  Widget _buildOrderHero(OrderModel order) {
+  Widget _buildOrderHero(OrderModel order, {required bool isSeller}) {
     final String badgeStatus =
         order.isDisputed ? 'DISPUTED' : order.orderStatus;
     final DateTime? disputeDeadline = order.effectiveDisputeDeadlineAt;
     final bool showCompletedReturnPolicyNote =
         order.isCompleted && !order.hasDispute;
+    final String counterpartyName = isSeller
+        ? order.buyerName.trim()
+        : order.shopName.trim();
+    final Color subtleAccentColor =
+        isSeller ? Colors.white.withValues(alpha: 0.92) : AppColors.creamBadgeBg;
+    final bool showMetaBox = order.createdAt != null ||
+        counterpartyName.isNotEmpty ||
+        showCompletedReturnPolicyNote;
 
-    return RetroPineSpotlightContainer(
+    return RoleHeaderSpotlightContainer(
+      role: isSeller ? UserPerspectiveRole.seller : UserPerspectiveRole.buyer,
       padding: const EdgeInsets.all(DesignTokens.spaceLg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -418,15 +420,17 @@ class _PurchaseOrderDetailScreenState
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: AppColors.creamBadgeBg.withValues(alpha: 0.16),
+                  color: Colors.white.withValues(alpha: 0.16),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: AppColors.creamBadgeBg.withValues(alpha: 0.3),
+                    color: Colors.white.withValues(alpha: 0.3),
                   ),
                 ),
-                child: const Icon(
-                  Icons.receipt_long_rounded,
-                  color: AppColors.creamBadgeBg,
+                child: Icon(
+                  isSeller
+                      ? Icons.storefront_rounded
+                      : Icons.shopping_bag_rounded,
+                  color: Colors.white,
                   size: 22,
                 ),
               ),
@@ -435,15 +439,13 @@ class _PurchaseOrderDetailScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'CHI TIẾT ĐƠN HÀNG',
-                      style: AppTypography.caption.copyWith(
-                        color: AppColors.creamBadgeBg,
-                        letterSpacing: 1.1,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    RoleHeaderContextPill(
+                      icon: isSeller
+                          ? Icons.storefront_rounded
+                          : Icons.shopping_bag_outlined,
+                      label: isSeller ? 'ĐƠN KHÁCH ĐẶT' : 'ĐƠN BẠN ĐẶT MUA',
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 6),
                     Text(
                       'Mã đơn: ${order.orderCode}',
                       style: AppTypography.headingSmall.copyWith(
@@ -458,16 +460,16 @@ class _PurchaseOrderDetailScreenState
               StatusPillBadge(status: badgeStatus, isCompact: true),
             ],
           ),
-          if (order.createdAt != null || showCompletedReturnPolicyNote) ...[
+          if (showMetaBox) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
+                color: Colors.white.withValues(alpha: isSeller ? 0.14 : 0.08),
                 borderRadius: DesignTokens.borderRadiusMd,
                 border: Border.all(
-                  color: AppColors.creamBadgeBg.withValues(alpha: 0.2),
+                  color: Colors.white.withValues(alpha: isSeller ? 0.24 : 0.18),
                 ),
               ),
               child: Column(
@@ -476,25 +478,54 @@ class _PurchaseOrderDetailScreenState
                   if (order.createdAt != null)
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.schedule_rounded,
                           size: 14,
-                          color: AppColors.creamBadgeBg,
+                          color: subtleAccentColor,
                         ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             'Thời gian đặt hàng: ${_formatTimestamp(order.createdAt!)}',
                             style: AppTypography.caption.copyWith(
-                              color: Colors.white.withValues(alpha: 0.94),
+                              color: Colors.white.withValues(alpha: 0.96),
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
                       ],
                     ),
-                  if (showCompletedReturnPolicyNote) ...[
+                  if (counterpartyName.isNotEmpty) ...[
                     if (order.createdAt != null) const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Icon(
+                          isSeller
+                              ? Icons.person_outline_rounded
+                              : Icons.storefront_outlined,
+                          size: 14,
+                          color: subtleAccentColor,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            isSeller
+                                ? 'Khách hàng: $counterpartyName'
+                                : 'Mua từ shop: $counterpartyName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              color: Colors.white.withValues(alpha: 0.96),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (showCompletedReturnPolicyNote) ...[
+                    if (order.createdAt != null || counterpartyName.isNotEmpty)
+                      const SizedBox(height: 5),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -503,7 +534,7 @@ class _PurchaseOrderDetailScreenState
                               ? Icons.verified_user_outlined
                               : Icons.info_outline_rounded,
                           size: 14,
-                          color: AppColors.creamBadgeBg,
+                          color: subtleAccentColor,
                         ),
                         const SizedBox(width: 6),
                         Expanded(
@@ -512,7 +543,7 @@ class _PurchaseOrderDetailScreenState
                                 ? 'Hỗ trợ Trả hàng / Hoàn tiền đến hết ${_formatTimestamp(disputeDeadline)}'
                                 : 'Đã quá hạn 15 ngày Trả hàng / Hoàn tiền',
                             style: AppTypography.caption.copyWith(
-                              color: AppColors.creamBadgeBg,
+                              color: subtleAccentColor,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
