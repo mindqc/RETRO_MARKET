@@ -1,0 +1,382 @@
+' ============================================================================
+' IZITHRIFT (RETRO MARKET) — HỆ THỐNG SƠ ĐỒ USE CASE (PLANTUML)
+' Nguồn tổng hợp: backend/routes/api.php & backend/routes/web.php
+' Lưu ý: Đã loại bỏ hoàn toàn các chức năng dev/demo nội bộ khỏi sơ đồ nghiệp vụ.
+' ============================================================================
+
+
+' ============================================================================
+' SƠ ĐỒ 1 — USE CASE TỔNG QUÁT TOÀN HỆ THỐNG IZITHRIFT
+' ============================================================================
+@startuml UC_01_Tong_Quat_He_Thong_izithrift
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+title Sơ đồ 1: Use Case Tổng quát toàn hệ thống izithrift
+
+actor "Khách vãng lai" as Guest
+actor "Người mua" as Buyer
+actor "Người bán" as Seller
+actor "Kiểm duyệt viên" as Moderator
+actor "Quản trị viên" as Admin
+
+' Quan hệ kế thừa giữa các tác nhân
+Buyer --|> Guest
+Seller --|> Guest
+Admin --|> Moderator
+
+rectangle "Hệ thống Sàn Đồ Cũ & Đấu Giá C2C izithrift" {
+  usecase "UC01: Khám phá danh mục,\nsản phẩm & gian hàng" as UC01
+  usecase "UC02: Xem danh sách &\nchi tiết phiên đấu giá" as UC02
+  usecase "UC03: Đăng ký, đăng nhập &\nkhôi phục mật khẩu" as UC03
+
+  usecase "UC04: Quản lý hồ sơ cá nhân,\ncài đặt & sổ địa chỉ" as UC04
+  usecase "UC05: Quản lý giỏ hàng &\nđặt mua sản phẩm" as UC05
+  usecase "UC06: Tham gia đấu giá &\nđặt giá thầu" as UC06
+  usecase "UC07: Thanh toán đơn hàng &\ntheo dõi giao nhận" as UC07
+  usecase "UC08: Tương tác xã hội\n(Yêu thích, Theo dõi, Chat, Đánh giá)" as UC08
+  usecase "UC09: Gửi khiếu nại trả hàng/hoàn tiền\n& báo cáo vi phạm" as UC09
+
+  usecase "UC10: Quản lý sản phẩm đăng bán &\ntạo phiên đấu giá" as UC10
+  usecase "UC11: Xử lý đơn bán &\ngiao vận hàng hóa" as UC11
+  usecase "UC12: Quản lý ví người bán,\ndòng tiền Escrow & rút tiền" as UC12
+
+  usecase "UC13: Kiểm duyệt sản phẩm,\nđấu giá & báo cáo vi phạm" as UC13
+  usecase "UC14: Quản lý danh mục,\nthương hiệu & người dùng" as UC14
+  usecase "UC15: Thẩm định & phân xử\nkhiếu nại 2 chiều" as UC15
+  usecase "UC16: Quản trị nhân sự, cấu hình sàn,\nEscrow & nhật ký kiểm toán" as UC16
+}
+
+' Liên kết Khách vãng lai
+Guest -- UC01
+Guest -- UC02
+Guest -- UC03
+
+' Liên kết Người mua
+Buyer -- UC04
+Buyer -- UC05
+Buyer -- UC06
+Buyer -- UC07
+Buyer -- UC08
+Buyer -- UC09
+
+' Liên kết Người bán
+Seller -- UC04
+Seller -- UC08
+Seller -- UC09
+Seller -- UC10
+Seller -- UC11
+Seller -- UC12
+
+' Liên kết Kiểm duyệt viên
+Moderator -- UC13
+Moderator -- UC14
+Moderator -- UC15
+
+' Liên kết Quản trị viên
+Admin -- UC16
+
+@enduml
+
+
+' ============================================================================
+' SƠ ĐỒ 2 — PHÂN RÃ MUA HÀNG, ĐẤU GIÁ & THANH TOÁN
+' ============================================================================
+@startuml UC_02_Phan_Ra_Mua_Hang_Dau_Gia_Thanh_Toan
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+title Sơ đồ 2: Phân rã Mua hàng, Đấu giá & Thanh toán
+
+actor "Khách vãng lai" as Guest
+actor "Người mua" as Buyer
+actor "Cổng thanh toán\nVNPay" as VNPay <<Hệ thống ngoài>>
+
+Buyer --|> Guest
+
+rectangle "Phân hệ Mua hàng, Đấu giá & Thanh toán" {
+  package "Khám phá & Mua hàng giá cố định" {
+    usecase "UC2.1: Tìm kiếm, lọc &\nxem chi tiết sản phẩm" as UC2_1
+    usecase "UC2.2: Quản lý giỏ hàng\n(Thêm / Cập nhật / Xóa)" as UC2_2
+    usecase "UC2.3: Xem trước đơn hàng &\ntính phí bảo vệ người mua" as UC2_3
+    usecase "UC2.4: Áp dụng mã giảm giá &\nchọn phương thức vận chuyển" as UC2_4
+    usecase "UC2.5: Đặt đơn hàng\ngiá cố định" as UC2_5
+  }
+
+  package "Đấu giá trực tuyến" {
+    usecase "UC2.6: Xem danh sách, chi tiết &\nlịch sử trả giá đấu giá" as UC2_6
+    usecase "UC2.7: Theo dõi / hủy theo dõi\nphiên đấu giá" as UC2_7
+    usecase "UC2.8: Đặt giá thầu (Bid)" as UC2_8
+    usecase "UC2.9: Gia hạn tự động\nchống bắn tỉa (Anti-sniping)" as UC2_9
+    usecase "UC2.10: Chốt phiên đấu giá &\ntạo đơn thắng đấu giá" as UC2_10
+    usecase "UC2.11: Xem danh sách phiên\nđấu giá đang tham gia" as UC2_11
+  }
+
+  package "Thanh toán & Hoàn tất đơn mua" {
+    usecase "UC2.12: Khởi tạo & thực hiện\nthanh toán đơn hàng" as UC2_12
+    usecase "UC2.13: Thanh toán trực tuyến\nqua VNPay / VietQR" as UC2_13
+    usecase "UC2.14: Chọn thanh toán khi\nnhận hàng (COD)" as UC2_14
+    usecase "UC2.15: Hủy đơn hàng hoặc\ngửi / rút yêu cầu hủy" as UC2_15
+    usecase "UC2.16: Xác nhận đã nhận hàng" as UC2_16
+    usecase "UC2.17: Đánh giá sản phẩm &\nngười bán sau hoàn tất" as UC2_17
+  }
+}
+
+' Liên kết tác nhân
+Guest -- UC2_1
+Guest -- UC2_6
+
+Buyer -- UC2_2
+Buyer -- UC2_5
+Buyer -- UC2_7
+Buyer -- UC2_8
+Buyer -- UC2_10
+Buyer -- UC2_11
+Buyer -- UC2_12
+Buyer -- UC2_15
+Buyer -- UC2_16
+
+UC2_13 -- VNPay
+
+' Quan hệ <<include>> & <<extend>>
+UC2_5 ..> UC2_3 : <<include>>
+UC2_5 ..> UC2_12 : <<include>>
+UC2_4 ..> UC2_3 : <<extend>>
+
+UC2_9 ..> UC2_8 : <<extend>>
+UC2_10 ..> UC2_12 : <<include>>
+
+UC2_13 ..> UC2_12 : <<extend>>
+UC2_14 ..> UC2_12 : <<extend>>
+UC2_17 ..> UC2_16 : <<extend>>
+
+@enduml
+
+
+' ============================================================================
+' SƠ ĐỒ 3 — PHÂN RÃ KÊNH NGƯỜI BÁN, VÍ & DÒNG TIỀN ESCROW
+' ============================================================================
+@startuml UC_03_Phan_Ra_Kenh_Nguoi_Ban_Vi_Escrow
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+title Sơ đồ 3: Phân rã Kênh người bán, Ví & Dòng tiền Escrow
+
+actor "Người bán" as Seller
+actor "Người mua" as Buyer
+actor "Quản trị viên" as Admin
+
+rectangle "Phân hệ Kênh người bán, Ví & Dòng tiền Escrow" {
+  package "Quản lý sản phẩm & phiên đấu giá" {
+    usecase "UC3.1: Xem tổng quan doanh thu\nkênh người bán" as UC3_1
+    usecase "UC3.2: Đăng bán sản phẩm mới\nkèm ảnh kiểm chứng & mô tả lỗi" as UC3_2
+    usecase "UC3.3: Chỉnh sửa thông tin &\nbật/tắt trạng thái sản phẩm" as UC3_3
+    usecase "UC3.4: Tạo & khởi chạy\nphiên đấu giá sản phẩm" as UC3_4
+    usecase "UC3.5: Đóng sớm phiên đấu giá\nhoặc đăng bán lại sản phẩm" as UC3_5
+  }
+
+  package "Xử lý đơn bán & Giao vận" {
+    usecase "UC3.6: Xem danh sách &\nchi tiết đơn bán" as UC3_6
+    usecase "UC3.7: Xác nhận chuẩn bị\nđơn hàng" as UC3_7
+    usecase "UC3.8: Hủy đơn bán hoặc phản hồi\nyêu cầu hủy từ người mua" as UC3_8
+    usecase "UC3.9: Giao hàng & cập nhật\nmã vận đơn vận chuyển" as UC3_9
+    usecase "UC3.10: Cập nhật tiến trình\nvận chuyển & xác nhận đã giao" as UC3_10
+  }
+
+  package "Dòng tiền Escrow & Ví người bán" {
+    usecase "UC3.11: Tạm giữ tiền thanh toán\nvào Escrow (Hold)" as UC3_11
+    usecase "UC3.12: Giải ngân 100% tiền hàng\ntừ Escrow sang ví (Release)" as UC3_12
+    usecase "UC3.13: Giải ngân Escrow thủ công\nkèm xác thực mã PIN" as UC3_13
+    usecase "UC3.14: Xem số dư ví, tiền chờ\ngiải ngân & sổ cái biến động ví" as UC3_14
+    usecase "UC3.15: Xem thống kê doanh thu\nví người bán" as UC3_15
+    usecase "UC3.16: Quản lý tài khoản ngân hàng\n(Thêm / Xem / Xóa)" as UC3_16
+    usecase "UC3.17: Tạo yêu cầu rút tiền\ntừ ví về ngân hàng" as UC3_17
+  }
+}
+
+' Liên kết tác nhân
+Seller -- UC3_1
+Seller -- UC3_2
+Seller -- UC3_3
+Seller -- UC3_4
+Seller -- UC3_6
+Seller -- UC3_7
+Seller -- UC3_8
+Seller -- UC3_9
+Seller -- UC3_10
+Seller -- UC3_14
+Seller -- UC3_15
+Seller -- UC3_16
+Seller -- UC3_17
+
+Buyer -- UC3_11
+Buyer -- UC3_12
+Admin -- UC3_13
+
+' Quan hệ <<include>> & <<extend>>
+UC3_5 ..> UC3_4 : <<extend>>
+UC3_9 ..> UC3_7 : <<include>>
+UC3_10 ..> UC3_9 : <<extend>>
+UC3_12 ..> UC3_11 : <<include>>
+UC3_13 ..> UC3_12 : <<extend>>
+UC3_17 ..> UC3_16 : <<include>>
+
+@enduml
+
+
+' ============================================================================
+' SƠ ĐỒ 4 — PHÂN RÃ KHIẾU NẠI VÀ GIẢI QUYẾT KHIẾU NẠI
+' ============================================================================
+@startuml UC_04_Phan_Ra_Khieu_Nai_Va_Giai_Quyet
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+title Sơ đồ 4: Phân rã Khiếu nại và giải quyết khiếu nại (Quy trình 4 giai đoạn)
+
+actor "Người mua" as Buyer
+actor "Người bán" as Seller
+actor "Kiểm duyệt viên" as Moderator
+actor "Quản trị viên" as Admin
+
+Admin --|> Moderator
+
+rectangle "Phân hệ Khiếu nại & Trả hàng / Hoàn tiền" {
+  package "Giai đoạn 1: Khởi tạo & Bằng chứng" {
+    usecase "UC4.1: Mở khiếu nại trả hàng/hoàn tiền\nkèm ảnh & video mở hộp" as UC4_1
+    usecase "UC4.2: Tạm đóng băng dòng tiền\nEscrow của đơn hàng" as UC4_2
+    usecase "UC4.3: Xem danh sách & chi tiết\ntiến trình khiếu nại" as UC4_3
+    usecase "UC4.4: Bổ sung bằng chứng\n(Ảnh / Video / Ghi chú)" as UC4_4
+  }
+
+  package "Giai đoạn 2: Phản hồi & Hòa giải" {
+    usecase "UC4.5: Phản hồi khiếu nại &\nđề xuất hoàn tiền một phần" as UC4_5
+    usecase "UC4.6: Chấp nhận hoặc từ chối\nđề xuất hoàn tiền của người bán" as UC4_6
+  }
+
+  package "Giai đoạn 3: Hoàn trả hàng & Kháng nghị" {
+    usecase "UC4.7: Gửi hàng hoàn trả &\ncập nhật mã vận đơn hoàn" as UC4_7
+    usecase "UC4.8: Xác nhận đã nhận lại\nhàng hoàn trả nguyên vẹn" as UC4_8
+    usecase "UC4.9: Gửi kháng nghị hàng hoàn trả\nkèm video mở kiện" as UC4_9
+  }
+
+  package "Giai đoạn 4: Điều phối & Phân xử" {
+    usecase "UC4.10: Phân công nhân sự\nphụ trách xử lý khiếu nại" as UC4_10
+    usecase "UC4.11: Thẩm định hồ sơ &\nbằng chứng 2 chiều" as UC4_11
+    usecase "UC4.12: Yêu cầu người mua / người bán\nbổ sung thêm bằng chứng" as UC4_12
+    usecase "UC4.13: Ra phán quyết khiếu nại\n(Hoàn tiền / Trả hàng / Từ chối / Chia tiền)" as UC4_13
+    usecase "UC4.14: Ra phán quyết kháng nghị &\nghi sổ bù trừ / truy thu ví" as UC4_14
+  }
+}
+
+' Liên kết tác nhân
+Buyer -- UC4_1
+Buyer -- UC4_3
+Buyer -- UC4_6
+Buyer -- UC4_7
+
+Seller -- UC4_3
+Seller -- UC4_5
+Seller -- UC4_8
+Seller -- UC4_9
+
+Moderator -- UC4_11
+Moderator -- UC4_13
+Moderator -- UC4_14
+
+Admin -- UC4_10
+
+' Quan hệ <<include>> & <<extend>>
+UC4_1 ..> UC4_2 : <<include>>
+UC4_4 ..> UC4_3 : <<extend>>
+UC4_6 ..> UC4_5 : <<extend>>
+UC4_9 ..> UC4_7 : <<extend>>
+UC4_12 ..> UC4_11 : <<extend>>
+UC4_13 ..> UC4_11 : <<include>>
+UC4_14 ..> UC4_13 : <<extend>>
+
+@enduml
+
+
+' ============================================================================
+' SƠ ĐỒ 5 — PHÂN RÃ QUẢN TRỊ HỆ THỐNG & KIỂM DUYỆT (ADMIN / MODERATOR)
+' ============================================================================
+@startuml UC_05_Phan_Ra_Quan_Tri_Va_Kiem_Duyet
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam actorStyle awesome
+
+title Sơ đồ 5: Phân rã Quản trị hệ thống & Kiểm duyệt (Admin / Moderator)
+
+actor "Kiểm duyệt viên" as Moderator
+actor "Quản trị viên" as Admin
+
+Admin --|> Moderator
+
+rectangle "Phân hệ Web Quản trị & Kiểm duyệt izithrift" {
+  package "Xác thực & Bảng điều khiển" {
+    usecase "UC5.1: Đăng nhập & đăng xuất\ntrang quản trị" as UC5_1
+    usecase "UC5.2: Xem bảng điều khiển\nKPI vận hành hệ thống" as UC5_2
+  }
+
+  package "Kiểm duyệt sản phẩm & Danh mục" {
+    usecase "UC5.3: Xem hàng đợi sản phẩm\nchờ kiểm duyệt" as UC5_3
+    usecase "UC5.4: Phê duyệt hoặc từ chối\nsản phẩm kèm lý do" as UC5_4
+    usecase "UC5.5: Quản lý kho sản phẩm\n(Tra cứu, Ẩn / Bỏ ẩn)" as UC5_5
+    usecase "UC5.6: Thiết lập sản phẩm nổi bật\n& mức giảm giá quảng bá" as UC5_6
+    usecase "UC5.7: Quản lý danh mục sản phẩm\n(Thêm / Sửa / Bật-Tắt / Xóa)" as UC5_7
+    usecase "UC5.8: Quản lý thương hiệu\n(Thêm / Sửa / Bật-Tắt / Xóa)" as UC5_8
+  }
+
+  package "Giám sát giao dịch, Báo cáo & Người dùng" {
+    usecase "UC5.9: Giám sát & hủy phiên\nđấu giá vi phạm" as UC5_9
+    usecase "UC5.10: Tra cứu đơn hàng 360° &\nlịch sử thanh toán" as UC5_10
+    usecase "UC5.11: Tra cứu sổ cái Escrow &\nví người bán" as UC5_11
+    usecase "UC5.12: Tiếp nhận & xử lý báo cáo\nvi phạm từ người dùng" as UC5_12
+    usecase "UC5.13: Tra cứu người dùng 360° &\nkhóa / mở khóa tài khoản vi phạm" as UC5_13
+  }
+
+  package "Đặc quyền Quản trị hệ thống (Chỉ Admin)" {
+    usecase "UC5.14: Giải ngân Escrow thủ công\nkèm xác thực mã PIN" as UC5_14
+    usecase "UC5.15: Phân quyền vai trò người dùng &\nquản lý tài khoản nhân sự nội bộ" as UC5_15
+    usecase "UC5.16: Phân công nhân sự\nxử lý khiếu nại" as UC5_16
+    usecase "UC5.17: Cấu hình tham số nền tảng\n(Phí bảo vệ, thời hạn hệ thống)" as UC5_17
+    usecase "UC5.18: Tra cứu nhật ký kiểm toán\nhoạt động quản trị (Audit Logs)" as UC5_18
+  }
+}
+
+' Liên kết Kiểm duyệt viên
+Moderator -- UC5_1
+Moderator -- UC5_2
+Moderator -- UC5_3
+Moderator -- UC5_4
+Moderator -- UC5_5
+Moderator -- UC5_7
+Moderator -- UC5_8
+Moderator -- UC5_9
+Moderator -- UC5_10
+Moderator -- UC5_11
+Moderator -- UC5_12
+Moderator -- UC5_13
+
+' Liên kết đặc quyền Quản trị viên
+Admin -- UC5_14
+Admin -- UC5_15
+Admin -- UC5_16
+Admin -- UC5_17
+Admin -- UC5_18
+
+' Quan hệ <<include>> & <<extend>>
+UC5_4 ..> UC5_3 : <<include>>
+UC5_6 ..> UC5_5 : <<extend>>
+UC5_14 ..> UC5_11 : <<extend>>
+
+@enduml

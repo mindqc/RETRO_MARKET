@@ -1,0 +1,859 @@
+// ============================================================================
+// IZITHRIFT (RETRO MARKET) — ENTITY RELATIONSHIP DIAGRAM (DBML)
+// Nguồn tổng hợp: backend/database/migrations/ & backend/app/Models/
+// Công cụ tương thích: dbdiagram.io (DBML 2.0 chuẩn)
+// Tổng số bảng nghiệp vụ: 33 bảng (đã loại trừ bảng hệ thống Laravel mặc định)
+// ============================================================================
+
+Project izithrift_retro_market {
+  database_type: 'PostgreSQL'
+  Note: 'Cơ sở dữ liệu nghiệp vụ sàn thương mại điện tử đồ cũ & đấu giá C2C izithrift (PostgreSQL 18)'
+}
+
+// ============================================================================
+// NHÓM 1: NGƯỜI DÙNG & TÀI KHOẢN (Users_Auth)
+// ============================================================================
+
+Table users {
+  id bigint [pk, increment]
+  display_name varchar(100) [not null]
+  email varchar(150) [not null, unique]
+  phone varchar(20)
+  password_hash varchar(255) [not null]
+  role varchar(30) [not null, default: 'registered_user', note: 'Vai trò: registered_user, moderator, support, admin']
+  status varchar(20) [not null, default: 'ACTIVE', note: 'Trạng thái: ACTIVE, SUSPENDED, BANNED']
+  status_reason text
+  suspended_until timestamptz
+  last_login_at timestamptz
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Tài khoản người dùng hợp nhất (mỗi registered_user vừa là Người mua vừa là Người bán) và nhân sự quản trị'
+}
+
+Table user_profiles {
+  id bigint [pk, increment]
+  user_id bigint [not null, unique]
+  avatar_url varchar(500)
+  bio text
+  seasonal_decor_enabled boolean [not null, default: true, note: 'Bật/tắt giao diện trang trí theo mùa']
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Hồ sơ cá nhân mở rộng của người dùng (quan hệ 1-1 với users)'
+}
+
+Table seller_profiles {
+  id bigint [pk, increment]
+  user_id bigint [not null, unique]
+  shop_slug varchar(120) [not null, unique]
+  trust_score decimal(5,2) [not null, default: 100.00, note: 'Điểm uy tín; dưới 50 sẽ tự động tạm khóa tài khoản']
+  average_rating decimal(3,2) [not null, default: 0.00]
+  review_count integer [not null, default: 0]
+  completed_orders_count integer [not null, default: 0]
+  total_sales decimal(15,2) [not null, default: 0.00, note: 'Tổng doanh thu tích lũy (Escrow & COD)']
+  wallet_balance decimal(15,2) [not null, default: 0.00, note: 'Số dư ví khả dụng (cho phép âm khi truy thu tranh chấp)']
+  escrow_held_balance decimal(15,2) [not null, default: 0.00, note: 'Số dư đang tạm giữ trên Escrow']
+  auction_default_count integer [not null, default: 0, note: 'Số lần bùng thanh toán đấu giá']
+  dispute_lost_count integer [not null, default: 0, note: 'Số lần thua khiếu nại']
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Hồ sơ gian hàng, điểm uy tín và số dư tài chính của người bán (1-1 với users)'
+}
+
+Table user_addresses {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  recipient_name varchar(100) [not null]
+  recipient_phone varchar(20) [not null]
+  province_city varchar(100) [not null]
+  district_ward varchar(150) [not null]
+  street_address varchar(255) [not null]
+  is_default boolean [not null, default: false]
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Sổ địa chỉ giao nhận hàng của người dùng'
+}
+
+// ============================================================================
+// NHÓM 2: DANH MỤC & SẢN PHẨM (Products_Catalog)
+// ============================================================================
+
+Table categories {
+  id bigint [pk, increment]
+  parent_id bigint [note: 'Danh mục cha (tự tham chiếu phân cấp)']
+  name varchar(100) [not null]
+  slug varchar(120) [not null, unique]
+  icon_name varchar(60)
+  description text
+  sort_order integer [not null, default: 0]
+  is_active boolean [not null, default: true]
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Danh mục phân loại sản phẩm đa cấp'
+}
+
+Table brands {
+  id bigint [pk, increment]
+  name varchar(100) [not null, unique]
+  slug varchar(120) [not null, unique]
+  logo_url varchar(500)
+  origin_country varchar(80)
+  description text
+  is_active boolean [not null, default: true]
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Thương hiệu thời trang & đồ vintage'
+}
+
+Table products {
+  id bigint [pk, increment]
+  product_code varchar(30) [not null, unique]
+  seller_id bigint [not null]
+  category_id bigint [not null]
+  brand_id bigint
+  title varchar(150) [not null]
+  slug varchar(180) [not null, unique]
+  description text [not null]
+  condition varchar(25) [not null, note: 'Độ mới: NEW_WITH_TAGS, LIKE_NEW, GOOD, FAIR, VINTAGE_WORN']
+  condition_percent smallint [note: 'Tỷ lệ độ mới ước tính (%)']
+  color varchar(60)
+  defect_info text [not null, note: 'Mô tả bắt buộc về lỗi/khuyết điểm đồ cũ']
+  listing_type varchar(20) [not null, default: 'FIXED_PRICE', note: 'Hình thức bán: FIXED_PRICE, AUCTION']
+  price decimal(15,2) [not null]
+  total_quantity integer [not null, default: 1]
+  available_quantity integer [not null, default: 1]
+  verification_level varchar(30) [not null, default: 'UNVERIFIED', note: 'Mức kiểm chứng: UNVERIFIED, EVIDENCE_PROVIDED, MODERATOR_REVIEWED']
+  status varchar(25) [not null, default: 'DRAFT', note: 'Trạng thái: DRAFT, PENDING_REVIEW, APPROVED, REJECTED, SOLD, HIDDEN, ARCHIVED']
+  rejection_reason text
+  favorite_count integer [not null, default: 0]
+  discount_percent smallint [not null, default: 0, note: 'Phần trăm giảm giá quảng bá']
+  is_featured boolean [not null, default: false, note: 'Gắn nhãn sản phẩm nổi bật']
+  label_image_url varchar(500) [note: 'Ảnh chụp tem mác kiểm chứng tầng 1']
+  verification_image_url varchar(500) [note: 'Ảnh xác thực thực tế kiểm chứng tầng 1']
+  authenticity_committed boolean [not null, default: false, note: 'Cam kết chính hãng của người bán']
+  approved_at timestamptz
+  approved_by bigint
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (status, listing_type, category_id, condition, price, created_at) [name: 'idx_products_public_discovery']
+    (seller_id, status, updated_at) [name: 'idx_products_seller_status']
+  }
+
+  Note: 'Sản phẩm đồ cũ/vintage đăng bán giá cố định hoặc đưa vào đấu giá'
+}
+
+Table product_images {
+  id bigint [pk, increment]
+  product_id bigint [not null]
+  image_url varchar(500) [not null]
+  image_type varchar(30) [not null, default: 'GALLERY', note: 'Loại ảnh: GALLERY, DEFECT_CLOSEUP, AUTHENTICITY_EVIDENCE']
+  is_primary boolean [not null, default: false]
+  sort_order smallint [not null, default: 0]
+  file_size_bytes integer [note: 'Tối đa 5MB (5242880 bytes)']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (product_id, is_primary, sort_order) [name: 'idx_product_images_product_sort']
+  }
+
+  Note: 'Bộ sưu tập hình ảnh sản phẩm, ảnh cận lỗi và ảnh chứng thực'
+}
+
+Table product_moderation_logs {
+  id bigint [pk, increment]
+  product_id bigint [not null]
+  moderator_id bigint [not null]
+  action varchar(25) [not null, note: 'Hành động: SUBMITTED, APPROVED, REJECTED, HIDDEN, UNHIDDEN']
+  previous_status varchar(25) [not null]
+  new_status varchar(25) [not null]
+  verification_level_assigned varchar(30)
+  reason text [note: 'Bắt buộc khi action là REJECTED hoặc HIDDEN']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (product_id, created_at) [name: 'idx_mod_logs_product_time']
+  }
+
+  Note: 'Nhật ký kiểm duyệt sản phẩm bất biến (Append-only)'
+}
+
+// ============================================================================
+// NHÓM 3: ĐẤU GIÁ (Auctions)
+// ============================================================================
+
+Table auction_sessions {
+  id bigint [pk, increment]
+  session_code varchar(40) [not null, unique]
+  title varchar(120) [not null]
+  starts_at timestamptz [not null]
+  ends_at timestamptz [not null]
+  default_min_increment decimal(15,2) [not null, default: 20000.00]
+  status varchar(20) [not null, default: 'ACTIVE', note: 'Trạng thái phiên khung: ACTIVE, COMPLETED, CANCELLED']
+  created_by bigint
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Khung phiên đấu giá theo lịch'
+}
+
+Table auctions {
+  id bigint [pk, increment]
+  auction_code varchar(30) [not null, unique]
+  product_id bigint [not null]
+  seller_id bigint [not null]
+  session_id bigint [not null]
+  starting_price decimal(15,2) [not null]
+  min_bid_increment decimal(15,2) [not null]
+  reserve_price decimal(15,2) [note: 'Giá sàn kỳ vọng tối thiểu (tùy chọn)']
+  current_highest_bid decimal(15,2) [not null, default: 0.00]
+  leading_bidder_id bigint
+  winner_id bigint
+  bid_count integer [not null, default: 0]
+  watch_count integer [not null, default: 0]
+  auction_starts_at timestamptz [not null]
+  auction_ends_at timestamptz [not null]
+  launch_mode varchar(20) [not null, default: 'IMMEDIATE', note: 'Chế độ mở phiên: IMMEDIATE, MANUAL']
+  duration_minutes integer [not null, default: 15, note: 'Thời lượng đấu giá tính theo phút']
+  extended_count integer [not null, default: 0, note: 'Số lần gia hạn do Anti-sniping']
+  last_extended_at timestamptz
+  closed_early_by_seller boolean [not null, default: false]
+  status varchar(25) [not null, default: 'SCHEDULED', note: 'Trạng thái: SCHEDULED, LIVE, ACTIVE, ENDED, UNSOLD, COMPLETED, ENDED_UNSOLD, WINNER_DEFAULTED, CANCELLED']
+  cancel_reason text
+  closed_at timestamptz
+  deleted_at timestamptz [note: 'Xóa mềm phiên đã kết thúc quá 7 ngày']
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (status, auction_ends_at) [name: 'idx_auctions_status_ends_at']
+    (status, auction_starts_at) [name: 'idx_auctions_status_starts_at']
+    (leading_bidder_id, status) [name: 'idx_auctions_leading_bidder']
+    (winner_id, status) [name: 'idx_auctions_winner']
+    (deleted_at, status, closed_at) [name: 'idx_auctions_soft_delete_status_closed_at']
+  }
+
+  Note: 'Phiên đấu giá cho từng sản phẩm (tối đa 1 phiên SCHEDULED/LIVE trên mỗi product_id)'
+}
+
+Table auction_bids {
+  id bigint [pk, increment]
+  auction_id bigint [not null]
+  bidder_id bigint [not null]
+  bid_amount decimal(15,2) [not null]
+  previous_highest_bid decimal(15,2) [not null, default: 0.00]
+  triggered_anti_sniping boolean [not null, default: false, note: 'Đánh dấu lượt trả giá kích hoạt gia hạn phút chót']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (auction_id, bid_amount, created_at) [name: 'idx_auction_bids_auction_amount']
+    (bidder_id, created_at) [name: 'idx_auction_bids_bidder_history']
+  }
+
+  Note: 'Sổ cái lịch sử trả giá bất biến (Append-only)'
+}
+
+Table auction_watches {
+  id bigint [pk, increment]
+  auction_id bigint [not null]
+  user_id bigint [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (auction_id, user_id) [unique]
+    (user_id, created_at) [name: 'idx_auction_watches_user']
+  }
+
+  Note: 'Danh sách người dùng theo dõi phiên đấu giá'
+}
+
+// ============================================================================
+// NHÓM 4: GIỎ HÀNG, ĐƠN HÀNG & VẬN CHUYỂN (Orders_Shipping)
+// ============================================================================
+
+Table carts {
+  id bigint [pk, increment]
+  user_id bigint [not null, unique]
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Giỏ hàng cá nhân của người mua (1-1 với users)'
+}
+
+Table cart_items {
+  id bigint [pk, increment]
+  cart_id bigint [not null]
+  product_id bigint [not null]
+  seller_id bigint [not null]
+  quantity integer [not null, default: 1]
+  is_selected boolean [not null, default: true]
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (cart_id, product_id) [unique]
+    (cart_id, seller_id)
+  }
+
+  Note: 'Chi tiết từng sản phẩm trong giỏ hàng (gom nhóm theo seller_id khi checkout)'
+}
+
+Table orders {
+  id bigint [pk, increment]
+  order_code varchar(30) [not null, unique]
+  buyer_id bigint [not null]
+  seller_id bigint [not null]
+  order_source varchar(20) [not null, default: 'FIXED_PRICE', note: 'Nguồn đơn: FIXED_PRICE, AUCTION']
+  payment_method varchar(30) [not null, default: 'VIETQR', note: 'Phương thức TT: VIETQR, BANK_TRANSFER, VNPAY, COD']
+  shipping_method varchar(20) [not null, default: 'FAST', note: 'Vận chuyển: FAST, EXPRESS']
+  auction_id bigint [note: 'Liên kết phiên đấu giá (chỉ 1 đơn active trên mỗi auction_id)']
+  item_subtotal decimal(15,2) [not null]
+  shipping_fee decimal(15,2) [not null, default: 0.00]
+  voucher_code varchar(50)
+  discount_amount decimal(15,2) [not null, default: 0.00]
+  protection_fee_rate_applied decimal(5,4) [not null, default: 0.0600]
+  protection_fixed_fee_applied decimal(15,2) [not null, default: 7000.00]
+  buyer_protection_fee decimal(15,2) [not null]
+  total_amount decimal(15,2) [not null]
+  seller_net_amount decimal(15,2) [not null, note: 'Người bán thực nhận 100% item_subtotal']
+  shipping_address_snapshot jsonb [not null, note: 'Bản chụp địa chỉ giao hàng tại thời điểm đặt đơn']
+  note text
+  order_status varchar(25) [not null, default: 'PENDING_PAYMENT', note: 'Máy trạng thái 1 - Đơn hàng: PENDING_PAYMENT, CONFIRMED, PAID, PREPARING, SHIPPING, SHIPPED, DELIVERED, COMPLETED, CANCELLED, REFUNDED, REFUND_PENDING']
+  tracking_step smallint [not null, default: 0, note: 'Tiến độ giao vận từ 0 đến 5']
+  tracking_events jsonb [note: 'Nhật ký mốc sự kiện vận chuyển']
+  payment_status varchar(25) [not null, default: 'UNPAID', note: 'Máy trạng thái 2 - Thanh toán: UNPAID, PAID, FAILED, EXPIRED, REFUNDED, REFUND_PENDING']
+  escrow_status varchar(25) [not null, default: 'NONE', note: 'Máy trạng thái 3 - Escrow: NONE, HELD, RELEASED, REFUNDED, PARTIALLY_REFUNDED, REFUND_PENDING']
+  dispute_status varchar(40) [not null, default: 'NONE', note: 'Máy trạng thái 4 - Khiếu nại: NONE, OPEN, UNDER_REVIEW, NEED_MORE_INFO, NEED_MORE_EVIDENCE, INSTANT_REFUNDED, RETURN_APPROVED, PARTIAL_OFFERED, WAITING_FOR_RETURN, RETURNING, RETURN_DELIVERED, SELLER_DISPUTING, REFUNDED, COMPENSATED, REJECTED, CANCELLED, CLOSED, RESOLVED']
+  cancellation_requested boolean [not null, default: false]
+  cancellation_request_reason text
+  cancelled_by_role varchar(20)
+  cancel_reason text
+  payment_expires_at timestamptz [not null]
+  paid_at timestamptz
+  preparing_at timestamptz
+  shipped_at timestamptz
+  delivered_at timestamptz
+  auto_complete_at timestamptz
+  escrow_frozen_at timestamptz
+  completed_at timestamptz
+  cancelled_at timestamptz
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (buyer_id, order_status, created_at)
+    (seller_id, order_status, created_at)
+    (order_status, payment_status, payment_expires_at) [name: 'idx_orders_unpaid_expiry']
+    (order_status, dispute_status, auto_complete_at) [name: 'idx_orders_auto_complete']
+  }
+
+  Note: 'Đơn hàng tách biệt 4 máy trạng thái độc lập (order, payment, escrow, dispute) và lưu mốc hết hạn cố định'
+}
+
+Table order_items {
+  id bigint [pk, increment]
+  order_id bigint [not null]
+  product_id bigint [not null]
+  product_code_snapshot varchar(30) [not null]
+  product_title_snapshot varchar(150) [not null]
+  condition_snapshot varchar(25) [not null]
+  defect_info_snapshot text [not null]
+  primary_image_snapshot varchar(500) [not null]
+  unit_price_snapshot decimal(15,2) [not null]
+  quantity integer [not null, default: 1]
+  line_total decimal(15,2) [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    order_id
+  }
+
+  Note: 'Bản chụp bất biến thông tin sản phẩm, giá và mô tả lỗi tại thời điểm đặt hàng (Append-only)'
+}
+
+Table shipments {
+  id bigint [pk, increment]
+  order_id bigint [not null, unique]
+  carrier_name varchar(80) [not null]
+  tracking_code varchar(80) [not null]
+  shipping_note text
+  status varchar(25) [not null, default: 'SHIPPED', note: 'Trạng thái giao vận: SHIPPED, DELIVERED']
+  shipped_at timestamptz [not null, default: `now()`]
+  delivered_at timestamptz
+  updated_by bigint [not null]
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Thông tin vận đơn giao hàng gắn 1-1 với đơn hàng'
+}
+
+// ============================================================================
+// NHÓM 5: THANH TOÁN, ESCROW & VÍ NGƯỜI BÁN (Escrow_Wallet)
+// ============================================================================
+
+Table payments {
+  id bigint [pk, increment]
+  payment_reference varchar(50) [not null, unique]
+  order_id bigint [not null]
+  payer_id bigint [not null]
+  amount decimal(15,2) [not null]
+  qr_payload text [not null]
+  status varchar(25) [not null, default: 'PENDING', note: 'Trạng thái thanh toán: PENDING, PAID, FAILED, EXPIRED']
+  failure_reason varchar(255)
+  expires_at timestamptz [not null]
+  paid_at timestamptz
+  created_at timestamptz
+  updated_at timestamptz
+
+  Note: 'Giao dịch thanh toán qua VietQR / VNPay (tối đa 1 bản ghi PAID cho mỗi đơn hàng)'
+}
+
+Table escrow_transactions {
+  id bigint [pk, increment]
+  transaction_code varchar(40) [not null, unique]
+  order_id bigint [not null]
+  payment_id bigint
+  buyer_id bigint [not null]
+  seller_id bigint [not null]
+  transaction_type varchar(30) [not null, note: 'Loại bút toán Escrow: HOLD, RELEASE, FULL_REFUND, PARTIAL_REFUND']
+  gross_amount decimal(15,2) [not null]
+  item_subtotal_amount decimal(15,2) [not null]
+  buyer_protection_fee_amount decimal(15,2) [not null]
+  seller_released_amount decimal(15,2) [not null, default: 0.00]
+  buyer_refunded_amount decimal(15,2) [not null, default: 0.00]
+  platform_fee_retained decimal(15,2) [not null, default: 0.00]
+  triggered_by_user_id bigint
+  note text [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (order_id, created_at)
+  }
+
+  Note: 'Sổ cái dòng tiền trung gian Escrow bất biến (Append-only, cân bằng kế toán bằng CHECK constraint)'
+}
+
+Table seller_bank_accounts {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  bank_code varchar(30) [not null]
+  bank_name varchar(120) [not null]
+  account_number varchar(30) [not null]
+  account_holder varchar(120) [not null]
+  is_default boolean [not null, default: true]
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (user_id, is_default) [name: 'idx_seller_bank_accounts_user_default']
+    (user_id, created_at) [name: 'idx_seller_bank_accounts_user_created']
+  }
+
+  Note: 'Tài khoản ngân hàng liên kết để người bán rút tiền từ ví'
+}
+
+Table wallet_transactions {
+  id bigint [pk, increment]
+  wallet_tx_code varchar(40) [not null, unique]
+  seller_id bigint [not null]
+  order_id bigint [note: 'Null với giao dịch rút tiền; chỉ 1 dòng CREDIT trên mỗi order_id']
+  escrow_transaction_id bigint [unique, note: 'Null với giao dịch rút tiền độc lập']
+  bank_account_id bigint [note: 'Tài khoản ngân hàng nhận khi rút tiền']
+  entry_type varchar(30) [not null, default: 'CREDIT', note: 'Loại bút toán ví: CREDIT, DISPUTE_COMPENSATION, DEBIT, WITHDRAWAL, DISPUTE_CLAWBACK, REFUND_DEDUCTION']
+  status varchar(25) [not null, default: 'COMPLETED', note: 'Trạng thái giao dịch ví: PENDING, COMPLETED, FAILED']
+  amount decimal(15,2) [not null]
+  balance_before decimal(15,2) [not null]
+  balance_after decimal(15,2) [not null]
+  description varchar(255) [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (seller_id, created_at)
+  }
+
+  Note: 'Sổ cái biến động ví người bán bất biến (Append-only), hỗ trợ ghi có, rút tiền, bồi thường và truy thu khiếu nại'
+}
+
+// ============================================================================
+// NHÓM 6: KHIẾU NẠI & GIẢI QUYẾT KHIẾU NẠI (Disputes)
+// ============================================================================
+
+Table disputes {
+  id bigint [pk, increment]
+  dispute_code varchar(30) [not null, unique]
+  order_id bigint [not null, unique]
+  buyer_id bigint [not null]
+  seller_id bigint [not null]
+  opened_at_order_status varchar(25) [not null, note: 'Trạng thái đơn lúc mở: SHIPPING, SHIPPED, DELIVERED, COMPLETED']
+  reason_category varchar(50) [not null]
+  buyer_description text [not null]
+  video_url varchar(500) [note: 'Video mở hộp làm bằng chứng từ người mua']
+  seller_response text
+  assigned_support_id bigint
+  status varchar(40) [not null, default: 'OPEN', note: 'Trạng thái 4 giai đoạn: OPEN, UNDER_REVIEW, NEED_MORE_INFO, NEED_MORE_EVIDENCE, INSTANT_REFUNDED, RETURN_APPROVED, PARTIAL_OFFERED, WAITING_FOR_RETURN, RETURNING, RETURN_DELIVERED, SELLER_DISPUTING, REFUNDED, COMPENSATED, REJECTED, CANCELLED, CLOSED, RESOLVED']
+  evidence_requested_from varchar(20) [note: 'Yêu cầu bổ sung từ: BUYER, SELLER, BOTH']
+  evidence_request_note text
+  admin_verdict varchar(50) [note: 'Phán quyết: APPROVE_BUYER_REFUND, RELEASE_TO_SELLER, PARTIAL_REFUND, INSTANT_REFUND, RETURN_APPROVED, REJECT_DISPUTE, COMPENSATE_SELLER, KEEP_BUYER_REFUND, BUYER_ACCEPTED_PARTIAL, SELLER_ACCEPTED_FULL_REFUND, SELLER_CONFIRMED_RETURN, RETURN_EXPIRED_CANCELLED']
+  partial_refund_to_buyer decimal(15,2)
+  seller_offer_amount decimal(15,2) [note: 'Số tiền người bán đề xuất hoàn một phần']
+  seller_offer_note text
+  return_tracking_code varchar(100) [note: 'Mã vận đơn hoàn trả hàng của người mua']
+  return_shipped_at timestamptz
+  return_deadline_at timestamptz
+  return_delivered_at timestamptz
+  seller_dispute_deadline_at timestamptz
+  seller_counter_reason text [note: 'Lý do kháng nghị hàng hoàn trả từ người bán']
+  seller_counter_video_url varchar(500) [note: 'Video mở kiện hàng hoàn trả từ người bán']
+  resolution_note text
+  resolved_by_admin_id bigint
+  resolved_at timestamptz
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (status, assigned_support_id, created_at)
+    (status, return_deadline_at) [name: 'idx_disputes_return_expiry']
+  }
+
+  Note: 'Hồ sơ khiếu nại trả hàng / hoàn tiền 4 giai đoạn gắn 1-1 với đơn hàng'
+}
+
+Table dispute_evidences {
+  id bigint [pk, increment]
+  dispute_id bigint [not null]
+  uploader_id bigint [not null]
+  uploader_role varchar(25) [not null, note: 'Vai trò gửi: BUYER, SELLER, SUPPORT, MODERATOR, ADMIN, SYSTEM']
+  evidence_type varchar(40) [not null, note: 'Loại bằng chứng: BUYER_PROOF, SELLER_COUNTER_PROOF, STAFF_REQUEST_NOTE, BUYER_ADDITIONAL_EVIDENCE, SELLER_ADDITIONAL_EVIDENCE, SELLER_OFFER, RETURN_SHIPPED, SELLER_RETURN_COUNTER, SELLER_COUNTER_DISPUTE, SYSTEM_LOG']
+  file_url varchar(500)
+  message_note text
+  created_at timestamptz [not null, default: `now()`]
+
+  Note: 'Danh sách tài liệu, ảnh/video bằng chứng và ghi chú trao đổi trong phiên xử lý khiếu nại'
+}
+
+// ============================================================================
+// NHÓM 7: TƯƠNG TÁC, ĐÁNH GIÁ, CHAT & THÔNG BÁO (Engagement_Social)
+// ============================================================================
+
+Table reviews {
+  id bigint [pk, increment]
+  order_id bigint [not null, unique]
+  product_id bigint [not null]
+  reviewer_id bigint [not null]
+  seller_id bigint [not null]
+  rating smallint [not null, note: 'Số sao đánh giá từ 1 đến 5']
+  comment text [not null]
+  status varchar(20) [not null, default: 'VISIBLE', note: 'Trạng thái hiển thị: VISIBLE, HIDDEN']
+  hidden_reason text
+  hidden_by bigint
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (seller_id, status, created_at)
+  }
+
+  Note: 'Đánh giá người bán sau khi hoàn tất đơn hàng (1-1 với orders)'
+}
+
+Table favorites {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  product_id bigint [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, product_id) [unique]
+  }
+
+  Note: 'Danh sách sản phẩm yêu thích của người dùng'
+}
+
+Table seller_follows {
+  id bigint [pk, increment]
+  follower_id bigint [not null]
+  seller_id bigint [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (follower_id, seller_id) [unique]
+  }
+
+  Note: 'Quan hệ người dùng theo dõi gian hàng người bán'
+}
+
+Table conversations {
+  id bigint [pk, increment]
+  user_one_id bigint [not null, note: 'Luôn chuẩn hóa user_one_id < user_two_id']
+  user_two_id bigint [not null]
+  context_product_id bigint [note: 'Sản phẩm ngữ cảnh khởi tạo hội thoại']
+  context_order_id bigint [note: 'Đơn hàng ngữ cảnh khởi tạo hội thoại']
+  last_message_preview varchar(255)
+  last_message_at timestamptz
+  blocked_by_user_id bigint
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (user_one_id, user_two_id) [unique]
+    (user_one_id, last_message_at)
+    (user_two_id, last_message_at)
+  }
+
+  Note: 'Phòng trò chuyện 1-1 giữa hai người dùng'
+}
+
+Table messages {
+  id bigint [pk, increment]
+  conversation_id bigint [not null]
+  sender_id bigint [not null]
+  message_text text [not null]
+  attached_product_id bigint [note: 'Thẻ sản phẩm đính kèm trong tin nhắn']
+  is_read boolean [not null, default: false]
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (conversation_id, id)
+  }
+
+  Note: 'Tin nhắn trong cuộc hội thoại 1-1'
+}
+
+Table notifications {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  type varchar(40) [not null]
+  title varchar(180) [not null]
+  body text [not null]
+  target_type varchar(40)
+  target_id bigint
+  deep_link_route varchar(255)
+  data jsonb [note: 'Dữ liệu ngữ cảnh bổ sung cho thông báo']
+  is_read boolean [not null, default: false]
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, is_read, created_at)
+  }
+
+  Note: 'Thông báo trong ứng dụng gửi tới người dùng'
+}
+
+// ============================================================================
+// NHÓM 8: BÁO CÁO VI PHẠM, CẤU HÌNH & KIỂM TOÁN (System_Admin)
+// ============================================================================
+
+Table reports {
+  id bigint [pk, increment]
+  reporter_id bigint [not null]
+  target_type varchar(25) [not null, note: 'Đối tượng bị báo cáo: PRODUCT, USER, CONVERSATION']
+  target_id bigint [not null]
+  reason_category varchar(60) [not null]
+  description text [not null]
+  status varchar(25) [not null, default: 'PENDING', note: 'Trạng thái xử lý: PENDING, RESOLVED_ACTION_TAKEN, DISMISSED']
+  resolution_note text
+  handled_by bigint
+  handled_at timestamptz
+  created_at timestamptz
+  updated_at timestamptz
+
+  indexes {
+    (status, target_type, created_at)
+  }
+
+  Note: 'Báo cáo vi phạm sản phẩm, người dùng hoặc hội thoại gửi tới kiểm duyệt viên'
+}
+
+Table platform_settings {
+  key varchar(80) [pk]
+  value varchar(255) [not null]
+  value_type varchar(20) [not null, note: 'Kiểu dữ liệu: DECIMAL, INTEGER, BOOLEAN, STRING']
+  description text [not null]
+  updated_by bigint
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Tham số cấu hình vận hành toàn sàn (phí bảo vệ, thời hạn thanh toán, tự hoàn tất, anti-sniping)'
+}
+
+Table audit_logs {
+  id bigint [pk, increment]
+  actor_id bigint
+  actor_role varchar(30) [not null]
+  action varchar(80) [not null]
+  target_type varchar(50) [not null]
+  target_id bigint
+  reason text
+  old_values jsonb
+  new_values jsonb
+  ip_address varchar(45)
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (target_type, target_id, created_at) [name: 'idx_audit_logs_target']
+    (actor_id, created_at) [name: 'idx_audit_logs_actor']
+  }
+
+  Note: 'Nhật ký kiểm toán hoạt động quản trị bất biến (Append-only)'
+}
+
+// ============================================================================
+// KHAI BÁO QUAN HỆ (REFERENCES)
+// ============================================================================
+
+// --- Users_Auth ---
+Ref: user_profiles.user_id - users.id [delete: cascade]
+Ref: seller_profiles.user_id - users.id [delete: cascade]
+Ref: user_addresses.user_id > users.id [delete: cascade]
+
+// --- Products_Catalog ---
+Ref: categories.parent_id > categories.id [delete: set null]
+Ref: products.seller_id > users.id [delete: restrict]
+Ref: products.category_id > categories.id [delete: restrict]
+Ref: products.brand_id > brands.id [delete: set null]
+Ref: products.approved_by > users.id [delete: set null]
+Ref: product_images.product_id > products.id [delete: cascade]
+Ref: product_moderation_logs.product_id > products.id [delete: cascade]
+Ref: product_moderation_logs.moderator_id > users.id [delete: restrict]
+
+// --- Auctions ---
+Ref: auction_sessions.created_by > users.id [delete: set null]
+Ref: auctions.product_id > products.id [delete: restrict]
+Ref: auctions.seller_id > users.id [delete: restrict]
+Ref: auctions.session_id > auction_sessions.id [delete: restrict]
+Ref: auctions.leading_bidder_id > users.id [delete: set null]
+Ref: auctions.winner_id > users.id [delete: set null]
+Ref: auction_bids.auction_id > auctions.id [delete: cascade]
+Ref: auction_bids.bidder_id > users.id [delete: restrict]
+Ref: auction_watches.auction_id > auctions.id [delete: cascade]
+Ref: auction_watches.user_id > users.id [delete: cascade]
+
+// --- Orders_Shipping ---
+Ref: carts.user_id - users.id [delete: cascade]
+Ref: cart_items.cart_id > carts.id [delete: cascade]
+Ref: cart_items.product_id > products.id [delete: cascade]
+Ref: cart_items.seller_id > users.id [delete: cascade]
+Ref: orders.buyer_id > users.id [delete: restrict]
+Ref: orders.seller_id > users.id [delete: restrict]
+Ref: orders.auction_id > auctions.id [delete: restrict]
+Ref: order_items.order_id > orders.id [delete: cascade]
+Ref: order_items.product_id > products.id [delete: restrict]
+Ref: shipments.order_id - orders.id [delete: cascade]
+Ref: shipments.updated_by > users.id [delete: restrict]
+
+// --- Escrow_Wallet ---
+Ref: payments.order_id > orders.id [delete: restrict]
+Ref: payments.payer_id > users.id [delete: restrict]
+Ref: escrow_transactions.order_id > orders.id [delete: restrict]
+Ref: escrow_transactions.payment_id > payments.id [delete: restrict]
+Ref: escrow_transactions.buyer_id > users.id [delete: restrict]
+Ref: escrow_transactions.seller_id > users.id [delete: restrict]
+Ref: escrow_transactions.triggered_by_user_id > users.id [delete: set null]
+Ref: seller_bank_accounts.user_id > users.id [delete: cascade]
+Ref: wallet_transactions.seller_id > users.id [delete: restrict]
+Ref: wallet_transactions.order_id > orders.id [delete: restrict]
+Ref: wallet_transactions.escrow_transaction_id - escrow_transactions.id [delete: restrict]
+Ref: wallet_transactions.bank_account_id > seller_bank_accounts.id [delete: set null]
+
+// --- Disputes ---
+Ref: disputes.order_id - orders.id [delete: restrict]
+Ref: disputes.buyer_id > users.id [delete: restrict]
+Ref: disputes.seller_id > users.id [delete: restrict]
+Ref: disputes.assigned_support_id > users.id [delete: set null]
+Ref: disputes.resolved_by_admin_id > users.id [delete: set null]
+Ref: dispute_evidences.dispute_id > disputes.id [delete: cascade]
+Ref: dispute_evidences.uploader_id > users.id [delete: restrict]
+
+// --- Engagement_Social ---
+Ref: reviews.order_id - orders.id [delete: restrict]
+Ref: reviews.product_id > products.id [delete: restrict]
+Ref: reviews.reviewer_id > users.id [delete: restrict]
+Ref: reviews.seller_id > users.id [delete: restrict]
+Ref: reviews.hidden_by > users.id [delete: set null]
+Ref: favorites.user_id > users.id [delete: cascade]
+Ref: favorites.product_id > products.id [delete: cascade]
+Ref: seller_follows.follower_id > users.id [delete: cascade]
+Ref: seller_follows.seller_id > users.id [delete: cascade]
+Ref: conversations.user_one_id > users.id [delete: cascade]
+Ref: conversations.user_two_id > users.id [delete: cascade]
+Ref: conversations.context_product_id > products.id [delete: set null]
+Ref: conversations.context_order_id > orders.id [delete: set null]
+Ref: conversations.blocked_by_user_id > users.id [delete: set null]
+Ref: messages.conversation_id > conversations.id [delete: cascade]
+Ref: messages.sender_id > users.id [delete: cascade]
+Ref: messages.attached_product_id > products.id [delete: set null]
+Ref: notifications.user_id > users.id [delete: cascade]
+
+// --- System_Admin ---
+Ref: reports.reporter_id > users.id [delete: cascade]
+Ref: reports.handled_by > users.id [delete: set null]
+Ref: platform_settings.updated_by > users.id [delete: set null]
+Ref: audit_logs.actor_id > users.id [delete: set null]
+
+// ============================================================================
+// GOM NHÓM BẢNG HIỂN THỊ TRÊN DBDIAGRAM.IO (TABLE GROUPS)
+// ============================================================================
+
+TableGroup Users_Auth {
+  users
+  user_profiles
+  seller_profiles
+  user_addresses
+}
+
+TableGroup Products_Catalog {
+  categories
+  brands
+  products
+  product_images
+  product_moderation_logs
+}
+
+TableGroup Auctions {
+  auction_sessions
+  auctions
+  auction_bids
+  auction_watches
+}
+
+TableGroup Orders_Shipping {
+  carts
+  cart_items
+  orders
+  order_items
+  shipments
+}
+
+TableGroup Escrow_Wallet {
+  payments
+  escrow_transactions
+  seller_bank_accounts
+  wallet_transactions
+}
+
+TableGroup Disputes {
+  disputes
+  dispute_evidences
+}
+
+TableGroup Engagement_Social {
+  reviews
+  favorites
+  seller_follows
+  conversations
+  messages
+  notifications
+}
+
+TableGroup System_Admin {
+  reports
+  platform_settings
+  audit_logs
+}
