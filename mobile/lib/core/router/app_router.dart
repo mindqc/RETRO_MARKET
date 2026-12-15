@@ -114,7 +114,9 @@ class AppRouter {
     AuthViewModel authViewModel, {
     bool Function()? hasPendingAuthRedirect,
   }) {
-    _hasPendingAuthRedirect = hasPendingAuthRedirect;
+    if (hasPendingAuthRedirect != null) {
+      _hasPendingAuthRedirect = hasPendingAuthRedirect;
+    }
     if (_router != null && identical(_boundAuthViewModel, authViewModel)) {
       return _router!;
     }
