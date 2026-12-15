@@ -45,9 +45,9 @@ class _SubmitVerifiedReviewScreenState
 
   Future<void> _handleSubmit() async {
     final comment = _commentController.text.trim();
-    if (comment.length < 5) {
+    if (comment.length > 500) {
       setState(() {
-        _validationError = 'Nội dung nhận xét tối thiểu 5 ký tự';
+        _validationError = 'Nội dung nhận xét tối đa 500 ký tự';
       });
       return;
     }
@@ -244,7 +244,7 @@ class _SubmitVerifiedReviewScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'NHẬN XÉT CHI TIẾT',
+                      'NHẬN XÉT CHI TIẾT (KHÔNG BẮT BUỘC)',
                       style: AppTypography.caption.copyWith(
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.4,

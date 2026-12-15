@@ -22,7 +22,7 @@ class ReviewService
         User $buyer,
         Order $order,
         int $rating,
-        string $comment
+        ?string $comment = null
     ): Review {
         return DB::transaction(function () use ($buyer, $order, $rating, $comment) {
             $lockedOrder = Order::with('items')
@@ -52,13 +52,15 @@ class ReviewService
 
             $productId = $lockedOrder->items->first()?->product_id;
 
+            $normalizedComment = trim((string) ($comment ?? ''));
+
             $review = Review::create([
                 'order_id' => $lockedOrder->id,
                 'product_id' => $productId,
                 'reviewer_id' => $buyer->id,
                 'seller_id' => $lockedOrder->seller_id,
                 'rating' => $rating,
-                'comment' => trim($comment),
+                'comment' => $normalizedComment,
                 'status' => 'VISIBLE',
             ]);
 

@@ -172,14 +172,15 @@ class ReviewViewModel extends BaseViewModel<SellerReviewsSummaryModel> {
   Future<bool> submitVerifiedReview({
     required int orderId,
     required int rating,
-    required String comment,
+    String comment = '',
   }) async {
     if (rating < 1 || rating > 5) {
       setError('Vui lòng chọn số sao từ 1 đến 5');
       return false;
     }
-    if (comment.trim().length < 5) {
-      setError('Nhận xét tối thiểu 5 ký tự');
+    final trimmedComment = comment.trim();
+    if (trimmedComment.length > 500) {
+      setError('Nội dung đánh giá không được vượt quá 500 ký tự');
       return false;
     }
 
@@ -190,7 +191,7 @@ class ReviewViewModel extends BaseViewModel<SellerReviewsSummaryModel> {
       await repository.submitVerifiedReview(
         orderId,
         rating: rating,
-        comment: comment.trim(),
+        comment: trimmedComment,
       );
       _isSubmitting = false;
       notifyListeners();

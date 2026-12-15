@@ -299,6 +299,100 @@ class ChatNotificationAndEngagementTest extends TestCase
     }
 
     /**
+     * 3b. Test buyer can submit verified review without comment (optional comment normalized to empty string).
+     */
+    public function test_buyer_can_submit_verified_review_without_comment_and_stores_empty_string(): void
+    {
+        $seller = null;
+        $buyer = null;
+        $product = null;
+        $order = null;
+
+        try {
+            $seller = $this->createIsolatedUser('rev_nocomment_seller');
+            $buyer = $this->createIsolatedUser('rev_nocomment_buyer');
+            $product = $this->createIsolatedProduct($seller, 220000.00);
+
+            $order = Order::create([
+                'order_code' => 'ORD-REVNOCMT-' . time() . '-' . rand(100, 999),
+                'buyer_id' => $buyer->id,
+                'seller_id' => $seller->id,
+                'order_source' => 'FIXED_PRICE',
+                'order_status' => OrderStatus::COMPLETED,
+                'payment_status' => PaymentStatus::PAID,
+                'escrow_status' => 'RELEASED',
+                'dispute_status' => 'NONE',
+                'item_subtotal' => 220000.00,
+                'shipping_fee' => 0.00,
+                'protection_fee_rate_applied' => 0.0600,
+                'protection_fixed_fee_applied' => 7000.00,
+                'buyer_protection_fee' => 20200.00,
+                'total_amount' => 240200.00,
+                'seller_net_amount' => 220000.00,
+                'payment_expires_at' => now()->addMinutes(30),
+                'paid_at' => now()->subDays(2),
+                'completed_at' => now()->subHour(),
+                'shipping_address_snapshot' => [
+                    'recipient_name' => 'Test Reviewer',
+                    'phone' => '0901234567',
+                    'province' => 'TP. Hồ Chí Minh',
+                    'district' => 'Quận 1',
+                    'ward' => 'Bến Nghé',
+                    'detailed_address' => '123 Lê Lợi',
+                ],
+            ]);
+
+            OrderItem::create([
+                'order_id' => $order->id,
+                'product_id' => $product->id,
+                'product_code_snapshot' => $product->product_code,
+                'product_title_snapshot' => $product->title,
+                'unit_price_snapshot' => 220000.00,
+                'quantity' => 1,
+                'line_total' => 220000.00,
+                'condition_snapshot' => 'LIKE_NEW',
+                'defect_info_snapshot' => 'Không lỗi',
+                'primary_image_snapshot' => 'https://izithrift.local/storage/sample.jpg',
+            ]);
+
+            // Comment exceeding 500 chars -> 422
+            $resTooLong = $this->actingAs($buyer)->postJson("/api/v1/orders/{$order->id}/reviews", [
+                'rating' => 5,
+                'comment' => str_repeat('a', 501),
+            ]);
+            $resTooLong->assertStatus(422);
+
+            // Submit verified review without comment -> 201 and stored as empty string ''
+            $res = $this->actingAs($buyer)->postJson("/api/v1/orders/{$order->id}/reviews", [
+                'rating' => 5,
+            ]);
+
+            $res->assertStatus(201);
+            $res->assertJsonPath('data.rating', 5);
+            $res->assertJsonPath('data.comment', '');
+
+            $this->assertDatabaseHas('reviews', [
+                'order_id' => $order->id,
+                'rating' => 5,
+                'comment' => '',
+            ]);
+        } finally {
+            if ($order) {
+                $this->cleanUpOrder($order->id);
+            }
+            if ($product) {
+                $product->delete();
+            }
+            if ($buyer) {
+                $this->cleanUpUser($buyer->id);
+            }
+            if ($seller) {
+                $this->cleanUpUser($seller->id);
+            }
+        }
+    }
+
+    /**
      * 4. Test buyer cannot review uncompleted order or submit duplicate review returns 409.
      */
     public function test_buyer_cannot_review_uncompleted_order_or_submit_duplicate_review_returns_409(): void

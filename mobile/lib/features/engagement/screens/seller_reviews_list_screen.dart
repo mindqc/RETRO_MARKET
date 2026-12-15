@@ -395,14 +395,16 @@ class _SellerReviewsListScreenState
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            item.comment,
-            style: AppTypography.bodyMedium.copyWith(
-              color: AppColors.textCharcoal,
-              height: 1.45,
+          if (item.comment.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              item.comment.trim(),
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.textCharcoal,
+                height: 1.45,
+              ),
             ),
-          ),
+          ],
           if (item.productTitle != null) ...[
             const SizedBox(height: 10),
             Container(

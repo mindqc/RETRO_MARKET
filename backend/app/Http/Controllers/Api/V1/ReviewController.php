@@ -27,7 +27,7 @@ class ReviewController extends Controller
             $request->user(),
             $order,
             (int) $request->input('rating'),
-            (string) $request->input('comment')
+            $request->input('comment') !== null ? (string) $request->input('comment') : null
         );
 
         return ApiResponse::created(

@@ -531,7 +531,7 @@ void main() {
       expect(mockRepo.toggleFollowCalled, isTrue);
     });
 
-    test('ReviewViewModel validates rating 1..5 and comment length >= 5 (BR-RV-01)', () async {
+    test('ReviewViewModel validates rating 1..5 and allows optional comment up to 500 chars (BR-RV-01)', () async {
       final vm = ReviewViewModel(repository: mockRepo);
 
       // Invalid Rating (0 stars)
@@ -539,12 +539,17 @@ void main() {
       expect(okRating0, isFalse);
       expect(vm.errorMessage, contains('từ 1 đến 5'));
 
-      // Invalid Comment (< 5 chars)
-      final okShortComment = await vm.submitVerifiedReview(orderId: 50, rating: 5, comment: 'Đẹp');
-      expect(okShortComment, isFalse);
-      expect(vm.errorMessage, contains('tối thiểu 5 ký tự'));
+      // Comment exceeding 500 chars
+      final okTooLong = await vm.submitVerifiedReview(orderId: 50, rating: 5, comment: 'a' * 501);
+      expect(okTooLong, isFalse);
+      expect(vm.errorMessage, contains('500 ký tự'));
 
-      // Valid review
+      // Valid review with empty comment (optional)
+      final okEmptyComment = await vm.submitVerifiedReview(orderId: 50, rating: 5, comment: '');
+      expect(okEmptyComment, isTrue);
+      expect(mockRepo.submitReviewCalled, isTrue);
+
+      // Valid review with comment
       final okValid = await vm.submitVerifiedReview(
         orderId: 50,
         rating: 5,

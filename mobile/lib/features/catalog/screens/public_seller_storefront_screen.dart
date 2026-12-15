@@ -906,14 +906,16 @@ class _PublicSellerStorefrontScreenState
                 ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            review.comment,
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.textCharcoal,
-              height: 1.45,
+          if (review.comment.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              review.comment.trim(),
+              style: AppTypography.bodySmall.copyWith(
+                color: AppColors.textCharcoal,
+                height: 1.45,
+              ),
             ),
-          ),
+          ],
           if (review.productTitle != null) ...[
             const SizedBox(height: 8),
             Container(
