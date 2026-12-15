@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/design_tokens.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
 import '../../../core/widgets/retro_product_image.dart';
 import '../../../core/widgets/state_feedback_views.dart';
+import '../../auth/viewmodels/auth_view_model.dart';
 import '../models/conversation_model.dart';
 import '../viewmodels/chat_view_model.dart';
 
@@ -31,7 +33,9 @@ class _ConversationInboxScreenState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(chatViewModelProvider).loadInbox();
+      if (ref.read(authViewModelProvider).isAuthenticated) {
+        ref.read(chatViewModelProvider).loadInbox();
+      }
     });
   }
 
@@ -54,6 +58,65 @@ class _ConversationInboxScreenState
 
   @override
   Widget build(BuildContext context) {
+    final authVm = ref.watch(authViewModelProvider);
+    if (!authVm.isAuthenticated) {
+      return Scaffold(
+        backgroundColor: AppColors.canvasParchment,
+        appBar: const IzithriftGlobalAppBar(
+          activeDestination: IzithriftUpperNavDestination.messages,
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(DesignTokens.spaceXl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 54,
+                  color: AppColors.pineDeep,
+                ),
+                const SizedBox(height: DesignTokens.spaceMd),
+                Text(
+                  'Đăng nhập để nhắn tin',
+                  style: AppTypography.headingSmall.copyWith(
+                    color: AppColors.pineDeep,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: DesignTokens.spaceXs),
+                Text(
+                  'Kết nối trực tiếp với chủ tiệm, hỏi số đo sản phẩm và theo dõi trao đổi đơn hàng.',
+                  style: AppTypography.bodySmall.copyWith(
+                    color: AppColors.textMuted,
+                    height: 1.45,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: DesignTokens.spaceLg),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.ctaTerracotta,
+                    foregroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 13,
+                    ),
+                  ),
+                  onPressed: () => context.push(AppRoutes.login),
+                  child: const Text(
+                    'Đăng nhập ngay',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final chatVm = ref.watch(chatViewModelProvider);
     final filteredConversations = _filterConversations(chatVm.conversations);
 

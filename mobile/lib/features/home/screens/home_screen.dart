@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/router/app_router.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -1129,9 +1130,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void _handleBannerTap(BuildContext context, HomeBannerModel banner) {
     final deepLink = banner.deepLinkRoute?.trim();
     if (deepLink != null && deepLink.startsWith('/')) {
-      if (deepLink == AppRoutes.auctions ||
+      final parsedPath = Uri.tryParse(deepLink)?.path ?? deepLink;
+      final useGo = deepLink == AppRoutes.auctions ||
           deepLink == AppRoutes.messages ||
-          deepLink == AppRoutes.home) {
+          deepLink == AppRoutes.home ||
+          deepLink == AppRoutes.profile;
+      if (!AppRouter.isGuestAllowedLocation(parsedPath)) {
+        final allowed = requireAuthOrPrompt(
+          context,
+          ref,
+          featureTitle: 'Đăng nhập để tiếp tục',
+          description:
+              'Vui lòng đăng nhập tài khoản izithrift để truy cập tính năng này.',
+          intendedTarget: PendingNavigationTarget(
+            route: deepLink,
+            useGo: useGo,
+          ),
+        );
+        if (!allowed) return;
+      }
+      if (useGo) {
         context.go(deepLink);
       } else {
         context.push(deepLink);
@@ -1144,25 +1162,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     switch (targetType) {
       case 'AUCTION':
-        final route = (targetId != null && targetId > 0)
-            ? AppRoutes.auctionRoomPath(targetId)
-            : AppRoutes.auctions;
-        final useGo = targetId == null || targetId <= 0;
-        final allowed = requireAuthOrPrompt(
-          context,
-          ref,
-          featureTitle: 'Đăng nhập để tham gia Đấu giá',
-          description:
-              'Theo dõi phiên trực tiếp, đặt giá thời gian thực và săn món đồ vintage hiếm.',
-          intendedTarget: PendingNavigationTarget(route: route, useGo: useGo),
-          icon: Icons.gavel_rounded,
-        );
-        if (allowed) {
-          if (useGo) {
-            context.go(route);
-          } else {
-            context.push(route);
-          }
+        if (targetId != null && targetId > 0) {
+          context.push(AppRoutes.auctionRoomPath(targetId));
+        } else {
+          context.go(AppRoutes.auctions);
         }
         return;
 

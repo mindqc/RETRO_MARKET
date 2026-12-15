@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../../core/demo/retro_demo_marketplace_store.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/design_tokens.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
+import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../models/review_item_model.dart';
 import '../models/seller_public_profile_model.dart';
 import '../repositories/seller_storefront_repository.dart';
@@ -159,47 +158,28 @@ class SellerStorefrontViewModel extends BaseViewModel<SellerPublicProfileModel> 
     }
   }
 
-  /// Guest authentication dialog per DEC-01
-  void showGuestLoginPrompt(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-        ),
-        backgroundColor: AppColors.surfaceCard,
-        title: Row(
-          children: const [
-            Icon(Icons.lock_outline, color: AppColors.primaryTerracotta),
-            SizedBox(width: DesignTokens.spaceSm),
-            Text(
-              'Yêu cầu đăng nhập',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-        content: const Text(
-          'Vui lòng đăng nhập để theo dõi tiệm đồ si yêu thích và nhận thông báo khi có hàng mới lên kệ.',
-          style: TextStyle(color: AppColors.textCharcoal),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Để sau', style: TextStyle(color: AppColors.textMuted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryTerracotta,
-              foregroundColor: AppColors.surfaceCard,
-            ),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              context.push(AppRoutes.login);
-            },
-            child: const Text('Đăng nhập ngay'),
-          ),
-        ],
+  /// Guest authentication bottom sheet per DEC-01 with preserved return path
+  void showGuestLoginPrompt(
+    BuildContext context, {
+    String featureTitle = 'Đăng nhập để theo dõi tiệm',
+    String description =
+        'Vui lòng đăng nhập để theo dõi tiệm đồ si yêu thích và nhận thông báo khi có hàng mới lên kệ.',
+    IconData icon = Icons.storefront_outlined,
+  }) {
+    final sellerId = state.data?.userId ?? 0;
+    showAuthLoginBottomSheet(
+      context,
+      providerRef: ref,
+      featureTitle: featureTitle,
+      description: description,
+      intendedTarget: PendingNavigationTarget(
+        route: sellerId > 0
+            ? AppRoutes.sellerStorefrontPath(sellerId)
+            : AppRoutes.home,
+        returnToCaller: true,
       ),
+      icon: icon,
+      primaryButtonLabel: 'Đăng nhập ngay',
     );
   }
 }

@@ -106,19 +106,7 @@ class _ScheduledAuctionHubScreenState
   }
 
   void _openAuctionRoom(BuildContext context, int auctionId) {
-    final route = AppRoutes.auctionRoomPath(auctionId);
-    final allowed = requireAuthOrPrompt(
-      context,
-      ref,
-      featureTitle: 'Đăng nhập để vào phòng đấu giá',
-      description:
-          'Theo dõi trực tiếp, đặt giá nhanh hoặc đăng ký giữ chỗ cho các phiên đấu giá vintage.',
-      intendedTarget: PendingNavigationTarget(route: route),
-      icon: Icons.gavel_rounded,
-    );
-    if (allowed) {
-      context.push(route);
-    }
+    context.push(AppRoutes.auctionRoomPath(auctionId));
   }
 
   @override

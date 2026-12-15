@@ -90,7 +90,13 @@ class _PublicSellerStorefrontScreenState
 
     final authVM = ref.read(authViewModelProvider);
     if (!authVM.isAuthenticated) {
-      viewModel.showGuestLoginPrompt(context);
+      viewModel.showGuestLoginPrompt(
+        context,
+        featureTitle: 'Đăng nhập để nhắn tin chủ tiệm',
+        description:
+            'Kết nối trực tiếp với ${seller.displayShopName} để hỏi thêm về sản phẩm và đơn hàng.',
+        icon: Icons.chat_bubble_outline_rounded,
+      );
       return;
     }
 

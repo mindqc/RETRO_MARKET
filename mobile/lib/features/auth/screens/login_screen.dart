@@ -37,6 +37,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
+  void _continueAsGuest() {
+    ref.read(pendingAuthRedirectProvider.notifier).state = null;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    GoRouter.maybeOf(context)?.go(AppRoutes.home);
+  }
+
   void _navigateAfterLogin() {
     final pending = ref.read(pendingAuthRedirectProvider);
     ref.read(pendingAuthRedirectProvider.notifier).state = null;
@@ -205,7 +214,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(
               DesignTokens.spaceLg,
-              28,
+              12,
               DesignTokens.spaceLg,
               DesignTokens.spaceLg,
             ),
@@ -214,6 +223,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Row(
+                    children: [
+                      Material(
+                        color: AppColors.surfaceCard,
+                        shape: const CircleBorder(
+                          side: BorderSide(color: AppColors.borderWarm),
+                        ),
+                        child: IconButton(
+                          key: const Key('btn_login_back_to_guest'),
+                          tooltip: 'Quay lại khám phá',
+                          icon: const Icon(
+                            Icons.arrow_back_rounded,
+                            size: 20,
+                            color: AppColors.textCharcoal,
+                          ),
+                          constraints: const BoxConstraints.tightFor(
+                            width: 38,
+                            height: 38,
+                          ),
+                          padding: EdgeInsets.zero,
+                          onPressed: _continueAsGuest,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: DesignTokens.spaceMd),
                   const IzithriftLogo(
                     iconSize: 40,
                     fontSize: 24,
@@ -406,6 +441,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                     ],
+                  ),
+
+                  const SizedBox(height: DesignTokens.spaceSm),
+
+                  Center(
+                    child: TextButton.icon(
+                      key: const Key('btn_continue_as_guest'),
+                      onPressed: _continueAsGuest,
+                      icon: const Icon(
+                        Icons.explore_outlined,
+                        size: 17,
+                        color: AppColors.pineDeep,
+                      ),
+                      label: Text(
+                        'Tiếp tục khám phá với tư cách khách',
+                        style: AppTypography.bodySmall.copyWith(
+                          color: AppColors.pineDeep,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),

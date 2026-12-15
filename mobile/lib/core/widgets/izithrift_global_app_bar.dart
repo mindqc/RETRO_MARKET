@@ -187,6 +187,18 @@ class IzithriftGlobalAppBar extends ConsumerWidget
             isActive: isNotificationsActive,
             onPressed: () async {
               if (isNotificationsActive) return;
+              final allowed = requireAuthOrPrompt(
+                context,
+                ref,
+                featureTitle: 'Đăng nhập để xem thông báo',
+                description:
+                    'Nhận cập nhật trạng thái đơn hàng, phiên đấu giá bạn tham gia và tin nhắn mới nhất.',
+                icon: Icons.notifications_none_rounded,
+                intendedTarget: const PendingNavigationTarget(
+                  route: AppRoutes.notifications,
+                ),
+              );
+              if (!allowed) return;
               await context.push(AppRoutes.notifications);
               if (!context.mounted) return;
               ref.read(notificationViewModelProvider).refreshUnreadCount();

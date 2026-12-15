@@ -2,15 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/router/app_routes.dart';
 import '../../../core/network/api_envelope.dart';
 import '../../../core/state/base_view_model.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/design_tokens.dart';
 import '../../auth/viewmodels/auth_view_model.dart';
+import '../../auth/widgets/auth_login_bottom_sheet.dart';
 import '../models/product_filter_query.dart';
 import '../models/product_summary_model.dart';
 import '../models/taxonomy_model.dart';
@@ -529,38 +528,18 @@ class CatalogSearchViewModel extends BaseViewModel<List<ProductSummaryModel>> {
   }
 
   void _showGuestLoginPrompt(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceCard,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-        ),
-        title: const Text('Yêu cầu đăng nhập'),
-        content: const Text(
+    showAuthLoginBottomSheet(
+      context,
+      providerRef: ref,
+      featureTitle: 'Đăng nhập để lưu đồ yêu thích',
+      description:
           'Vui lòng đăng nhập vào tài khoản izithrift để lưu sản phẩm vào danh sách yêu thích và theo dõi cập nhật.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text(
-              'Để sau',
-              style: TextStyle(color: AppColors.textMuted),
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryTerracotta,
-              foregroundColor: AppColors.surfaceCard,
-            ),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              context.push(AppRoutes.login);
-            },
-            child: const Text('Đăng nhập'),
-          ),
-        ],
+      intendedTarget: const PendingNavigationTarget(
+        route: AppRoutes.search,
+        returnToCaller: true,
       ),
+      icon: Icons.favorite_outline_rounded,
+      primaryButtonLabel: 'Đăng nhập',
     );
   }
 }

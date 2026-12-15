@@ -55,7 +55,7 @@ import '../../features/engagement/screens/submit_verified_review_screen.dart';
 import '../../features/engagement/screens/seller_reviews_list_screen.dart';
 import 'app_routes.dart';
 
-/// Centralized Routing for RETRO MARKET (izithrift) using GoRouter with Auth Gate.
+/// Centralized Routing for RETRO MARKET (izithrift) using GoRouter with Guest Browsing & Auth Gate.
 class AppRouter {
   AppRouter._();
 
@@ -68,15 +68,53 @@ class AppRouter {
     AppRoutes.forgotPassword,
   };
 
+  /// Exact routes accessible to unauthenticated guest users.
+  static const Set<String> _guestAllowedExactRoutes = {
+    '/',
+    AppRoutes.splash,
+    AppRoutes.onboarding,
+    AppRoutes.login,
+    AppRoutes.register,
+    AppRoutes.forgotPassword,
+    AppRoutes.home,
+    AppRoutes.discover,
+    AppRoutes.search,
+    AppRoutes.featuredSellers,
+    AppRoutes.auctions,
+    AppRoutes.profile,
+    AppRoutes.settings,
+  };
+
+  /// Dynamic detail routes accessible to unauthenticated guest users (read-only view;
+  /// buying, bidding, watching, posting, and messaging require authentication).
+  static final RegExp _guestProductDetailRegex = RegExp(r'^/products/\d+$');
+  static final RegExp _guestAuctionDetailRegex = RegExp(r'^/auctions/\d+$');
+  static final RegExp _guestSellerStorefrontRegex =
+      RegExp(r'^/sellers/\d+(/reviews)?$');
+
+  static bool isGuestAllowedLocation(String location) {
+    if (_guestAllowedExactRoutes.contains(location)) {
+      return true;
+    }
+    return _guestProductDetailRegex.hasMatch(location) ||
+        _guestAuctionDetailRegex.hasMatch(location) ||
+        _guestSellerStorefrontRegex.hasMatch(location);
+  }
+
   static GoRouter? _router;
   static AuthViewModel? _boundAuthViewModel;
+  static bool Function()? _hasPendingAuthRedirect;
 
   /// Active GoRouter instance (bound to AuthViewModel via configure() at app startup).
   static GoRouter get router => _router ??= _createRouter(_boundAuthViewModel);
 
   /// Binds GoRouter to the live AuthViewModel so login, logout, and 401 expiry
-  /// immediately trigger Auth Gate redirects.
-  static GoRouter configure(AuthViewModel authViewModel) {
+  /// immediately trigger Auth Gate redirects when needed.
+  static GoRouter configure(
+    AuthViewModel authViewModel, {
+    bool Function()? hasPendingAuthRedirect,
+  }) {
+    _hasPendingAuthRedirect = hasPendingAuthRedirect;
     if (_router != null && identical(_boundAuthViewModel, authViewModel)) {
       return _router!;
     }
@@ -102,16 +140,25 @@ class AppRouter {
 
     final isLoggedIn = authViewModel.isAuthenticated;
 
-    // 2. Unauthenticated: block /home and all internal routes; allow only /login, /register, /forgot-password
+    // 2. Unauthenticated (Guest): allow Home, Search/Filter, Product Detail,
+    //    Seller Storefront, Auction Hub & Auction Detail, Profile Guest Hub, and Auth routes.
+    //    Block protected transactional/messaging/posting routes until login.
     if (!isLoggedIn) {
-      return isPublicAuthRoute ? null : AppRoutes.login;
+      if (isSplashRoute) {
+        return AppRoutes.home;
+      }
+      return isGuestAllowedLocation(location) ? null : AppRoutes.login;
     }
 
-    // 3. Authenticated: redirect away from auth/splash/root entry routes directly into /home
+    // 3. Authenticated: redirect away from auth/splash/root entry routes directly into /home,
+    //    unless Login/Register is about to consume a pending post-auth redirect target.
     if (isPublicAuthRoute ||
         isSplashRoute ||
         location == AppRoutes.onboarding ||
         location == '/') {
+      if (isPublicAuthRoute && (_hasPendingAuthRedirect?.call() ?? false)) {
+        return null;
+      }
       if (state.uri.hasQuery &&
           state.uri.queryParameters.containsKey('vnpay_status')) {
         return '${AppRoutes.home}?${state.uri.query}';
@@ -124,13 +171,10 @@ class AppRouter {
 
   static GoRouter _createRouter(AuthViewModel? authViewModel) {
     final String initialLocation;
-    if (authViewModel == null) {
-      initialLocation = AppRoutes.login;
-    } else if (!authViewModel.hasRestoredSession) {
+    if (authViewModel != null && !authViewModel.hasRestoredSession) {
       initialLocation = AppRoutes.splash;
     } else {
-      initialLocation =
-          authViewModel.isAuthenticated ? AppRoutes.home : AppRoutes.login;
+      initialLocation = AppRoutes.home;
     }
 
     return GoRouter(
@@ -144,9 +188,6 @@ class AppRouter {
       GoRoute(
         path: '/',
         redirect: (context, state) {
-          if (authViewModel != null && !authViewModel.isAuthenticated) {
-            return AppRoutes.login;
-          }
           if (state.uri.hasQuery) {
             return '${AppRoutes.home}?${state.uri.query}';
           }

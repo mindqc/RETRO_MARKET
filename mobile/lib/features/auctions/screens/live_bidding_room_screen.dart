@@ -117,6 +117,19 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
 
   void _selectQuickBidStep(int step) {
     if (!mounted) return;
+    final allowed = requireAuthOrPrompt(
+      context,
+      ref,
+      featureTitle: 'Đăng nhập để đặt giá thầu',
+      description:
+          'Đăng nhập tài khoản izithrift để tham gia đấu giá trực tiếp và giữ vị trí dẫn đầu.',
+      intendedTarget: PendingNavigationTarget(
+        route: AppRoutes.auctionRoomPath(widget.auctionId),
+        returnToCaller: true,
+      ),
+      icon: Icons.gavel_rounded,
+    );
+    if (!allowed) return;
     setState(() {
       _selectedQuickBidStep = _selectedQuickBidStep == step ? null : step;
     });
@@ -247,7 +260,7 @@ class _LiveBiddingRoomScreenState extends ConsumerState<LiveBiddingRoomScreen> {
   }
 
   Future<void> _refreshCartQuietly() async {
-    if (!mounted) return;
+    if (!mounted || !ref.read(authViewModelProvider).isAuthenticated) return;
     try {
       await ref.read(cartViewModelProvider).loadCart(silent: true);
     } catch (_) {

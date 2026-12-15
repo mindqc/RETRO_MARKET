@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/error/api_exception.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -9,7 +10,9 @@ import '../../../core/theme/design_tokens.dart';
 import '../../../core/widgets/izithrift_global_app_bar.dart';
 import '../../../core/widgets/izithrift_logo.dart';
 import '../../../core/widgets/retro_design_primitives.dart';
+import '../../../core/widgets/sell_action_bottom_sheet.dart';
 import '../viewmodels/auth_view_model.dart';
+import '../widgets/auth_login_bottom_sheet.dart';
 
 /// M-AU-04: Unified Buyer/Seller Account Registration (BR-AC-01)
 class RegisterScreen extends ConsumerStatefulWidget {
@@ -42,6 +45,42 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     super.dispose();
   }
 
+  void _navigateAfterRegister() {
+    final pending = ref.read(pendingAuthRedirectProvider);
+    ref.read(pendingAuthRedirectProvider.notifier).state = null;
+
+    if (pending == null) {
+      context.go(AppRoutes.home);
+      return;
+    }
+
+    if (pending.openSellSheet) {
+      context.go(AppRoutes.home);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final navCtx = AppRouter.rootNavigatorKey.currentContext;
+        if (navCtx != null && navCtx.mounted) {
+          showSellActionBottomSheet(navCtx);
+        }
+      });
+      return;
+    }
+
+    if (pending.useGo) {
+      context.go(pending.route, extra: pending.extra);
+      return;
+    }
+
+    context.go(AppRoutes.home);
+    if (pending.route != AppRoutes.home) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final navCtx = AppRouter.rootNavigatorKey.currentContext;
+        if (navCtx != null && navCtx.mounted) {
+          navCtx.push(pending.route, extra: pending.extra);
+        }
+      });
+    }
+  }
+
   Future<void> _submitRegister() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -66,7 +105,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       if (!mounted) return;
 
       if (authVm.isAuthenticated) {
-        context.go(AppRoutes.home);
+        _navigateAfterRegister();
       } else if (authVm.state.isError && authVm.state.error != null) {
         setState(() => _lastApiException = authVm.state.error);
       }

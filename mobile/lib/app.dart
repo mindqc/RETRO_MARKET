@@ -9,6 +9,7 @@ import 'core/theme/app_colors.dart';
 import 'core/theme/retro_theme.dart';
 import 'core/widgets/seasonal_decor_overlay.dart';
 import 'features/auth/viewmodels/auth_view_model.dart';
+import 'features/auth/widgets/auth_login_bottom_sheet.dart';
 import 'features/cart/viewmodels/cart_view_model.dart';
 
 /// Root Application Widget for izithrift (RETRO MARKET).
@@ -161,7 +162,11 @@ class _IzithriftAppState extends ConsumerState<IzithriftApp> {
     }
 
     final authVm = ref.read(authViewModelProvider);
-    final router = AppRouter.configure(authVm);
+    final router = AppRouter.configure(
+      authVm,
+      hasPendingAuthRedirect: () =>
+          ref.read(pendingAuthRedirectProvider) != null,
+    );
 
     return MaterialApp.router(
       title: EnvConfig.appName,

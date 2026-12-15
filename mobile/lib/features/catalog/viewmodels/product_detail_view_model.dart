@@ -221,7 +221,13 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
   Future<bool> toggleFavorite(BuildContext context) async {
     final authVM = ref.read(authViewModelProvider);
     if (!authVM.isAuthenticated) {
-      showGuestLoginPrompt(context);
+      showGuestLoginPrompt(
+        context,
+        featureTitle: 'Đăng nhập để lưu đồ yêu thích',
+        description:
+            'Đăng nhập tài khoản izithrift để lưu món đồ vintage này vào danh sách yêu thích của bạn.',
+        icon: Icons.favorite_outline_rounded,
+      );
       return false;
     }
 
@@ -334,7 +340,13 @@ class ProductDetailViewModel extends BaseViewModel<ProductDetailModel> {
     }
 
     if (!authVM.isAuthenticated) {
-      showGuestLoginPrompt(context);
+      showGuestLoginPrompt(
+        context,
+        featureTitle: 'Đăng nhập để thêm vào giỏ hàng',
+        description:
+            'Đăng nhập tài khoản izithrift để lưu sản phẩm vào giỏ hàng và thanh toán an toàn cùng izithrift Đảm Bảo.',
+        icon: Icons.add_shopping_cart_rounded,
+      );
       return false;
     }
 

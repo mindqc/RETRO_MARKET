@@ -45,20 +45,6 @@ class MainNavigationShell extends ConsumerWidget {
         ),
       );
       if (!allowed) return;
-    } else if (branchIndex == 2) {
-      final allowed = requireAuthOrPrompt(
-        context,
-        ref,
-        featureTitle: 'Đăng nhập để tham gia đấu giá',
-        description:
-            'Theo dõi các phiên đấu giá đồ vintage đang diễn ra, giữ chỗ phiên sắp mở và đặt giá trực tiếp.',
-        icon: Icons.gavel_rounded,
-        intendedTarget: const PendingNavigationTarget(
-          route: AppRoutes.auctions,
-          useGo: true,
-        ),
-      );
-      if (!allowed) return;
     }
 
     ref.read(activeMainNavBranchProvider.notifier).state = branchIndex;
