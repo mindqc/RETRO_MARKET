@@ -1043,45 +1043,55 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
         borderRadius: DesignTokens.borderRadiusBanner,
-        border: Border.all(color: AppColors.borderWarm),
         boxShadow: DesignTokens.cardElevation,
       ),
-      child: Column(
-        children: [
-          _buildMenuTile(
-            icon: Icons.inventory_2_outlined,
-            iconColor: AppColors.pineDeep,
-            title: 'Quản lý sản phẩm của tôi',
-            subtitle:
-                'Đang bán (${data.activeProductsCount}) • Tạm ẩn (${data.hiddenProductsCount}) • Đấu giá ($liveAuctionsCount)',
-            onTap: () => _navigateAndRefresh(
-              AppRoutes.sellerListingsPath('ALL'),
-            ),
-          ),
-          const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
-          _buildMenuTile(
-            icon: Icons.account_balance_wallet_outlined,
-            iconColor: AppColors.primaryVintageBrown,
-            title: 'Sổ cái ví & Doanh thu',
-            subtitle:
-                'Doanh số hoàn thành: ${VndFormatter.format(data.effectiveTotalSales)} (${data.completedOrdersCount} đơn)',
-            onTap: () => _navigateAndRefresh(AppRoutes.sellerWallet),
-          ),
-          if (sellerUserId != null && sellerUserId > 0) ...[
-            const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
+      child: Material(
+        color: AppColors.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: DesignTokens.borderRadiusBanner,
+          side: const BorderSide(color: AppColors.borderWarm),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
             _buildMenuTile(
-              icon: Icons.storefront_outlined,
+              icon: Icons.inventory_2_outlined,
               iconColor: AppColors.pineDeep,
-              title: 'Xem gian hàng công khai',
-              subtitle: 'Xem tiệm đồ si của bạn từ góc nhìn người mua',
-              onTap: () => context.push(
-                AppRoutes.sellerStorefrontPath(sellerUserId),
+              title: 'Quản lý sản phẩm của tôi',
+              subtitle:
+                  'Đang bán (${data.activeProductsCount}) • Tạm ẩn (${data.hiddenProductsCount}) • Đấu giá ($liveAuctionsCount)',
+              onTap: () => _navigateAndRefresh(
+                AppRoutes.sellerListingsPath('ALL'),
               ),
             ),
+            const Divider(height: 1, indent: 66, color: AppColors.borderSubtle),
+            _buildMenuTile(
+              icon: Icons.account_balance_wallet_outlined,
+              iconColor: AppColors.primaryVintageBrown,
+              title: 'Sổ cái ví & Doanh thu',
+              subtitle:
+                  'Doanh số hoàn thành: ${VndFormatter.format(data.effectiveTotalSales)} (${data.completedOrdersCount} đơn)',
+              onTap: () => _navigateAndRefresh(AppRoutes.sellerWallet),
+            ),
+            if (sellerUserId != null && sellerUserId > 0) ...[
+              const Divider(
+                height: 1,
+                indent: 66,
+                color: AppColors.borderSubtle,
+              ),
+              _buildMenuTile(
+                icon: Icons.storefront_outlined,
+                iconColor: AppColors.pineDeep,
+                title: 'Xem gian hàng công khai',
+                subtitle: 'Xem tiệm đồ si của bạn từ góc nhìn người mua',
+                onTap: () => context.push(
+                  AppRoutes.sellerStorefrontPath(sellerUserId),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1093,30 +1103,33 @@ class _SellerHubScreenState extends ConsumerState<SellerHubScreen> {
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: iconColor.withValues(alpha: 0.10),
+    return Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: iconColor.withValues(alpha: 0.10),
+          ),
+          child: Icon(icon, color: iconColor, size: 20),
         ),
-        child: Icon(icon, color: iconColor, size: 20),
+        title: Text(
+          title,
+          style: AppTypography.labelStrong.copyWith(fontSize: 14),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: AppTypography.caption.copyWith(color: AppColors.textMuted),
+        ),
+        trailing: const Icon(
+          Icons.chevron_right_rounded,
+          color: AppColors.textMuted,
+        ),
+        onTap: onTap,
       ),
-      title: Text(
-        title,
-        style: AppTypography.labelStrong.copyWith(fontSize: 14),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: AppTypography.caption.copyWith(color: AppColors.textMuted),
-      ),
-      trailing: const Icon(
-        Icons.chevron_right_rounded,
-        color: AppColors.textMuted,
-      ),
-      onTap: onTap,
     );
   }
 }
