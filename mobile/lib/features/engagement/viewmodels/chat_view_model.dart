@@ -29,7 +29,6 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
   ConversationModel? _currentConversation;
   final List<MessageModel> _messages = [];
   LifecyclePollingController? _pollingController;
-  Timer? _pollTimer;
   bool _isPollingInFlight = false;
   bool _isDisposed = false;
   bool _isSendingMessage = false;
@@ -39,6 +38,10 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
   // In-memory attachment cache for media/order previews sent within current session
   final Map<int, List<MessageModel>> _localSessionAttachments = {};
   int _localMessageSeq = 9000;
+  int _optimisticTempIdSeq = 0;
+
+  /// Active chat room short-polling cadence (2s sequential after previous poll completes).
+  static const Duration roomPollInterval = Duration(seconds: 2);
 
   static const int maxVideoFileSizeBytes = 25 * 1024 * 1024; // 25 MB
   static const List<String> allowedVideoExtensions = [
@@ -100,18 +103,34 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
 
   void _startRoomPolling(int conversationId) {
     if (!enablePolling || _isBlocked || _isDisposed) return;
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => _pollNewMessages(conversationId),
+    _stopRoomPolling();
+    _pollingController = LifecyclePollingController(
+      interval: roomPollInterval,
+      pollAction: () => _pollNewMessages(conversationId),
+      autoStart: true,
+      registerObserver: true,
     );
   }
 
   void _stopRoomPolling() {
-    _pollTimer?.cancel();
-    _pollTimer = null;
     _pollingController?.dispose();
     _pollingController = null;
+  }
+
+  /// Pauses active room polling (e.g. when another route is pushed on top of ChatRoomScreen).
+  void pauseRoomPolling() {
+    _pollingController?.pause();
+  }
+
+  /// Resumes active room polling when ChatRoomScreen becomes visible again.
+  void resumeRoomPolling({bool pollImmediately = false}) {
+    if (_isDisposed || _isBlocked || _currentConversation == null) return;
+    final controller = _pollingController;
+    if (controller == null) return;
+    controller.resume();
+    if (pollImmediately) {
+      unawaited(controller.triggerImmediate());
+    }
   }
 
   void _clearLocalUnreadCount(int conversationId) {
@@ -129,16 +148,8 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
     }
   }
 
-  Future<void> _markConversationAsReadSilently(int conversationId) async {
-    _clearLocalUnreadCount(conversationId);
-    try {
-      await repository.markConversationAsRead(conversationId);
-    } catch (_) {
-      // Non-blocking best-effort read receipt sync
-    }
-  }
-
-  /// Enters a chat room, fetches initial history from backend, marks as read, and starts 3s polling.
+  /// Enters a chat room, fetches initial history from backend, clears unread badge,
+  /// and starts lifecycle-aware 2s short-polling.
   Future<void> enterChatRoom(
     int conversationId, {
     ChatContextCardModel? initialProductContext,
@@ -178,10 +189,11 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
         }
       }
 
-      // Mark conversation read immediately upon entering
-      unawaited(_markConversationAsReadSilently(conversationId));
+      // Backend GET /messages already marks opponent's unread messages as read;
+      // sync local inbox badge immediately without firing a redundant POST /read.
+      _clearLocalUnreadCount(conversationId);
 
-      // Start periodic short-polling (3s interval)
+      // Start lifecycle-aware sequential short-polling (2s interval)
       _startRoomPolling(conversationId);
 
       setSuccess(List.unmodifiable(_conversations));
@@ -191,7 +203,21 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
     }
   }
 
-  /// Incremental polling of new messages (?after_id={lastId}) every 3 seconds
+  /// Computes the highest persisted server message ID for ?after_id= incremental polling,
+  /// excluding optimistic (negative ID) and local-only attachment messages.
+  int? _latestPersistedServerMessageId() {
+    int? maxId;
+    for (final m in _messages) {
+      if (!m.isLocalDemoAttachment && !m.isOptimistic && m.id > 0) {
+        if (maxId == null || m.id > maxId) {
+          maxId = m.id;
+        }
+      }
+    }
+    return maxId;
+  }
+
+  /// Incremental polling of new messages (?after_id={lastId}) every 2 seconds while active.
   Future<void> _pollNewMessages(int conversationId) async {
     if (_isDisposed ||
         _isPollingInFlight ||
@@ -202,10 +228,7 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
     }
     _isPollingInFlight = true;
 
-    final remoteMessages = _messages.where((m) => !m.isLocalDemoAttachment);
-    final int? lastId = remoteMessages.isNotEmpty
-        ? remoteMessages.last.id
-        : null;
+    final int? lastId = _latestPersistedServerMessageId();
 
     try {
       final result = await repository.fetchMessages(
@@ -219,40 +242,66 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
       final newMessages = result['messages'] as List<MessageModel>;
       final updatedConv = result['conversation'] as ConversationModel;
 
+      var stateChanged = false;
+
       if (updatedConv.isBlocked != _isBlocked) {
         _isBlocked = updatedConv.isBlocked;
         _currentConversation = updatedConv.copyWith(
           pinnedContext:
               updatedConv.pinnedContext ?? _currentConversation?.pinnedContext,
         );
+        stateChanged = true;
         if (_isBlocked) {
           _stopRoomPolling();
         }
       }
 
       if (newMessages.isNotEmpty) {
-        var addedAny = false;
         var hasIncomingFromPartner = false;
         MessageModel? latestAdded;
+
         for (final msg in newMessages) {
-          if (!_messages.any((existing) => existing.id == msg.id)) {
-            _messages.add(msg);
-            addedAny = true;
-            latestAdded = msg;
-            if (!msg.isMine) {
-              hasIncomingFromPartner = true;
+          if (_messages.any((existing) => existing.id == msg.id)) {
+            continue;
+          }
+
+          // Reconcile if poll delivered our own message before the POST response returned
+          if (msg.isMine) {
+            final matchingOptimisticIdx = _messages.indexWhere(
+              (existing) =>
+                  existing.isSending &&
+                  existing.isMine &&
+                  existing.content == msg.content &&
+                  existing.attachedProductId == msg.attachedProductId,
+            );
+            if (matchingOptimisticIdx != -1) {
+              _messages[matchingOptimisticIdx] = msg;
+              stateChanged = true;
+              latestAdded = msg;
+              continue;
             }
           }
+
+          _messages.add(msg);
+          stateChanged = true;
+          latestAdded = msg;
+          if (!msg.isMine) {
+            hasIncomingFromPartner = true;
+          }
         }
-        if (addedAny) {
+
+        if (stateChanged) {
           if (latestAdded != null && latestAdded.content.isNotEmpty) {
             _updateInboxPreview(conversationId, latestAdded.content);
           }
           if (hasIncomingFromPartner) {
-            unawaited(_markConversationAsReadSilently(conversationId));
+            _clearLocalUnreadCount(conversationId);
           }
-          notifyListeners();
         }
+      }
+
+      if (stateChanged) {
+        notifyListeners();
       }
     } catch (_) {
       // Swallowed during background short polling
@@ -261,32 +310,130 @@ class ChatViewModel extends BaseViewModel<List<ConversationModel>> {
     }
   }
 
-  /// Sends a new text/emoji message in current chat room via POST /api/v1/conversations/{id}/messages.
+  /// Sends a new text/emoji message using Optimistic UI:
+  /// 1. Immediately inserts a temporary sending message into the room & updates preview.
+  /// 2. Fires POST /api/v1/conversations/{id}/messages without locking the composer.
+  /// 3. Directly replaces the temporary message with the server object from POST response
+  ///    (no extra GET reload), or marks it failed with retry support on error.
   Future<bool> sendMessage(String text, {int? attachedProductId}) async {
-    if (_currentConversation == null || _isBlocked) return false;
+    final conversation = _currentConversation;
+    if (conversation == null || _isBlocked) return false;
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
 
-    _isSendingMessage = true;
+    final conversationId = conversation.id;
+    final tempId = --_optimisticTempIdSeq;
+    final optimisticMsg = MessageModel(
+      id: tempId,
+      conversationId: conversationId,
+      senderId: currentUserId ?? 0,
+      senderName: 'Bạn',
+      content: trimmed,
+      attachedProductId: attachedProductId,
+      isMine: true,
+      isRead: false,
+      createdAt: DateTime.now(),
+      deliveryStatus: MessageDeliveryStatus.sending,
+    );
+
+    _messages.add(optimisticMsg);
+    _updateInboxPreview(conversationId, trimmed);
     notifyListeners();
 
+    return _dispatchOptimisticMessage(
+      conversationId: conversationId,
+      tempId: tempId,
+      content: trimmed,
+      attachedProductId: attachedProductId,
+    );
+  }
+
+  /// Retries sending a previously failed optimistic message in place.
+  Future<bool> retryMessage(int tempMessageId) async {
+    final conversation = _currentConversation;
+    if (conversation == null || _isBlocked) return false;
+
+    final idx = _messages.indexWhere((m) => m.id == tempMessageId);
+    if (idx == -1) return false;
+
+    final failedMsg = _messages[idx];
+    if (!failedMsg.isFailed) return false;
+
+    _messages[idx] = failedMsg.copyWith(
+      deliveryStatus: MessageDeliveryStatus.sending,
+      clearErrorMessage: true,
+    );
+    notifyListeners();
+
+    return _dispatchOptimisticMessage(
+      conversationId: conversation.id,
+      tempId: tempMessageId,
+      content: failedMsg.content,
+      attachedProductId: failedMsg.attachedProductId,
+    );
+  }
+
+  /// Removes a failed optimistic message if the user chooses to discard it.
+  void removeFailedMessage(int tempMessageId) {
+    final idx = _messages.indexWhere(
+      (m) => m.id == tempMessageId && m.isFailed,
+    );
+    if (idx == -1) return;
+    _messages.removeAt(idx);
+    notifyListeners();
+  }
+
+  Future<bool> _dispatchOptimisticMessage({
+    required int conversationId,
+    required int tempId,
+    required String content,
+    int? attachedProductId,
+  }) async {
     try {
-      final newMsg = await repository.sendMessage(
-        _currentConversation!.id,
-        content: trimmed,
+      final serverMsg = await repository.sendMessage(
+        conversationId,
+        content: content,
         attachedProductId: attachedProductId,
         currentUserId: currentUserId,
       );
+      if (_isDisposed) return true;
 
-      _messages.add(newMsg);
-      _updateInboxPreview(_currentConversation!.id, trimmed);
+      if (_currentConversation?.id == conversationId) {
+        final tempIdx = _messages.indexWhere((m) => m.id == tempId);
+        final alreadyInsertedByPoll = _messages.any(
+          (m) => m.id == serverMsg.id,
+        );
 
-      _isSendingMessage = false;
-      notifyListeners();
+        if (alreadyInsertedByPoll) {
+          if (tempIdx != -1) {
+            _messages.removeAt(tempIdx);
+          }
+        } else if (tempIdx != -1) {
+          _messages[tempIdx] = serverMsg;
+        } else {
+          _messages.add(serverMsg);
+        }
+
+        _updateInboxPreview(
+          conversationId,
+          serverMsg.content.isNotEmpty ? serverMsg.content : content,
+        );
+        notifyListeners();
+      }
       return true;
     } catch (_) {
-      _isSendingMessage = false;
-      notifyListeners();
+      if (_isDisposed) return false;
+
+      if (_currentConversation?.id == conversationId) {
+        final tempIdx = _messages.indexWhere((m) => m.id == tempId);
+        if (tempIdx != -1) {
+          _messages[tempIdx] = _messages[tempIdx].copyWith(
+            deliveryStatus: MessageDeliveryStatus.failed,
+            errorMessage: 'Không gửi được. Nhấn để gửi lại.',
+          );
+          notifyListeners();
+        }
+      }
       return false;
     }
   }

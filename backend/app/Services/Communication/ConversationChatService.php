@@ -93,20 +93,21 @@ class ConversationChatService
         ?int $afterId = null,
         int $limit = 50
     ): array {
-        if (
-            $viewer->id !== (int) $conversation->user_one_id
-            && $viewer->id !== (int) $conversation->user_two_id
-            && ! $viewer->isInternalStaff()
-        ) {
+        $isParticipant = $viewer->id === (int) $conversation->user_one_id
+            || $viewer->id === (int) $conversation->user_two_id;
+
+        if (! $isParticipant && ! $viewer->isInternalStaff()) {
             throw new RolePermissionDeniedException('Bạn không có quyền truy cập cuộc trò chuyện này.');
         }
 
+        $isIncremental = $afterId !== null && $afterId > 0;
         $query = Message::where('conversation_id', $conversation->id);
 
-        if ($afterId !== null && $afterId > 0) {
+        if ($isIncremental) {
             $messages = $query->where('id', '>', $afterId)
                 ->with(['sender.profile', 'attachedProduct.primaryImage'])
                 ->orderBy('id', 'asc')
+                ->limit($limit)
                 ->get();
         } else {
             $messages = $query->with(['sender.profile', 'attachedProduct.primaryImage'])
@@ -117,11 +118,14 @@ class ConversationChatService
                 ->values();
         }
 
-        // Mark opponent's unread messages as read if viewer is participant
-        if (
-            $viewer->id === (int) $conversation->user_one_id
-            || $viewer->id === (int) $conversation->user_two_id
-        ) {
+        // Mark opponent's unread messages as read if viewer is participant.
+        // For incremental polls (?after_id=), only run the UPDATE when new unread opponent messages arrived.
+        $shouldMarkRead = $isParticipant && (
+            ! $isIncremental
+            || $messages->contains(fn (Message $m) => (int) $m->sender_id !== $viewer->id && ! $m->is_read)
+        );
+
+        if ($shouldMarkRead) {
             Message::where('conversation_id', $conversation->id)
                 ->where('sender_id', '!=', $viewer->id)
                 ->where('is_read', false)
@@ -131,21 +135,39 @@ class ConversationChatService
                 ]);
         }
 
+        // Load only the relations required by ConversationResource (avoid redundant fresh() and unused participant queries)
+        $relationsToLoad = [];
+        if ($viewer->id === (int) $conversation->user_one_id) {
+            $relationsToLoad[] = 'userTwo.profile:id,user_id,avatar_url';
+            $relationsToLoad[] = 'userTwo.sellerProfile:id,user_id,shop_slug,trust_score';
+        } elseif ($viewer->id === (int) $conversation->user_two_id) {
+            $relationsToLoad[] = 'userOne.profile:id,user_id,avatar_url';
+            $relationsToLoad[] = 'userOne.sellerProfile:id,user_id,shop_slug,trust_score';
+        } else {
+            $relationsToLoad[] = 'userOne.profile:id,user_id,avatar_url';
+            $relationsToLoad[] = 'userOne.sellerProfile:id,user_id,shop_slug,trust_score';
+            $relationsToLoad[] = 'userTwo.profile:id,user_id,avatar_url';
+            $relationsToLoad[] = 'userTwo.sellerProfile:id,user_id,shop_slug,trust_score';
+        }
+
+        if ($conversation->context_product_id !== null) {
+            $relationsToLoad[] = 'contextProduct.primaryImage';
+        }
+        if ($conversation->context_order_id !== null) {
+            $relationsToLoad[] = 'contextOrder';
+        }
+
+        $conversation->loadMissing($relationsToLoad);
+
         return [
-            'conversation' => $conversation->fresh([
-                'userOne.profile',
-                'userOne.sellerProfile',
-                'userTwo.profile',
-                'userTwo.sellerProfile',
-                'contextProduct.primaryImage',
-                'contextOrder',
-            ]),
+            'conversation' => $conversation,
             'messages' => $messages,
         ];
     }
 
     /**
      * Send a new message within an active conversation.
+     * Keeps the write transaction minimal and avoids redundant user/product queries.
      */
     public function sendMessage(
         User $sender,
@@ -164,17 +186,19 @@ class ConversationChatService
             throw new InvalidStateTransitionException('Cuộc trò chuyện này đã bị chặn nên không thể gửi thêm tin nhắn.');
         }
 
-        return DB::transaction(function () use ($sender, $conversation, $messageText, $attachedProductId) {
-            $message = Message::create([
+        $trimmedText = trim($messageText);
+
+        $message = DB::transaction(function () use ($sender, $conversation, $trimmedText, $attachedProductId) {
+            $created = Message::create([
                 'conversation_id' => $conversation->id,
                 'sender_id' => $sender->id,
-                'message_text' => trim($messageText),
+                'message_text' => $trimmedText,
                 'attached_product_id' => $attachedProductId,
                 'is_read' => false,
             ]);
 
             $conversationUpdates = [
-                'last_message_preview' => Str::limit(trim($messageText), 200),
+                'last_message_preview' => Str::limit($trimmedText, 200),
                 'last_message_at' => now(),
             ];
 
@@ -184,8 +208,19 @@ class ConversationChatService
 
             $conversation->update($conversationUpdates);
 
-            return $message->load(['sender.profile', 'attachedProduct.primaryImage']);
+            return $created;
         });
+
+        // Reuse the already-authenticated $sender instead of re-querying users table
+        $sender->loadMissing('profile:id,user_id,avatar_url');
+        $message->setRelation('sender', $sender);
+
+        // Only query attachedProduct when a product ID is actually provided
+        if ($attachedProductId !== null) {
+            $message->load('attachedProduct.primaryImage');
+        }
+
+        return $message;
     }
 
     /**

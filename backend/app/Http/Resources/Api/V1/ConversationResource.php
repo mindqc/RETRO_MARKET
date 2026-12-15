@@ -37,24 +37,30 @@ class ConversationResource extends JsonResource
             'is_blocked' => $this->blocked_by_user_id !== null,
             'product_id' => $this->context_product_id,
             'context_product_id' => $this->context_product_id,
-            'context_product' => $this->when($this->contextProduct !== null, function () {
-                return [
-                    'id' => $this->contextProduct->id,
-                    'title' => $this->contextProduct->title,
-                    'price' => (float) $this->contextProduct->price,
-                    'primary_image_url' => $this->contextProduct->primaryImage?->image_url,
-                ];
-            }),
-            'context_order' => $this->when($this->contextOrder !== null, function () {
-                return [
-                    'id' => $this->contextOrder->id,
-                    'order_code' => $this->contextOrder->order_code,
-                    'order_status' => $this->contextOrder->order_status instanceof \BackedEnum
-                        ? $this->contextOrder->order_status->value
-                        : (string) $this->contextOrder->order_status,
-                    'total_amount' => (float) $this->contextOrder->total_amount,
-                ];
-            }),
+            'context_product' => $this->when(
+                $this->context_product_id !== null && $this->contextProduct !== null,
+                function () {
+                    return [
+                        'id' => $this->contextProduct->id,
+                        'title' => $this->contextProduct->title,
+                        'price' => (float) $this->contextProduct->price,
+                        'primary_image_url' => $this->contextProduct->primaryImage?->image_url,
+                    ];
+                }
+            ),
+            'context_order' => $this->when(
+                $this->context_order_id !== null && $this->contextOrder !== null,
+                function () {
+                    return [
+                        'id' => $this->contextOrder->id,
+                        'order_code' => $this->contextOrder->order_code,
+                        'order_status' => $this->contextOrder->order_status instanceof \BackedEnum
+                            ? $this->contextOrder->order_status->value
+                            : (string) $this->contextOrder->order_status,
+                        'total_amount' => (float) $this->contextOrder->total_amount,
+                    ];
+                }
+            ),
             'created_at' => $this->created_at?->toIso8601String(),
         ];
     }

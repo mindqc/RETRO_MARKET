@@ -3,6 +3,9 @@ import 'dart:typed_data';
 import '../../../core/utils/safe_json_parser.dart';
 import 'chat_context_card_model.dart';
 
+/// Delivery status for optimistic client-side messaging.
+enum MessageDeliveryStatus { sending, sent, failed }
+
 /// Individual message inside a conversation room.
 /// Supports text, emoji, attached products, and image/video attachments
 /// (remote URLs or local/demo previews when backend upload is unavailable).
@@ -28,6 +31,10 @@ class MessageModel {
   final String? mediaDurationLabel;
   final bool isLocalDemoAttachment;
 
+  /// Client-side delivery state for optimistic UI updates & retry.
+  final MessageDeliveryStatus deliveryStatus;
+  final String? errorMessage;
+
   const MessageModel({
     required this.id,
     required this.conversationId,
@@ -47,6 +54,8 @@ class MessageModel {
     this.mediaFileName,
     this.mediaDurationLabel,
     this.isLocalDemoAttachment = false,
+    this.deliveryStatus = MessageDeliveryStatus.sent,
+    this.errorMessage,
   });
 
   bool get isImage => mediaType.toUpperCase() == 'IMAGE';
@@ -54,6 +63,60 @@ class MessageModel {
   bool get isOrder =>
       mediaType.toUpperCase() == 'ORDER' || attachedOrder != null;
   bool get hasMedia => isImage || isVideo || isOrder;
+  bool get isSending => deliveryStatus == MessageDeliveryStatus.sending;
+  bool get isFailed => deliveryStatus == MessageDeliveryStatus.failed;
+  bool get isOptimistic =>
+      id < 0 || deliveryStatus != MessageDeliveryStatus.sent;
+
+  MessageModel copyWith({
+    int? id,
+    int? conversationId,
+    int? senderId,
+    String? senderName,
+    String? senderAvatarUrl,
+    String? content,
+    int? attachedProductId,
+    ChatContextCardModel? attachedProduct,
+    ChatContextCardModel? attachedOrder,
+    bool? isMine,
+    bool? isRead,
+    DateTime? createdAt,
+    String? mediaType,
+    String? mediaPath,
+    Uint8List? mediaBytes,
+    String? mediaFileName,
+    String? mediaDurationLabel,
+    bool? isLocalDemoAttachment,
+    MessageDeliveryStatus? deliveryStatus,
+    String? errorMessage,
+    bool clearErrorMessage = false,
+  }) {
+    return MessageModel(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      senderId: senderId ?? this.senderId,
+      senderName: senderName ?? this.senderName,
+      senderAvatarUrl: senderAvatarUrl ?? this.senderAvatarUrl,
+      content: content ?? this.content,
+      attachedProductId: attachedProductId ?? this.attachedProductId,
+      attachedProduct: attachedProduct ?? this.attachedProduct,
+      attachedOrder: attachedOrder ?? this.attachedOrder,
+      isMine: isMine ?? this.isMine,
+      isRead: isRead ?? this.isRead,
+      createdAt: createdAt ?? this.createdAt,
+      mediaType: mediaType ?? this.mediaType,
+      mediaPath: mediaPath ?? this.mediaPath,
+      mediaBytes: mediaBytes ?? this.mediaBytes,
+      mediaFileName: mediaFileName ?? this.mediaFileName,
+      mediaDurationLabel: mediaDurationLabel ?? this.mediaDurationLabel,
+      isLocalDemoAttachment:
+          isLocalDemoAttachment ?? this.isLocalDemoAttachment,
+      deliveryStatus: deliveryStatus ?? this.deliveryStatus,
+      errorMessage: clearErrorMessage
+          ? null
+          : (errorMessage ?? this.errorMessage),
+    );
+  }
 
   factory MessageModel.fromJson(
     Map<String, dynamic> json, {

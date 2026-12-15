@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -72,7 +73,6 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
   _PendingAttachment? _pendingAttachment;
   ChatViewModel? _boundChatVm;
   int _lastRenderedMessageCount = 0;
-  int? _lastRenderedMessageId;
 
   static const List<String> _curatedEmojis = [
     '😊', '😍', '🥰', '😂', '🤩', '😎', '🙏', '👍',
@@ -143,6 +143,15 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
     );
   }
 
+  Future<void> _pushRouteWithPausedPolling(String path) async {
+    final chatVm = ref.read(chatViewModelProvider);
+    chatVm.pauseRoomPolling();
+    await context.push(path);
+    if (mounted) {
+      chatVm.resumeRoomPolling(pollImmediately: true);
+    }
+  }
+
   Future<void> _handleSendMessage() async {
     final chatVm = ref.read(chatViewModelProvider);
     final text = _messageController.text.trim();
@@ -184,10 +193,8 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
 
     if (text.isEmpty) return;
     _messageController.clear();
-    final success = await chatVm.sendMessage(text);
-    if (success) {
-      _scrollToBottom();
-    }
+    unawaited(chatVm.sendMessage(text));
+    _scrollToBottom();
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -865,13 +872,13 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
         conversation?.contextProduct ?? widget.initialProductContext;
     final pinnedOrder = conversation?.contextOrder;
 
-    // Auto-scroll to bottom when new messages arrive from 3s polling
+    // Auto-scroll to bottom when new messages are appended (optimistic send or 2s polling),
+    // without jumping when an optimistic message is replaced in-place by its server ID.
     final currentMsgCount = chatVm.messages.length;
-    final latestMsgId = currentMsgCount > 0 ? chatVm.messages.last.id : null;
-    if (currentMsgCount > _lastRenderedMessageCount ||
-        (latestMsgId != null && latestMsgId != _lastRenderedMessageId)) {
+    if (currentMsgCount < _lastRenderedMessageCount) {
       _lastRenderedMessageCount = currentMsgCount;
-      _lastRenderedMessageId = latestMsgId;
+    } else if (currentMsgCount > _lastRenderedMessageCount) {
+      _lastRenderedMessageCount = currentMsgCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scrollToBottom();
       });
@@ -1002,7 +1009,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
                     targetUserName: otherUser?.displayName ?? 'Người dùng',
                   );
                 } else if (value == 'view_shop' && otherUser != null) {
-                  context.push('/sellers/${otherUser.id}');
+                  _pushRouteWithPausedPolling('/sellers/${otherUser.id}');
                 }
               },
               itemBuilder: (context) => [
@@ -1194,7 +1201,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
             ),
             const SizedBox(width: 8),
             ElevatedButton(
-              onPressed: () => context.push('/products/${p.id}'),
+              onPressed: () => _pushRouteWithPausedPolling('/products/${p.id}'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.ctaTerracotta,
                 foregroundColor: Colors.white,
@@ -1262,7 +1269,7 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
               ),
             ),
             ElevatedButton(
-              onPressed: () => context.push('/orders/${o.id}'),
+              onPressed: () => _pushRouteWithPausedPolling('/orders/${o.id}'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.pineDeep,
                 foregroundColor: Colors.white,
@@ -1290,35 +1297,55 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
 
   Widget _buildMessageBubble(BuildContext context, MessageModel message) {
     final isMe = message.isMine;
+    final isSending = isMe && message.isSending;
+    final isFailed = isMe && message.isFailed;
     final timeStr = DateFormat('HH:mm').format(message.createdAt);
+
+    final Color bubbleColor = isMe
+        ? (isSending
+              ? AppColors.pineDeep.withValues(alpha: 0.78)
+              : isFailed
+              ? AppColors.pineDeep.withValues(alpha: 0.88)
+              : AppColors.pineDeep)
+        : AppColors.surfaceCard;
+
+    final Color borderColor = isFailed
+        ? AppColors.statusDanger
+        : (isMe ? AppColors.pineDeep : AppColors.borderWarm);
 
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.78,
-        ),
-        padding: EdgeInsets.all(message.hasMedia ? 8 : 12),
-        decoration: BoxDecoration(
-          color: isMe ? AppColors.pineDeep : AppColors.surfaceCard,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft: Radius.circular(isMe ? 18 : 4),
-            bottomRight: Radius.circular(isMe ? 4 : 18),
-          ),
-          border: Border.all(
-            color: isMe ? AppColors.pineDeep : AppColors.borderWarm,
-            width: 0.8,
-          ),
-          boxShadow: isMe ? null : DesignTokens.cardElevation,
-        ),
-        child: Column(
-          crossAxisAlignment: isMe
-              ? CrossAxisAlignment.end
-              : CrossAxisAlignment.start,
-          children: [
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: isMe
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          Container(
+            margin: EdgeInsets.only(top: 4, bottom: isFailed ? 2 : 4),
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.of(context).size.width * 0.78,
+            ),
+            padding: EdgeInsets.all(message.hasMedia ? 8 : 12),
+            decoration: BoxDecoration(
+              color: bubbleColor,
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(18),
+                topRight: const Radius.circular(18),
+                bottomLeft: Radius.circular(isMe ? 18 : 4),
+                bottomRight: Radius.circular(isMe ? 4 : 18),
+              ),
+              border: Border.all(
+                color: borderColor,
+                width: isFailed ? 1.2 : 0.8,
+              ),
+              boxShadow: isMe ? null : DesignTokens.cardElevation,
+            ),
+            child: Column(
+              crossAxisAlignment: isMe
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
             // Image Bubble Content
             if (message.isImage) ...[
               GestureDetector(
@@ -1484,21 +1511,87 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
                   ),
                   if (isMe) ...[
                     const SizedBox(width: 4),
-                    Icon(
-                      message.isRead
-                          ? Icons.done_all_rounded
-                          : Icons.done_rounded,
-                      size: 13,
-                      color: message.isRead
-                          ? AppColors.starGold
-                          : Colors.white.withValues(alpha: 0.75),
-                    ),
+                    if (isSending) ...[
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 12,
+                        color: Colors.white.withValues(alpha: 0.75),
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        'Đang gửi',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.white.withValues(alpha: 0.75),
+                        ),
+                      ),
+                    ] else if (isFailed) ...[
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 13,
+                        color: Color(0xFFFFB4AB),
+                      ),
+                      const SizedBox(width: 3),
+                      const Text(
+                        'Thất bại',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFFFFB4AB),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ] else
+                      Icon(
+                        message.isRead
+                            ? Icons.done_all_rounded
+                            : Icons.done_rounded,
+                        size: 13,
+                        color: message.isRead
+                            ? AppColors.starGold
+                            : Colors.white.withValues(alpha: 0.75),
+                      ),
                   ],
                 ],
               ),
             ),
           ],
         ),
+      ),
+          if (isFailed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6, right: 2),
+              child: InkWell(
+                borderRadius: DesignTokens.borderRadiusFull,
+                onTap: () =>
+                    ref.read(chatViewModelProvider).retryMessage(message.id),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.refresh_rounded,
+                        size: 13,
+                        color: AppColors.statusDanger,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Gửi thất bại • Nhấn để gửi lại',
+                        style: AppTypography.caption.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.statusDanger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1509,7 +1602,8 @@ class _ChatRoomScreenState extends ConsumerState<ChatRoomScreen> {
     required bool isMe,
   }) {
     return GestureDetector(
-      onTap: () => context.push(AppRoutes.orderDetailPath(order.referenceId)),
+      onTap: () =>
+          _pushRouteWithPausedPolling(AppRoutes.orderDetailPath(order.referenceId)),
       child: Container(
         width: 238,
         padding: const EdgeInsets.all(10),

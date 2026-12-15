@@ -23,6 +23,10 @@ class MessageResource extends JsonResource
             'message_text' => $this->message_text,
             'attached_product_id' => $this->attached_product_id,
             'attached_product' => $this->whenLoaded('attachedProduct', function () {
+                if ($this->attachedProduct === null) {
+                    return null;
+                }
+
                 return [
                     'id' => $this->attachedProduct->id,
                     'title' => $this->attachedProduct->title,
