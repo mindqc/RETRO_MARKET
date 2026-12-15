@@ -51,84 +51,62 @@
         </div>
     </div>
 
-    <!-- Thanh bộ lọc -->
-    <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.products.index') }}" class="space-y-3">
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div>
-                    <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
-                    <input type="text"
-                           name="search"
-                           id="search"
-                           value="{{ $filters['search'] ?? '' }}"
-                           placeholder="Mã sản phẩm hoặc tên sản phẩm..."
-                           class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                </div>
+    <!-- Thanh bộ lọc nhỏ gọn 2 tầng -->
+    @php
+        $activeProductStatus = strtoupper(trim((string) ($filters['status'] ?? '')));
+        $productBaseParams = array_filter([
+            'search' => $filters['search'] ?? null,
+            'category_id' => $filters['category_id'] ?? null,
+            'seller_id' => $filters['seller_id'] ?? null,
+            'discount' => (($filters['discount'] ?? 'all') !== 'all') ? $filters['discount'] : null,
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-                <div>
-                    <label for="seller_id" class="block text-xs font-medium text-[#64748B] mb-1">Người bán</label>
-                    <select name="seller_id"
-                            id="seller_id"
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả người bán</option>
-                        @foreach ($sellers ?? [] as $seller)
-                            <option value="{{ $seller->id }}" {{ (string) ($filters['seller_id'] ?? '') === (string) $seller->id ? 'selected' : '' }}>
-                                {{ $seller->display_name }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
+        $productQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.products.index', $productBaseParams), 'active' => $activeProductStatus === ''],
+            ['label' => 'Chờ duyệt', 'url' => route('admin.products.index', array_merge($productBaseParams, ['status' => 'PENDING_REVIEW'])), 'active' => $activeProductStatus === 'PENDING_REVIEW'],
+            ['label' => 'Đang bán', 'url' => route('admin.products.index', array_merge($productBaseParams, ['status' => 'APPROVED'])), 'active' => in_array($activeProductStatus, ['APPROVED', 'ACTIVE', 'AVAILABLE'], true)],
+            ['label' => 'Bị từ chối', 'url' => route('admin.products.index', array_merge($productBaseParams, ['status' => 'REJECTED'])), 'active' => $activeProductStatus === 'REJECTED'],
+            ['label' => 'Đang ẩn', 'url' => route('admin.products.index', array_merge($productBaseParams, ['status' => 'HIDDEN'])), 'active' => $activeProductStatus === 'HIDDEN'],
+            ['label' => 'Đã bán', 'url' => route('admin.products.index', array_merge($productBaseParams, ['status' => 'SOLD'])), 'active' => $activeProductStatus === 'SOLD'],
+        ];
 
-                <div>
-                    <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
-                    <select name="category_id"
-                            id="category_id"
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả danh mục</option>
-                        @foreach ($categories as $cat)
-                            <option value="{{ $cat->id }}" {{ (string) ($filters['category_id'] ?? '') === (string) $cat->id ? 'selected' : '' }}>
-                                {{ $cat->name }}
-                            </option>
-                            @foreach ($cat->children as $sub)
-                                <option value="{{ $sub->id }}" {{ (string) ($filters['category_id'] ?? '') === (string) $sub->id ? 'selected' : '' }}>
-                                    &nbsp;&nbsp;— {{ $sub->name }}
-                                </option>
-                            @endforeach
-                        @endforeach
-                    </select>
-                </div>
+        $productCategoryOptions = [];
+        foreach ($categories as $cat) {
+            $productCategoryOptions[(string) $cat->id] = $cat->name;
+            foreach ($cat->children as $sub) {
+                $productCategoryOptions[(string) $sub->id] = '— ' . $sub->name;
+            }
+        }
+    @endphp
 
-                <div>
-                    <label for="discount" class="block text-xs font-medium text-[#64748B] mb-1">Ưu đãi</label>
-                    <select name="discount"
-                            id="discount"
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="all" {{ ($filters['discount'] ?? 'all') === 'all' ? 'selected' : '' }}>Tất cả</option>
-                        <option value="has_discount" {{ ($filters['discount'] ?? '') === 'has_discount' ? 'selected' : '' }}>Đang giảm giá</option>
-                        <option value="no_discount" {{ ($filters['discount'] ?? '') === 'no_discount' ? 'selected' : '' }}>Chưa giảm giá</option>
-                    </select>
-                </div>
-
-                <div>
-                    <label for="status" class="block text-xs font-medium text-[#64748B] mb-1">Trạng thái</label>
-                    <select name="status"
-                            id="status"
-                            class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        <option value="APPROVED" {{ in_array(strtoupper($filters['status'] ?? ''), ['APPROVED', 'ACTIVE', 'AVAILABLE'], true) ? 'selected' : '' }}>Đang bán</option>
-                        <option value="HIDDEN" {{ strtoupper($filters['status'] ?? '') === 'HIDDEN' ? 'selected' : '' }}>Đang ẩn</option>
-                        <option value="SOLD" {{ strtoupper($filters['status'] ?? '') === 'SOLD' ? 'selected' : '' }}>Đã bán</option>
-                    </select>
-                </div>
-            </div>
-
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.products.index'),
-                'activeFilterKeys' => ['search', 'seller_id', 'category_id', 'status', 'condition', 'listing_type', 'brand_id'],
-                'extraActive' => (($filters['discount'] ?? 'all') !== 'all'),
-            ])
-        </form>
-    </div>
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.products.index'),
+        'resetUrl' => route('admin.products.index'),
+        'quickPills' => $productQuickPills,
+        'searchValue' => $filters['search'] ?? '',
+        'searchPlaceholder' => 'Tìm mã sản phẩm, tên sản phẩm, người bán...',
+        'hiddenInputs' => [
+            'status' => $activeProductStatus,
+            'seller_id' => $filters['seller_id'] ?? null,
+            'discount' => (($filters['discount'] ?? 'all') !== 'all') ? $filters['discount'] : null,
+            'condition' => $filters['condition'] ?? null,
+            'listing_type' => $filters['listing_type'] ?? null,
+            'brand_id' => $filters['brand_id'] ?? null,
+        ],
+        'extraSelects' => [
+            [
+                'name' => 'category_id',
+                'placeholder' => 'Tất cả danh mục',
+                'options' => $productCategoryOptions,
+                'selected' => (string) ($filters['category_id'] ?? ''),
+            ],
+        ],
+        'activeFilterKeys' => ['search', 'seller_id', 'category_id', 'status', 'condition', 'listing_type', 'brand_id'],
+        'extraActive' => (($filters['discount'] ?? 'all') !== 'all'),
+    ])
 
     <!-- Bảng danh sách sản phẩm -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
@@ -156,7 +134,9 @@
                                 : (float) $product->price;
 
                             [$statusLabel, $statusBadgeClass] = match ($statusValue) {
+                                'PENDING_REVIEW' => ['Chờ duyệt', 'bg-sky-50 text-sky-700 border-sky-200'],
                                 'APPROVED' => ['Đang bán', 'bg-emerald-50 text-[#0F7655] border-emerald-200'],
+                                'REJECTED' => ['Bị từ chối', 'bg-rose-50 text-rose-700 border-rose-200'],
                                 'HIDDEN' => ['Đang ẩn', 'bg-amber-50 text-amber-700 border-amber-200'],
                                 'SOLD' => ['Đã bán', 'bg-blue-50 text-blue-700 border-blue-200'],
                                 default => [$product->status?->label() ?? 'Khác', 'bg-slate-50 text-[#475569] border-[#E2E8F0]'],

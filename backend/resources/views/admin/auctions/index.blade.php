@@ -43,56 +43,37 @@
         </div>
     </div>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0] space-y-4">
-        <div class="flex flex-wrap gap-2 border-b border-[#E2E8F0] pb-3.5">
-            <a href="{{ route('admin.auctions.index', ['tab' => 'all']) }}"
-               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'all' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
-                Tất cả phiên
-            </a>
-            <a href="{{ route('admin.auctions.index', ['tab' => 'live']) }}"
-               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'live' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
-                Đang mở &amp; Sắp mở
-            </a>
-            <a href="{{ route('admin.auctions.index', ['tab' => 'history']) }}"
-               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'history' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
-                Lịch sử đã đóng
-            </a>
-            <a href="{{ route('admin.auctions.index', ['tab' => 'defaulted']) }}"
-               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'defaulted' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
-                Người thắng bỏ cọc
-            </a>
-        </div>
+    <!-- Compact 2-Tier Filter Toolbar -->
+    @php
+        $activeAuctionStatus = strtoupper(trim((string) request('status', '')));
+        $auctionBaseParams = array_filter([
+            'search' => request('search'),
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-        <form method="GET" action="{{ route('admin.auctions.index') }}" class="space-y-3">
-            <input type="hidden" name="tab" value="{{ $tab }}">
-            <div class="flex flex-col md:flex-row gap-3">
-                <div class="flex-1 relative">
-                    <input type="text" name="search" value="{{ request('search') }}"
-                           placeholder="Tìm theo mã phiên, tên sản phẩm, tên người bán..."
-                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                    </svg>
-                </div>
-                <div class="w-full md:w-52">
-                    <select name="status" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả trạng thái</option>
-                        @foreach(\App\Enums\AuctionStatus::cases() as $st)
-                            <option value="{{ $st->value }}" {{ request('status') === $st->value ? 'selected' : '' }}>
-                                {{ $st->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
+        $auctionQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.auctions.index', $auctionBaseParams), 'active' => $activeAuctionStatus === '' && ($tab ?? 'all') === 'all'],
+            ['label' => 'Đang diễn ra', 'url' => route('admin.auctions.index', array_merge($auctionBaseParams, ['status' => 'LIVE'])), 'active' => in_array($activeAuctionStatus, ['LIVE', 'ACTIVE'], true) || ($activeAuctionStatus === '' && ($tab ?? '') === 'live')],
+            ['label' => 'Sắp mở', 'url' => route('admin.auctions.index', array_merge($auctionBaseParams, ['status' => 'SCHEDULED'])), 'active' => $activeAuctionStatus === 'SCHEDULED'],
+            ['label' => 'Đã kết thúc', 'url' => route('admin.auctions.index', array_merge($auctionBaseParams, ['status' => 'ENDED'])), 'active' => in_array($activeAuctionStatus, ['ENDED', 'COMPLETED', 'UNSOLD', 'ENDED_UNSOLD'], true) || ($activeAuctionStatus === '' && ($tab ?? '') === 'history')],
+            ['label' => 'Bùng thanh toán', 'url' => route('admin.auctions.index', array_merge($auctionBaseParams, ['status' => 'WINNER_DEFAULTED'])), 'active' => $activeAuctionStatus === 'WINNER_DEFAULTED' || ($activeAuctionStatus === '' && ($tab ?? '') === 'defaulted')],
+            ['label' => 'Đã hủy', 'url' => route('admin.auctions.index', array_merge($auctionBaseParams, ['status' => 'CANCELLED'])), 'active' => $activeAuctionStatus === 'CANCELLED'],
+        ];
+    @endphp
 
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.auctions.index', ['tab' => $tab]),
-                'activeFilterKeys' => ['search', 'status'],
-            ])
-        </form>
-    </div>
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.auctions.index'),
+        'resetUrl' => route('admin.auctions.index'),
+        'quickPills' => $auctionQuickPills,
+        'searchPlaceholder' => 'Tìm mã phiên đấu giá, tên sản phẩm, người bán...',
+        'hiddenInputs' => [
+            'status' => $activeAuctionStatus,
+        ],
+        'activeFilterKeys' => ['search', 'status'],
+        'extraActive' => (($tab ?? 'all') !== 'all'),
+    ])
 
     <style>
         .auction-table-wrap {

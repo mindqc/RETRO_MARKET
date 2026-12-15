@@ -26,17 +26,18 @@ class ReportManagementController extends Controller
         $query = Report::query()
             ->with(['reporter', 'handler']);
 
-        // Search: description, reporter name/email, target_id
-        if ($search = $request->input('search')) {
+        // Search: report id, description, reporter name/email, target_id
+        if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('description', 'ilike', "%{$search}%")
-                    ->orWhere('target_id', 'ilike', "%{$search}%")
+                    ->orWhereRaw('CAST(id AS TEXT) ILIKE ?', ["%{$search}%"])
+                    ->orWhereRaw('CAST(target_id AS TEXT) ILIKE ?', ["%{$search}%"])
                     ->orWhereHas('reporter', fn ($rq) => $rq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"));
             });
         }
 
         // Status filter
-        if ($status = $request->input('status')) {
+        if ($status = strtoupper(trim((string) $request->input('status', '')))) {
             $query->where('status', $status);
         }
 

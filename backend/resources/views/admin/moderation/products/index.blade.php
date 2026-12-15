@@ -59,60 +59,52 @@
     </div>
 
     @if ($isHistoryTab)
-        <!-- Thanh lọc lịch sử kiểm duyệt -->
-        <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
-            <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="space-y-3">
-                <input type="hidden" name="tab" value="history">
+        <!-- Thanh lọc lịch sử kiểm duyệt nhỏ gọn 2 tầng -->
+        @php
+            $activeHistoryResult = strtoupper(trim((string) ($filters['result'] ?? '')));
+            $historyBaseParams = array_filter([
+                'tab' => 'history',
+                'search' => $filters['search'] ?? null,
+                'sale_type' => $filters['sale_type'] ?? null,
+                'month' => $filters['month'] ?? null,
+                'date_from' => request('date_from'),
+                'date_to' => request('date_to'),
+                'sort_dir' => request('sort_dir'),
+            ], static fn ($v) => $v !== null && $v !== '');
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                    <div class="lg:col-span-2">
-                        <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
-                        <input type="text"
-                               name="search"
-                               id="search"
-                               value="{{ $filters['search'] ?? '' }}"
-                               placeholder="Mã sản phẩm hoặc tên sản phẩm..."
-                               class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    </div>
+            $historyQuickPills = [
+                ['label' => 'Tất cả', 'url' => route('admin.moderation.products.index', $historyBaseParams), 'active' => $activeHistoryResult === ''],
+                ['label' => 'Đã duyệt', 'url' => route('admin.moderation.products.index', array_merge($historyBaseParams, ['result' => 'APPROVED'])), 'active' => $activeHistoryResult === 'APPROVED'],
+                ['label' => 'Bị từ chối', 'url' => route('admin.moderation.products.index', array_merge($historyBaseParams, ['result' => 'REJECTED'])), 'active' => $activeHistoryResult === 'REJECTED'],
+            ];
+        @endphp
 
-                    <div>
-                        <label for="month" class="block text-xs font-medium text-[#64748B] mb-1">Tháng</label>
-                        <input type="month"
-                               name="month"
-                               id="month"
-                               value="{{ $filters['month'] ?? '' }}"
-                               class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    </div>
-
-                    <div>
-                        <label for="sale_type" class="block text-xs font-medium text-[#64748B] mb-1">Loại hình</label>
-                        <select name="sale_type"
-                                id="sale_type"
-                                class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả</option>
-                            <option value="buy_now" {{ in_array($filters['sale_type'] ?? '', ['buy_now', 'FIXED_PRICE'], true) ? 'selected' : '' }}>Mua ngay</option>
-                            <option value="auction" {{ in_array($filters['sale_type'] ?? '', ['auction', 'AUCTION'], true) ? 'selected' : '' }}>Đấu giá</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label for="result" class="block text-xs font-medium text-[#64748B] mb-1">Kết quả</label>
-                        <select name="result"
-                                id="result"
-                                class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả</option>
-                            <option value="APPROVED" {{ strtoupper($filters['result'] ?? '') === 'APPROVED' ? 'selected' : '' }}>Đã duyệt</option>
-                            <option value="REJECTED" {{ strtoupper($filters['result'] ?? '') === 'REJECTED' ? 'selected' : '' }}>Từ chối</option>
-                        </select>
-                    </div>
-                </div>
-
-                @include('admin.partials.time_filter', [
-                    'resetUrl' => route('admin.moderation.products.index', ['tab' => 'history']),
-                    'activeFilterKeys' => ['search', 'month', 'sale_type', 'result'],
-                ])
-            </form>
-        </div>
+        @include('admin.partials.compact_filter', [
+            'action' => route('admin.moderation.products.index'),
+            'resetUrl' => route('admin.moderation.products.index', ['tab' => 'history']),
+            'quickPills' => $historyQuickPills,
+            'searchValue' => $filters['search'] ?? '',
+            'searchPlaceholder' => 'Tìm mã sản phẩm, tên sản phẩm, người bán...',
+            'hiddenInputs' => [
+                'tab' => 'history',
+                'result' => $activeHistoryResult,
+                'month' => $filters['month'] ?? null,
+            ],
+            'extraSelects' => [
+                [
+                    'name' => 'sale_type',
+                    'placeholder' => 'Loại hình',
+                    'options' => [
+                        'buy_now' => 'Mua ngay',
+                        'auction' => 'Đấu giá',
+                    ],
+                    'selected' => in_array($filters['sale_type'] ?? '', ['buy_now', 'FIXED_PRICE'], true)
+                        ? 'buy_now'
+                        : (in_array($filters['sale_type'] ?? '', ['auction', 'AUCTION'], true) ? 'auction' : ''),
+                ],
+            ],
+            'activeFilterKeys' => ['search', 'month', 'sale_type', 'result'],
+        ])
 
         <!-- Bảng lịch sử kiểm duyệt -->
         <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
@@ -206,74 +198,61 @@
             @endif
         </div>
     @else
-        <!-- Thanh lọc danh sách chờ duyệt -->
-        <div class="bg-white rounded-xl p-5 border border-[#E2E8F0]">
-            <form method="GET" action="{{ route('admin.moderation.products.index') }}" class="space-y-3">
-                @if ($currentTab !== 'all')
-                    <input type="hidden" name="tab" value="{{ $currentTab }}">
-                @endif
+        <!-- Thanh lọc danh sách kiểm duyệt nhỏ gọn 2 tầng -->
+        @php
+            $activeModStatus = strtoupper(trim((string) ($filters['status'] ?? '')));
+            $modBaseParams = array_filter([
+                'tab' => $currentTab !== 'all' ? $currentTab : null,
+                'search' => $filters['search'] ?? null,
+                'condition' => $filters['condition'] ?? null,
+                'category_id' => $filters['category_id'] ?? null,
+                'listing_type' => $currentTab === 'all' ? ($filters['listing_type'] ?? null) : null,
+                'brand_id' => $filters['brand_id'] ?? null,
+                'date_from' => request('date_from'),
+                'date_to' => request('date_to'),
+                'sort_dir' => request('sort_dir'),
+            ], static fn ($v) => $v !== null && $v !== '');
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                    <div class="lg:col-span-2">
-                        <label for="search" class="block text-xs font-medium text-[#64748B] mb-1">Tìm kiếm</label>
-                        <input type="text"
-                               name="search"
-                               id="search"
-                               value="{{ $filters['search'] ?? '' }}"
-                               placeholder="Mã sản phẩm hoặc tên sản phẩm..."
-                               class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    </div>
+            $modQuickPills = [
+                ['label' => 'Tất cả', 'url' => route('admin.moderation.products.index', array_merge($modBaseParams, ['status' => 'ALL'])), 'active' => $activeModStatus === 'ALL'],
+                ['label' => 'Chờ duyệt', 'url' => route('admin.moderation.products.index', array_merge($modBaseParams, ['status' => 'PENDING_REVIEW'])), 'active' => $activeModStatus === '' || $activeModStatus === 'PENDING_REVIEW'],
+                ['label' => 'Đang bán', 'url' => route('admin.moderation.products.index', array_merge($modBaseParams, ['status' => 'APPROVED'])), 'active' => $activeModStatus === 'APPROVED'],
+                ['label' => 'Bị từ chối', 'url' => route('admin.moderation.products.index', array_merge($modBaseParams, ['status' => 'REJECTED'])), 'active' => $activeModStatus === 'REJECTED'],
+                ['label' => 'Đang ẩn', 'url' => route('admin.moderation.products.index', array_merge($modBaseParams, ['status' => 'HIDDEN'])), 'active' => $activeModStatus === 'HIDDEN'],
+                ['label' => 'Đã bán', 'url' => route('admin.moderation.products.index', array_merge($modBaseParams, ['status' => 'SOLD'])), 'active' => $activeModStatus === 'SOLD'],
+            ];
 
-                    <div>
-                        <label for="listing_type" class="block text-xs font-medium text-[#64748B] mb-1">Hình thức bán</label>
-                        <select name="listing_type"
-                                id="listing_type"
-                                {{ $currentTab !== 'all' ? 'disabled' : '' }}
-                                class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] {{ $currentTab !== 'all' ? 'bg-[#F8FAFC] text-[#64748B] cursor-not-allowed' : 'bg-white text-[#0F172A]' }} focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả</option>
-                            <option value="FIXED_PRICE" {{ ($currentTab === 'buy_now' || ($currentTab === 'all' && ($filters['listing_type'] ?? '') === 'FIXED_PRICE')) ? 'selected' : '' }}>Mua ngay</option>
-                            <option value="AUCTION" {{ ($currentTab === 'auction' || ($currentTab === 'all' && ($filters['listing_type'] ?? '') === 'AUCTION')) ? 'selected' : '' }}>Đấu giá</option>
-                        </select>
-                    </div>
+            $modConditionOptions = [];
+            foreach ($conditions as $cond) {
+                $modConditionOptions[$cond->value] = $cond->label();
+            }
+        @endphp
 
-                    <div>
-                        <label for="condition" class="block text-xs font-medium text-[#64748B] mb-1">Độ mới</label>
-                        <select name="condition" id="condition" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả</option>
-                            @foreach ($conditions as $cond)
-                                <option value="{{ $cond->value }}" {{ ($filters['condition'] ?? '') === $cond->value ? 'selected' : '' }}>
-                                    {{ $cond->label() }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    <div>
-                        <label for="category_id" class="block text-xs font-medium text-[#64748B] mb-1">Danh mục</label>
-                        <select name="category_id" id="category_id" class="w-full px-3 py-2 text-sm rounded-lg border border-[#E2E8F0] bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả</option>
-                            @foreach ($categories as $cat)
-                                <option value="{{ $cat->id }}" {{ ($filters['category_id'] ?? '') == $cat->id ? 'selected' : '' }}>
-                                    {{ $cat->name }}
-                                </option>
-                                @foreach ($cat->children as $sub)
-                                    <option value="{{ $sub->id }}" {{ ($filters['category_id'] ?? '') == $sub->id ? 'selected' : '' }}>
-                                        &nbsp;&nbsp;— {{ $sub->name }}
-                                    </option>
-                                @endforeach
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-
-                @include('admin.partials.time_filter', [
-                    'resetUrl' => $currentTab === 'all'
-                        ? route('admin.moderation.products.index')
-                        : route('admin.moderation.products.index', ['tab' => $currentTab]),
-                    'activeFilterKeys' => ['search', 'listing_type', 'condition', 'category_id', 'brand_id'],
-                ])
-            </form>
-        </div>
+        @include('admin.partials.compact_filter', [
+            'action' => route('admin.moderation.products.index'),
+            'resetUrl' => $currentTab === 'all'
+                ? route('admin.moderation.products.index')
+                : route('admin.moderation.products.index', ['tab' => $currentTab]),
+            'quickPills' => $modQuickPills,
+            'searchValue' => $filters['search'] ?? '',
+            'searchPlaceholder' => 'Tìm mã sản phẩm, tên sản phẩm, người bán...',
+            'hiddenInputs' => [
+                'tab' => $currentTab !== 'all' ? $currentTab : null,
+                'status' => $activeModStatus,
+                'listing_type' => $currentTab === 'all' ? ($filters['listing_type'] ?? null) : null,
+                'category_id' => $filters['category_id'] ?? null,
+                'brand_id' => $filters['brand_id'] ?? null,
+            ],
+            'extraSelects' => [
+                [
+                    'name' => 'condition',
+                    'placeholder' => 'Tất cả độ mới',
+                    'options' => $modConditionOptions,
+                    'selected' => (string) ($filters['condition'] ?? ''),
+                ],
+            ],
+            'activeFilterKeys' => ['search', 'status', 'listing_type', 'condition', 'category_id', 'brand_id'],
+        ])
 
         <!-- Bảng sản phẩm chờ kiểm duyệt -->
         <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">

@@ -70,18 +70,24 @@ class EscrowLedgerController extends Controller
             $walletQuery = WalletTransaction::query()
                 ->with(['seller', 'order', 'escrowTransaction']);
 
-            if ($entryType = $request->input('entry_type')) {
-                if (strtoupper((string) $entryType) === 'DEBIT') {
+            if ($entryType = strtoupper(trim((string) $request->input('entry_type', '')))) {
+                if ($entryType === 'DEBIT') {
                     $walletQuery->whereIn('entry_type', ['DEBIT', 'DISPUTE_CLAWBACK', 'REFUND_DEDUCTION']);
+                } elseif ($entryType === 'CREDIT') {
+                    $walletQuery->whereIn('entry_type', ['CREDIT', 'DISPUTE_COMPENSATION']);
                 } else {
                     $walletQuery->where('entry_type', $entryType);
                 }
             }
 
-            if ($search = $request->input('search')) {
+            if ($search = trim((string) $request->input('search', ''))) {
                 $walletQuery->where(function ($q) use ($search) {
                     $q->where('wallet_tx_code', 'ilike', "%{$search}%")
-                        ->orWhereHas('order', fn ($oq) => $oq->where('order_code', 'ilike', "%{$search}%"))
+                        ->orWhereHas('escrowTransaction', fn ($etq) => $etq->where('transaction_code', 'ilike', "%{$search}%"))
+                        ->orWhereHas('order', function ($oq) use ($search) {
+                            $oq->where('order_code', 'ilike', "%{$search}%")
+                                ->orWhereHas('buyer', fn ($bq) => $bq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"));
+                        })
                         ->orWhereHas('seller', fn ($sq) => $sq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"));
                 });
             }
@@ -141,33 +147,28 @@ class EscrowLedgerController extends Controller
                 $ordersQuery->where(function ($q) use ($search) {
                     $q->where('order_code', 'ilike', "%{$search}%")
                         ->orWhereHas('escrowTransactions', fn ($etq) => $etq->where('transaction_code', 'ilike', "%{$search}%"))
+                        ->orWhereExists(function ($wq) use ($search) {
+                            $wq->selectRaw('1')
+                                ->from('wallet_transactions')
+                                ->whereColumn('wallet_transactions.order_id', 'orders.id')
+                                ->where('wallet_transactions.wallet_tx_code', 'ilike', "%{$search}%");
+                        })
                         ->orWhereHas('buyer', fn ($bq) => $bq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"))
                         ->orWhereHas('seller', fn ($sq) => $sq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"));
                 });
             }
 
-            // Filter: Date range by latest escrow transaction timestamp of the order
-            $latestEscrowTxExpr = '(SELECT MAX(et.created_at) FROM escrow_transactions et WHERE et.order_id = orders.id)';
-            $this->applyRawDateRangeFilter($ordersQuery, $request, $latestEscrowTxExpr);
+            // Filter & sort purely by latest escrow/wallet update timestamp ("Cập nhật lúc")
+            $latestActivityExpr = "GREATEST(
+                COALESCE((SELECT MAX(et.created_at) FROM escrow_transactions et WHERE et.order_id = orders.id), orders.updated_at),
+                COALESCE((SELECT MAX(wt.created_at) FROM wallet_transactions wt WHERE wt.order_id = orders.id AND wt.entry_type IN ('DEBIT', 'DISPUTE_CLAWBACK', 'REFUND_DEDUCTION')), orders.updated_at),
+                orders.updated_at
+            )";
+            $this->applyRawDateRangeFilter($ordersQuery, $request, $latestActivityExpr);
 
             $escrowOrders = $ordersQuery
-                ->orderByRaw(
-                    "CASE
-                        WHEN NOT EXISTS (
-                            SELECT 1
-                            FROM escrow_transactions et
-                            WHERE et.order_id = orders.id
-                              AND UPPER(CAST(et.transaction_type AS TEXT)) IN ('RELEASE', 'FULL_REFUND', 'PARTIAL_REFUND', 'REFUND')
-                        ) THEN 0
-                        ELSE 1
-                    END ASC"
-                )
-                ->orderByRaw(
-                    "{$latestEscrowTxExpr} {$sqlDir} NULLS LAST"
-                )
-                ->orderByRaw(
-                    "(SELECT MAX(et.id) FROM escrow_transactions et WHERE et.order_id = orders.id) {$sqlDir} NULLS LAST"
-                )
+                ->orderByRaw("({$latestActivityExpr}) {$sqlDir} NULLS LAST")
+                ->orderBy('orders.id', $sortDirection)
                 ->paginate(15)
                 ->withQueryString();
 

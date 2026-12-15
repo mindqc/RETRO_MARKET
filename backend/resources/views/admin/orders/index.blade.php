@@ -39,74 +39,45 @@
         </div>
     </div>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.orders.index') }}" class="space-y-4">
-            <div class="relative">
-                <input type="text" name="search" value="{{ request('search') }}"
-                       placeholder="Tìm theo mã đơn hàng, tên hoặc email người mua, người bán..."
-                       class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                </svg>
-            </div>
+    <!-- Compact 2-Tier Filter Toolbar -->
+    @php
+        $activeOrderStatus = strtoupper(trim((string) request('order_status', '')));
+        $orderBaseParams = array_filter([
+            'search' => request('search'),
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+            'payment_status' => request('payment_status'),
+            'escrow_status' => request('escrow_status'),
+            'dispute_status' => request('dispute_status'),
+            'order_source' => request('order_source'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                <div>
-                    <label class="block text-xs font-medium text-[#64748B] mb-1">Trạng thái đơn</label>
-                    <select name="order_status" class="w-full py-2 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        @foreach(\App\Enums\OrderStatus::cases() as $st)
-                            <option value="{{ $st->value }}" {{ request('order_status') === $st->value ? 'selected' : '' }}>
-                                {{ $st->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
+        $orderQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.orders.index', $orderBaseParams), 'active' => $activeOrderStatus === ''],
+            ['label' => 'Chờ thanh toán', 'url' => route('admin.orders.index', array_merge($orderBaseParams, ['order_status' => 'PENDING_PAYMENT'])), 'active' => $activeOrderStatus === 'PENDING_PAYMENT'],
+            ['label' => 'Đã thanh toán', 'url' => route('admin.orders.index', array_merge($orderBaseParams, ['order_status' => 'PAID'])), 'active' => $activeOrderStatus === 'PAID'],
+            ['label' => 'Đang chuẩn bị', 'url' => route('admin.orders.index', array_merge($orderBaseParams, ['order_status' => 'PREPARING'])), 'active' => $activeOrderStatus === 'PREPARING'],
+            ['label' => 'Đang giao', 'url' => route('admin.orders.index', array_merge($orderBaseParams, ['order_status' => 'SHIPPED'])), 'active' => in_array($activeOrderStatus, ['SHIPPED', 'SHIPPING'], true)],
+            ['label' => 'Hoàn thành', 'url' => route('admin.orders.index', array_merge($orderBaseParams, ['order_status' => 'COMPLETED'])), 'active' => $activeOrderStatus === 'COMPLETED'],
+            ['label' => 'Đã hủy', 'url' => route('admin.orders.index', array_merge($orderBaseParams, ['order_status' => 'CANCELLED'])), 'active' => $activeOrderStatus === 'CANCELLED'],
+        ];
+    @endphp
 
-                <div>
-                    <label class="block text-xs font-medium text-[#64748B] mb-1">Thanh toán</label>
-                    <select name="payment_status" class="w-full py-2 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        @foreach(\App\Enums\PaymentStatus::cases() as $st)
-                            <option value="{{ $st->value }}" {{ request('payment_status') === $st->value ? 'selected' : '' }}>
-                                {{ $st->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-medium text-[#64748B] mb-1">Tiền tạm giữ</label>
-                    <select name="escrow_status" class="w-full py-2 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        @foreach(\App\Enums\EscrowStatus::cases() as $st)
-                            <option value="{{ $st->value }}" {{ request('escrow_status') === $st->value ? 'selected' : '' }}>
-                                {{ $st->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-medium text-[#64748B] mb-1">Khiếu nại</label>
-                    <select name="dispute_status" class="w-full py-2 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả</option>
-                        @foreach(\App\Enums\DisputeStatus::cases() as $st)
-                            <option value="{{ $st->value }}" {{ request('dispute_status') === $st->value ? 'selected' : '' }}>
-                                {{ $st->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
-
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.orders.index'),
-                'activeFilterKeys' => ['search', 'order_status', 'payment_status', 'escrow_status', 'dispute_status', 'order_source'],
-            ])
-        </form>
-    </div>
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.orders.index'),
+        'resetUrl' => route('admin.orders.index'),
+        'quickPills' => $orderQuickPills,
+        'searchPlaceholder' => 'Tìm mã đơn hàng, tên hoặc email người mua, người bán...',
+        'hiddenInputs' => [
+            'order_status' => $activeOrderStatus,
+            'payment_status' => request('payment_status'),
+            'escrow_status' => request('escrow_status'),
+            'dispute_status' => request('dispute_status'),
+            'order_source' => request('order_source'),
+        ],
+        'activeFilterKeys' => ['search', 'order_status', 'payment_status', 'escrow_status', 'dispute_status', 'order_source'],
+    ])
 
     <!-- Orders Table -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">

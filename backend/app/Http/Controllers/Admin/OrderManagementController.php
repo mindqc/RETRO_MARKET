@@ -24,7 +24,7 @@ class OrderManagementController extends Controller
             ->with(['buyer', 'seller', 'items', 'payments', 'shipment']);
 
         // Search: order_code, buyer name/email, seller name/email
-        if ($search = $request->input('search')) {
+        if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('order_code', 'ilike', "%{$search}%")
                     ->orWhereHas('buyer', fn ($bq) => $bq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"))
@@ -33,8 +33,12 @@ class OrderManagementController extends Controller
         }
 
         // 4 Independent State Machine Filters
-        if ($orderStatus = $request->input('order_status')) {
-            $query->where('order_status', $orderStatus);
+        if ($orderStatus = strtoupper(trim((string) $request->input('order_status', '')))) {
+            if ($orderStatus === OrderStatus::SHIPPED->value) {
+                $query->whereIn('order_status', [OrderStatus::SHIPPING, OrderStatus::SHIPPED]);
+            } else {
+                $query->where('order_status', $orderStatus);
+            }
         }
 
         if ($paymentStatus = $request->input('payment_status')) {

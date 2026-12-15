@@ -21,7 +21,7 @@ class PaymentManagementController extends Controller
             ->with(['order', 'payer']);
 
         // Search: payment_reference, order_code, or payer details
-        if ($search = $request->input('search')) {
+        if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('payment_reference', 'ilike', "%{$search}%")
                     ->orWhereHas('order', fn ($oq) => $oq->where('order_code', 'ilike', "%{$search}%"))
@@ -29,9 +29,17 @@ class PaymentManagementController extends Controller
             });
         }
 
-        // Status filter
-        if ($status = $request->input('status')) {
-            $query->where('status', $status);
+        // Status filter (supports grouped quick pills + exact enum values)
+        if ($status = strtoupper(trim((string) $request->input('status', '')))) {
+            if ($status === 'FAILED_EXPIRED') {
+                $query->whereIn('status', [PaymentStatus::FAILED, PaymentStatus::EXPIRED]);
+            } elseif ($status === PaymentStatus::PENDING->value) {
+                $query->whereIn('status', [PaymentStatus::PENDING, PaymentStatus::UNPAID]);
+            } elseif ($status === PaymentStatus::REFUNDED->value) {
+                $query->whereIn('status', [PaymentStatus::REFUNDED, PaymentStatus::REFUND_PENDING]);
+            } else {
+                $query->where('status', $status);
+            }
         }
 
         // Filter: Date range (date_from / date_to)

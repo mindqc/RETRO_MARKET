@@ -189,11 +189,17 @@ class DisputeManagementController extends Controller
                             ->whereIn('admin_verdict', ['APPROVE_BUYER_REFUND', 'PARTIAL_REFUND']);
                     });
                 });
+            } elseif (in_array($status, ['NEED_MORE_EVIDENCE', 'NEED_MORE_INFO'], true)) {
+                $query->whereIn('status', [
+                    DisputeStatus::NEED_MORE_INFO->value,
+                    DisputeStatus::NEED_MORE_EVIDENCE->value,
+                ]);
             } elseif ($status === 'REJECTED') {
                 $query->where(function ($sub) {
                     $sub->whereIn('status', [
                         DisputeStatus::REJECTED->value,
                         DisputeStatus::CANCELLED->value,
+                        DisputeStatus::CLOSED->value,
                     ])->orWhere(function ($legacy) {
                         $legacy->where('status', DisputeStatus::RESOLVED->value)
                             ->where('admin_verdict', 'RELEASE_TO_SELLER');
@@ -283,6 +289,7 @@ class DisputeManagementController extends Controller
                 $sub->whereIn('status', [
                     DisputeStatus::REJECTED->value,
                     DisputeStatus::CANCELLED->value,
+                    DisputeStatus::CLOSED->value,
                 ])->orWhere(function ($legacy) {
                     $legacy->where('status', DisputeStatus::RESOLVED->value)
                         ->where('admin_verdict', 'RELEASE_TO_SELLER');
@@ -295,13 +302,6 @@ class DisputeManagementController extends Controller
         $sortDirection = $this->resolveSortDirection($request);
 
         $disputes = $query
-            ->orderByRaw(
-                "CASE
-                    WHEN UPPER(CAST(status AS TEXT)) IN ('OPEN', 'UNDER_REVIEW', 'NEED_MORE_INFO', 'NEED_MORE_EVIDENCE', 'SELLER_DISPUTING', 'PENDING') THEN 0
-                    WHEN UPPER(CAST(status AS TEXT)) IN ('RETURN_APPROVED', 'PARTIAL_OFFERED', 'WAITING_FOR_RETURN', 'RETURNING', 'RETURN_DELIVERED', 'INSTANT_REFUNDED') THEN 1
-                    ELSE 2
-                END ASC"
-            )
             ->orderBy('created_at', $sortDirection)
             ->orderBy('id', $sortDirection)
             ->paginate(15)

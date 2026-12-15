@@ -56,7 +56,9 @@ class UserManagementController extends Controller
         if ($statusFilter === UserStatus::ACTIVE->value) {
             $query->where('status', UserStatus::ACTIVE);
         } elseif ($statusFilter === UserStatus::SUSPENDED->value) {
-            $query->where('status', '!=', UserStatus::ACTIVE);
+            $query->where('status', UserStatus::SUSPENDED);
+        } elseif ($statusFilter === UserStatus::BANNED->value) {
+            $query->where('status', UserStatus::BANNED);
         }
 
         // Filter: Date range (date_from / date_to)

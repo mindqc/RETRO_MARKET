@@ -1,66 +1,55 @@
 @php
-    $selectedSortDir = strtolower(trim((string) request('sort_dir', 'latest'))) === 'earliest' ? 'earliest' : 'latest';
-    $dateFromValue = (string) request('date_from', '');
-    $dateToValue = (string) request('date_to', '');
-    $resetHref = $resetUrl ?? url()->current();
-    $keysToCheck = array_values(array_unique(array_merge(
-        ['date_from', 'date_to'],
-        is_array($activeFilterKeys ?? null) ? $activeFilterKeys : []
-    )));
+    $dateFromVal = $timeFilter['date_from'] ?? request('date_from', '');
+    $dateToVal = $timeFilter['date_to'] ?? request('date_to', '');
+    $sortDirVal = $timeFilter['sort_dir'] ?? request('sort_dir', 'latest');
+    $resetTarget = $resetUrl ?? url()->current();
+    $extraKeys = $activeFilterKeys ?? ['search'];
+    $hasExtraActive = $extraActive ?? false;
 
-    $hasActiveFilter = (bool) ($extraActive ?? false)
-        || $selectedSortDir === 'earliest'
-        || request()->anyFilled($keysToCheck);
+    $hasAnyFilter = $hasExtraActive
+        || ($dateFromVal !== '')
+        || ($dateToVal !== '')
+        || ($sortDirVal !== 'latest');
+
+    if (!$hasAnyFilter) {
+        foreach ($extraKeys as $key) {
+            if (request()->filled($key)) {
+                $hasAnyFilter = true;
+                break;
+            }
+        }
+    }
 @endphp
 
-<div class="{{ $containerClass ?? 'flex flex-wrap items-end gap-3 pt-3 border-t border-[#F1F5F9]' }}">
-    <div class="w-full sm:w-auto sm:min-w-[160px]">
-        <label class="block text-xs font-medium text-[#64748B] mb-1">Từ ngày</label>
-        <input
-            type="date"
-            name="date_from"
-            value="{{ $dateFromValue }}"
-            class="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-        >
+<div class="admin-filter-bar pt-2 border-t border-[#F1F5F9]">
+    <div class="admin-filter-date-group">
+        <span class="admin-filter-date-label">Từ</span>
+        <input type="date"
+               name="date_from"
+               value="{{ $dateFromVal }}"
+               aria-label="Từ ngày"
+               class="admin-filter-date">
     </div>
 
-    <div class="w-full sm:w-auto sm:min-w-[160px]">
-        <label class="block text-xs font-medium text-[#64748B] mb-1">Đến ngày</label>
-        <input
-            type="date"
-            name="date_to"
-            value="{{ $dateToValue }}"
-            class="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-        >
+    <div class="admin-filter-date-group">
+        <span class="admin-filter-date-label">Đến</span>
+        <input type="date"
+               name="date_to"
+               value="{{ $dateToVal }}"
+               aria-label="Đến ngày"
+               class="admin-filter-date">
     </div>
 
-    <div class="w-full sm:w-auto sm:min-w-[190px]">
-        <label class="block text-xs font-medium text-[#64748B] mb-1">Sắp xếp</label>
-        <select
-            name="sort_dir"
-            class="w-full px-3 py-2 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-        >
-            <option value="latest" @selected($selectedSortDir !== 'earliest')>Mới nhất (Trễ nhất)</option>
-            <option value="earliest" @selected($selectedSortDir === 'earliest')>Cũ nhất (Sớm nhất)</option>
-        </select>
-    </div>
+    <select name="sort_dir"
+            aria-label="Sắp xếp"
+            class="admin-filter-select admin-filter-select-sort">
+        <option value="latest" {{ $sortDirVal === 'latest' ? 'selected' : '' }}>Mới nhất</option>
+        <option value="earliest" {{ $sortDirVal === 'earliest' ? 'selected' : '' }}>Cũ nhất</option>
+    </select>
 
-    @if($showSubmit ?? true)
-        <div class="flex items-center gap-2 sm:ml-auto">
-            <button
-                type="submit"
-                class="px-4 py-2 text-sm font-semibold bg-[#148F68] text-white rounded-lg hover:bg-[#0F7655] transition-colors cursor-pointer whitespace-nowrap"
-            >
-                Lọc
-            </button>
-            @if($hasActiveFilter)
-                <a
-                    href="{{ $resetHref }}"
-                    class="px-3.5 py-2 text-sm font-medium bg-white border border-[#E2E8F0] rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A] transition-colors whitespace-nowrap"
-                >
-                    Xóa lọc
-                </a>
-            @endif
-        </div>
+    <button type="submit" class="admin-filter-btn">Lọc</button>
+
+    @if($hasAnyFilter)
+        <a href="{{ $resetTarget }}" class="admin-filter-reset">Đặt lại</a>
     @endif
 </div>

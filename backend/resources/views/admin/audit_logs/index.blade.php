@@ -63,46 +63,52 @@
         </div>
     </div>
 
-    <!-- Thanh tìm kiếm và lọc chi tiết -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.audit_logs.index') }}" class="space-y-3">
-            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                <div class="relative md:col-span-6">
-                    <input type="text" name="search" value="{{ request('search') }}"
-                           placeholder="Tìm theo nội dung, mã đối tượng, tên nhân viên..."
-                           class="w-full pl-9 pr-4 py-2.5 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] placeholder-[#94A3B8] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <svg class="w-4 h-4 text-[#64748B] absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                    </svg>
-                </div>
+    <!-- Thanh tìm kiếm và lọc nhanh 2 tầng -->
+    @php
+        $currentDateFrom = (string) ($timeFilter['date_from'] ?? request('date_from', ''));
+        $currentDateTo = (string) ($timeFilter['date_to'] ?? request('date_to', ''));
+        $todayStr = $todayDate ?? now('Asia/Ho_Chi_Minh')->toDateString();
+        $sevenDaysAgoStr = $sevenDaysAgoDate ?? now('Asia/Ho_Chi_Minh')->subDays(6)->toDateString();
 
-                <div class="md:col-span-3">
-                    <select name="category"
-                            class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        @foreach($categoryFilterLabels as $catKey => $catText)
-                            <option value="{{ $catKey }}" {{ $activeCategory === $catKey ? 'selected' : '' }}>{{ $catText }}</option>
-                        @endforeach
-                    </select>
-                </div>
+        $auditBaseParams = array_filter([
+            'category' => $activeCategory !== 'all' ? $activeCategory : null,
+            'search' => request('search'),
+            'action' => request('action'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-                <div class="md:col-span-3">
-                    <select name="action"
-                            class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả thao tác</option>
-                        @foreach($availableActions as $actionCode => $actionName)
-                            <option value="{{ $actionCode }}" {{ request('action') === $actionCode ? 'selected' : '' }}>{{ $actionName }}</option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
+        $isTodayPreset = ($currentDateFrom === $todayStr && $currentDateTo === $todayStr);
+        $isLast7DaysPreset = ($currentDateFrom === $sevenDaysAgoStr && $currentDateTo === $todayStr);
+        $isAllTimePreset = ($currentDateFrom === '' && $currentDateTo === '');
 
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.audit_logs.index'),
-                'activeFilterKeys' => ['search', 'action', 'target_type', 'actor_id'],
-                'extraActive' => $activeCategory !== 'all',
-            ])
-        </form>
-    </div>
+        $auditQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.audit_logs.index', $auditBaseParams), 'active' => $isAllTimePreset],
+            ['label' => 'Hôm nay', 'url' => route('admin.audit_logs.index', array_merge($auditBaseParams, ['date_from' => $todayStr, 'date_to' => $todayStr])), 'active' => $isTodayPreset],
+            ['label' => '7 ngày qua', 'url' => route('admin.audit_logs.index', array_merge($auditBaseParams, ['date_from' => $sevenDaysAgoStr, 'date_to' => $todayStr])), 'active' => $isLast7DaysPreset],
+        ];
+    @endphp
+
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.audit_logs.index'),
+        'resetUrl' => route('admin.audit_logs.index'),
+        'quickPills' => $auditQuickPills,
+        'searchPlaceholder' => 'Tìm nội dung, mã đối tượng, tên nhân viên...',
+        'hiddenInputs' => [
+            'category' => $activeCategory !== 'all' ? $activeCategory : null,
+            'target_type' => request('target_type'),
+            'actor_id' => request('actor_id'),
+        ],
+        'extraSelects' => [
+            [
+                'name' => 'action',
+                'placeholder' => 'Tất cả thao tác',
+                'options' => $availableActions instanceof \Illuminate\Support\Collection ? $availableActions->all() : (array) $availableActions,
+                'selected' => (string) request('action', ''),
+            ],
+        ],
+        'activeFilterKeys' => ['search', 'action', 'target_type', 'actor_id'],
+        'extraActive' => $activeCategory !== 'all',
+    ])
 
     <!-- Bảng lịch sử thao tác -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">

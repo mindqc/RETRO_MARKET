@@ -28,7 +28,7 @@ class AuctionManagementController extends Controller
             ->with(['product.primaryImage', 'seller', 'leadingBidder', 'winner', 'session']);
 
         // Search: auction_code, product title, seller name or email
-        if ($search = $request->input('search')) {
+        if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('auction_code', 'ilike', "%{$search}%")
                     ->orWhereHas('product', fn ($pq) => $pq->where('title', 'ilike', "%{$search}%"))
@@ -53,8 +53,19 @@ class AuctionManagementController extends Controller
             $query->where('status', AuctionStatus::WINNER_DEFAULTED);
         }
 
-        if ($status = $request->input('status')) {
-            $query->where('status', $status);
+        if ($status = strtoupper(trim((string) $request->input('status', '')))) {
+            if ($status === 'LIVE') {
+                $query->whereIn('status', [AuctionStatus::LIVE, AuctionStatus::ACTIVE]);
+            } elseif ($status === 'ENDED') {
+                $query->whereIn('status', [
+                    AuctionStatus::ENDED,
+                    AuctionStatus::COMPLETED,
+                    AuctionStatus::UNSOLD,
+                    AuctionStatus::ENDED_UNSOLD,
+                ]);
+            } else {
+                $query->where('status', $status);
+            }
         }
 
         // Filter: Date range by auction start time (fallback created_at)
@@ -75,13 +86,6 @@ class AuctionManagementController extends Controller
         $sqlDir = strtoupper($sortDirection);
 
         $auctions = $query
-            ->orderByRaw(
-                "CASE
-                    WHEN UPPER(CAST(status AS TEXT)) IN ('LIVE', 'ACTIVE') THEN 0
-                    WHEN UPPER(CAST(status AS TEXT)) = 'SCHEDULED' THEN 1
-                    ELSE 2
-                END ASC"
-            )
             ->orderByRaw("({$timeExpr}) {$sqlDir}")
             ->orderBy('id', $sortDirection)
             ->paginate(15)

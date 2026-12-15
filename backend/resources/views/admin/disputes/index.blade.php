@@ -55,76 +55,56 @@
         </div>
     </div>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.disputes.index') }}" class="space-y-3">
-            <div class="flex flex-col md:flex-row gap-3">
-                <div class="flex-1 relative">
-                    <input type="text" name="search" value="{{ request('search') }}"
-                           placeholder="Tìm theo mã khiếu nại, mã đơn hàng, người mua hoặc người bán..."
-                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                    </svg>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <select name="status" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả trạng thái</option>
-                        <option value="PENDING" {{ $selectedStatus === 'PENDING' ? 'selected' : '' }}>Cần Admin xử lý</option>
-                        <option value="OPEN" {{ $selectedStatus === 'OPEN' ? 'selected' : '' }}>Mới mở (Chờ xử lý)</option>
-                        <option value="UNDER_REVIEW" {{ $selectedStatus === 'UNDER_REVIEW' ? 'selected' : '' }}>Đang xem xét</option>
-                        <option value="NEED_MORE_EVIDENCE" {{ in_array($selectedStatus, ['NEED_MORE_EVIDENCE', 'NEED_MORE_INFO'], true) ? 'selected' : '' }}>Chờ bổ sung chứng cứ</option>
-                        <option value="SELLER_DISPUTING" {{ $selectedStatus === 'SELLER_DISPUTING' ? 'selected' : '' }}>Shop khiếu nại ngược</option>
-                        <option value="IN_RETURN" {{ $selectedStatus === 'IN_RETURN' ? 'selected' : '' }}>Đang quy trình trả hàng</option>
-                        <option value="RETURN_APPROVED" {{ $selectedStatus === 'RETURN_APPROVED' ? 'selected' : '' }}>Đã duyệt trả hàng (Chờ Shop)</option>
-                        <option value="PARTIAL_OFFERED" {{ $selectedStatus === 'PARTIAL_OFFERED' ? 'selected' : '' }}>Shop đề xuất hoàn một phần</option>
-                        <option value="WAITING_FOR_RETURN" {{ $selectedStatus === 'WAITING_FOR_RETURN' ? 'selected' : '' }}>Chờ gửi hàng hoàn (6 ngày)</option>
-                        <option value="RETURNING" {{ $selectedStatus === 'RETURNING' ? 'selected' : '' }}>Đang gửi trả hàng</option>
-                        <option value="RETURN_DELIVERED" {{ $selectedStatus === 'RETURN_DELIVERED' ? 'selected' : '' }}>Đã giao hàng hoàn cho Shop</option>
-                        <option value="INSTANT_REFUNDED" {{ $selectedStatus === 'INSTANT_REFUNDED' ? 'selected' : '' }}>Hoàn tiền ngay (Không trả hàng)</option>
-                        <option value="REFUNDED" {{ $selectedStatus === 'REFUNDED' ? 'selected' : '' }}>Đã hoàn tiền</option>
-                        <option value="COMPENSATED" {{ $selectedStatus === 'COMPENSATED' ? 'selected' : '' }}>Đã đền bù cho Shop</option>
-                        <option value="REJECTED" {{ $selectedStatus === 'REJECTED' ? 'selected' : '' }}>Đã từ chối</option>
-                        <option value="CANCELLED" {{ $selectedStatus === 'CANCELLED' ? 'selected' : '' }}>Đã hủy (Quá hạn trả hàng)</option>
-                        <option value="CLOSED" {{ $selectedStatus === 'CLOSED' ? 'selected' : '' }}>Đã đóng</option>
-                    </select>
+    <!-- Compact 2-Tier Filter Toolbar -->
+    @php
+        $disputeBaseParams = array_filter([
+            'search' => request('search'),
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+            'reason_category' => request('reason_category'),
+            'assigned_support_id' => $isAdminView ? request('assigned_support_id') : null,
+        ], static fn ($v) => $v !== null && $v !== '');
 
-                    <select name="reason_category" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả lý do</option>
-                        <option value="ITEM_NOT_AS_DESCRIBED" {{ request('reason_category') === 'ITEM_NOT_AS_DESCRIBED' ? 'selected' : '' }}>Hàng không đúng mô tả</option>
-                        <option value="DAMAGED_DEFECTIVE" {{ request('reason_category') === 'DAMAGED_DEFECTIVE' ? 'selected' : '' }}>Sản phẩm bị lỗi / hư hỏng</option>
-                        <option value="MISSING_WRONG_SIZE" {{ request('reason_category') === 'MISSING_WRONG_SIZE' ? 'selected' : '' }}>Thiếu hàng / sai kích cỡ</option>
-                        <option value="COUNTERFEIT_FAKE" {{ request('reason_category') === 'COUNTERFEIT_FAKE' ? 'selected' : '' }}>Nghi vấn hàng giả / nhái</option>
-                        <option value="DAMAGED_IN_TRANSIT" {{ request('reason_category') === 'DAMAGED_IN_TRANSIT' ? 'selected' : '' }}>Hư hỏng trong quá trình vận chuyển</option>
-                        <option value="ITEM_NOT_RECEIVED" {{ request('reason_category') === 'ITEM_NOT_RECEIVED' ? 'selected' : '' }}>Chưa nhận được hàng</option>
-                        <option value="DEFECT_NOT_DISCLOSED" {{ request('reason_category') === 'DEFECT_NOT_DISCLOSED' ? 'selected' : '' }}>Có lỗi chưa khai báo</option>
-                        <option value="COUNTERFEIT_SUSPECTED" {{ request('reason_category') === 'COUNTERFEIT_SUSPECTED' ? 'selected' : '' }}>Nghi vấn hàng giả</option>
-                        <option value="PARCEL_EMPTY_OR_WRONG" {{ request('reason_category') === 'PARCEL_EMPTY_OR_WRONG' ? 'selected' : '' }}>Giao sai hoặc thiếu hàng</option>
-                        <option value="OTHER" {{ request('reason_category') === 'OTHER' ? 'selected' : '' }}>Lý do khác</option>
-                    </select>
+        $disputeQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.disputes.index', $disputeBaseParams), 'active' => $selectedStatus === ''],
+            ['label' => 'Chờ xử lý', 'url' => route('admin.disputes.index', array_merge($disputeBaseParams, ['status' => 'PENDING'])), 'active' => in_array($selectedStatus, ['PENDING', 'OPEN', 'UNDER_REVIEW'], true)],
+            ['label' => 'Cần bổ sung', 'url' => route('admin.disputes.index', array_merge($disputeBaseParams, ['status' => 'NEED_MORE_EVIDENCE'])), 'active' => in_array($selectedStatus, ['NEED_MORE_EVIDENCE', 'NEED_MORE_INFO'], true)],
+            ['label' => 'Chờ trả hàng', 'url' => route('admin.disputes.index', array_merge($disputeBaseParams, ['status' => 'IN_RETURN'])), 'active' => in_array($selectedStatus, ['IN_RETURN', 'RETURN_APPROVED', 'PARTIAL_OFFERED', 'WAITING_FOR_RETURN', 'RETURNING', 'RETURN_DELIVERED'], true)],
+            ['label' => 'Kháng nghị', 'url' => route('admin.disputes.index', array_merge($disputeBaseParams, ['status' => 'SELLER_DISPUTING'])), 'active' => $selectedStatus === 'SELLER_DISPUTING'],
+            ['label' => 'Đã hoàn tiền', 'url' => route('admin.disputes.index', array_merge($disputeBaseParams, ['status' => 'REFUNDED'])), 'active' => in_array($selectedStatus, ['REFUNDED', 'INSTANT_REFUNDED'], true)],
+            ['label' => 'Từ chối / Đóng', 'url' => route('admin.disputes.index', array_merge($disputeBaseParams, ['status' => 'REJECTED'])), 'active' => in_array($selectedStatus, ['REJECTED', 'CANCELLED', 'CLOSED'], true)],
+        ];
 
-                    @if($isAdminView)
-                        <select name="assigned_support_id" class="py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả người phụ trách</option>
-                            <option value="unassigned" {{ request('assigned_support_id') === 'unassigned' ? 'selected' : '' }}>Chưa phân công</option>
-                            @foreach($assignableStaff as $staff)
-                                <option value="{{ $staff->id }}" {{ (string) request('assigned_support_id') === (string) $staff->id ? 'selected' : '' }}>
-                                    {{ $staff->display_name ?? $staff->email }}
-                                </option>
-                            @endforeach
-                        </select>
-                    @endif
-                </div>
-            </div>
+        $disputeExtraSelects = [];
+        if ($isAdminView && $assignableStaff->isNotEmpty()) {
+            $assigneeOptions = ['unassigned' => 'Chưa phân công'];
+            foreach ($assignableStaff as $staff) {
+                $assigneeOptions[(string) $staff->id] = $staff->display_name ?? $staff->email;
+            }
+            $disputeExtraSelects[] = [
+                'name' => 'assigned_support_id',
+                'placeholder' => 'Phụ trách',
+                'options' => $assigneeOptions,
+                'selected' => (string) request('assigned_support_id', ''),
+            ];
+        }
+    @endphp
 
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.disputes.index'),
-                'activeFilterKeys' => $isAdminView
-                    ? ['search', 'status', 'reason_category', 'assigned_support_id']
-                    : ['search', 'status', 'reason_category'],
-            ])
-        </form>
-    </div>
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.disputes.index'),
+        'resetUrl' => route('admin.disputes.index'),
+        'quickPills' => $disputeQuickPills,
+        'searchPlaceholder' => 'Tìm mã khiếu nại, mã đơn hàng, người mua / người bán...',
+        'hiddenInputs' => [
+            'status' => $selectedStatus,
+            'reason_category' => request('reason_category'),
+        ],
+        'extraSelects' => $disputeExtraSelects,
+        'activeFilterKeys' => $isAdminView
+            ? ['search', 'status', 'reason_category', 'assigned_support_id']
+            : ['search', 'status', 'reason_category'],
+    ])
 
     <!-- Disputes Table -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">

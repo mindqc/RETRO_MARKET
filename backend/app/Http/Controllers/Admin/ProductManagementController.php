@@ -35,8 +35,6 @@ class ProductManagementController extends Controller
     {
         $excludedStatuses = [
             ProductStatus::DRAFT->value,
-            ProductStatus::PENDING_REVIEW->value,
-            ProductStatus::REJECTED->value,
         ];
 
         $hasDiscountColumn = Schema::hasColumn('products', 'discount_percent');
@@ -45,7 +43,7 @@ class ProductManagementController extends Controller
             ->with(['seller', 'category', 'brand', 'images'])
             ->whereNotIn('status', $excludedStatuses);
 
-        // Filter: Status (on-app statuses only)
+        // Filter: Status
         if ($status = trim((string) $request->input('status', ''))) {
             $normalizedStatus = match (strtoupper($status)) {
                 'ACTIVE', 'AVAILABLE', 'APPROVED' => ProductStatus::APPROVED->value,

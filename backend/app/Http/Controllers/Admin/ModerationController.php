@@ -75,11 +75,12 @@ class ModerationController extends Controller
                 ])
                 ->whereIn('status', [ProductStatus::APPROVED, ProductStatus::REJECTED]);
 
-            // Filter: Search (code or title)
-            if ($search = trim($request->input('search', ''))) {
+            // Filter: Search (code, title, seller name/email)
+            if ($search = trim((string) $request->input('search', ''))) {
                 $query->where(function ($q) use ($search) {
                     $q->where('title', 'ilike', "%{$search}%")
-                        ->orWhere('product_code', 'ilike', "%{$search}%");
+                        ->orWhere('product_code', 'ilike', "%{$search}%")
+                        ->orWhereHas('seller', fn ($sq) => $sq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"));
                 });
             }
 
@@ -159,15 +160,31 @@ class ModerationController extends Controller
                 return $product;
             });
         } else {
-            $query = Product::query()
-                ->with(['seller', 'category', 'brand', 'images'])
-                ->where('status', ProductStatus::PENDING_REVIEW);
+            $statusFilter = strtoupper(trim((string) $request->input('status', '')));
 
-            // Filter: Search (code or title)
-            if ($search = trim($request->input('search', ''))) {
+            $query = Product::query()
+                ->with(['seller', 'category', 'brand', 'images']);
+
+            if ($statusFilter === 'ALL') {
+                $query->where('status', '!=', ProductStatus::DRAFT->value);
+            } elseif (in_array($statusFilter, [
+                ProductStatus::PENDING_REVIEW->value,
+                ProductStatus::APPROVED->value,
+                ProductStatus::REJECTED->value,
+                ProductStatus::HIDDEN->value,
+                ProductStatus::SOLD->value,
+            ], true)) {
+                $query->where('status', $statusFilter);
+            } else {
+                $query->where('status', ProductStatus::PENDING_REVIEW);
+            }
+
+            // Filter: Search (code, title, seller name/email)
+            if ($search = trim((string) $request->input('search', ''))) {
                 $query->where(function ($q) use ($search) {
                     $q->where('title', 'ilike', "%{$search}%")
-                        ->orWhere('product_code', 'ilike', "%{$search}%");
+                        ->orWhere('product_code', 'ilike', "%{$search}%")
+                        ->orWhereHas('seller', fn ($sq) => $sq->where('display_name', 'ilike', "%{$search}%")->orWhere('email', 'ilike', "%{$search}%"));
                 });
             }
 
@@ -222,6 +239,7 @@ class ModerationController extends Controller
             'historyCount' => $historyCount,
             'filters' => $request->only([
                 'tab',
+                'status',
                 'search',
                 'listing_type',
                 'condition',

@@ -141,6 +141,8 @@ class AuditLogController extends Controller
             return $log;
         });
 
+        $sevenDaysAgoVn = now('Asia/Ho_Chi_Minh')->subDays(6)->toDateString();
+
         return view('admin.audit_logs.index', [
             'auditLogs' => $auditLogs,
             'stats' => $stats,
@@ -149,6 +151,8 @@ class AuditLogController extends Controller
             'categoryCounts' => $categoryCounts,
             'activeCategory' => $activeCategory,
             'availableActions' => $availableActions,
+            'todayDate' => $todayVn,
+            'sevenDaysAgoDate' => $sevenDaysAgoVn,
         ]);
     }
 

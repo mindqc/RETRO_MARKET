@@ -35,34 +35,34 @@
         </div>
     </div>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.users.index') }}" class="space-y-3">
-            <div class="flex flex-col md:flex-row gap-3">
-                <div class="flex-1 relative">
-                    <input type="text" name="search" value="{{ request('search') }}"
-                           placeholder="Tìm theo tên, email, số điện thoại..."
-                           class="w-full pl-9 pr-4 py-2.5 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] placeholder-[#94A3B8] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <svg class="w-4 h-4 text-[#64748B] absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                    </svg>
-                </div>
+    <!-- Compact 2-Tier Filter Toolbar -->
+    @php
+        $activeUserStatus = strtoupper(trim((string) request('status', '')));
+        $userBaseParams = array_filter([
+            'search' => request('search'),
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-                <div class="w-full md:w-48">
-                    <select name="status" class="w-full py-2.5 px-3 border border-[#E2E8F0] rounded-lg text-sm text-[#0F172A] bg-white focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả trạng thái</option>
-                        <option value="ACTIVE" {{ request('status') === 'ACTIVE' ? 'selected' : '' }}>Đang hoạt động</option>
-                        <option value="SUSPENDED" {{ request('status') === 'SUSPENDED' ? 'selected' : '' }}>Bị khóa</option>
-                    </select>
-                </div>
-            </div>
+        $userQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.users.index', $userBaseParams), 'active' => $activeUserStatus === ''],
+            ['label' => 'Hoạt động', 'url' => route('admin.users.index', array_merge($userBaseParams, ['status' => 'ACTIVE'])), 'active' => $activeUserStatus === 'ACTIVE'],
+            ['label' => 'Tạm khóa', 'url' => route('admin.users.index', array_merge($userBaseParams, ['status' => 'SUSPENDED'])), 'active' => $activeUserStatus === 'SUSPENDED'],
+            ['label' => 'Cấm vĩnh viễn', 'url' => route('admin.users.index', array_merge($userBaseParams, ['status' => 'BANNED'])), 'active' => $activeUserStatus === 'BANNED'],
+        ];
+    @endphp
 
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.users.index'),
-                'activeFilterKeys' => ['search', 'status'],
-            ])
-        </form>
-    </div>
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.users.index'),
+        'resetUrl' => route('admin.users.index'),
+        'quickPills' => $userQuickPills,
+        'searchPlaceholder' => 'Tìm theo tên hiển thị, email, số điện thoại...',
+        'hiddenInputs' => [
+            'status' => $activeUserStatus,
+        ],
+        'activeFilterKeys' => ['search', 'status'],
+    ])
 
     <!-- Users Table -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
@@ -141,8 +141,10 @@
                             <td class="py-4 px-5 text-xs font-semibold">
                                 @if($statusValue === 'ACTIVE')
                                     <span class="text-[#148F68]">Hoạt động</span>
+                                @elseif($statusValue === 'BANNED')
+                                    <span class="text-rose-700">Cấm vĩnh viễn</span>
                                 @else
-                                    <span class="text-rose-600">Bị khóa</span>
+                                    <span class="text-amber-700">Tạm khóa</span>
                                 @endif
                             </td>
                             <td class="py-4 px-5 text-xs font-mono text-[#64748B] tabular-nums whitespace-nowrap">

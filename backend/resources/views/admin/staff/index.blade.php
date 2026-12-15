@@ -87,59 +87,47 @@
         </div>
     </div>
 
-    <!-- Bộ lọc tìm kiếm -->
-    <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 shadow-xs">
-        <form method="GET" action="{{ route('admin.staff.index') }}" class="space-y-3">
-            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                <div class="md:col-span-6">
-                    <label for="staff-search" class="block text-xs font-semibold text-[#475569] mb-1.5">Tìm kiếm nhân viên</label>
-                    <input
-                        id="staff-search"
-                        type="text"
-                        name="search"
-                        value="{{ request('search') }}"
-                        placeholder="Nhập tên hiển thị, email hoặc số điện thoại..."
-                        class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-                    >
-                </div>
+    <!-- Bộ lọc nhỏ gọn 2 tầng -->
+    @php
+        $selectedRoleFilter = strtolower(trim((string) request('role', '')));
+        $isOperationsFilter = in_array($selectedRoleFilter, ['operations', 'moderator', 'support'], true);
+        $activeStaffStatus = strtoupper(trim((string) request('status', '')));
+        $staffBaseParams = array_filter([
+            'search' => request('search'),
+            'role' => $selectedRoleFilter !== '' ? ($isOperationsFilter ? 'operations' : $selectedRoleFilter) : null,
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-                <div class="md:col-span-3">
-                    <label for="staff-role" class="block text-xs font-semibold text-[#475569] mb-1.5">Vai trò</label>
-                    @php
-                        $selectedRoleFilter = strtolower(trim((string) request('role', '')));
-                        $isOperationsFilter = in_array($selectedRoleFilter, ['operations', 'moderator', 'support'], true);
-                    @endphp
-                    <select
-                        id="staff-role"
-                        name="role"
-                        class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-                    >
-                        <option value="">Tất cả vai trò nội bộ</option>
-                        <option value="admin" @selected($selectedRoleFilter === 'admin')>Quản trị viên</option>
-                        <option value="operations" @selected($isOperationsFilter)>Nhân viên vận hành hệ thống</option>
-                    </select>
-                </div>
+        $staffQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.staff.index', $staffBaseParams), 'active' => $activeStaffStatus === ''],
+            ['label' => 'Hoạt động', 'url' => route('admin.staff.index', array_merge($staffBaseParams, ['status' => 'ACTIVE'])), 'active' => $activeStaffStatus === 'ACTIVE'],
+            ['label' => 'Tạm khóa', 'url' => route('admin.staff.index', array_merge($staffBaseParams, ['status' => 'SUSPENDED'])), 'active' => $activeStaffStatus === 'SUSPENDED'],
+        ];
+    @endphp
 
-                <div class="md:col-span-3">
-                    <label for="staff-status" class="block text-xs font-semibold text-[#475569] mb-1.5">Trạng thái</label>
-                    <select
-                        id="staff-status"
-                        name="status"
-                        class="w-full px-3.5 py-2.5 text-sm bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]"
-                    >
-                        <option value="">Tất cả</option>
-                        <option value="ACTIVE" @selected(strtoupper((string) request('status')) === 'ACTIVE')>Hoạt động</option>
-                        <option value="SUSPENDED" @selected(strtoupper((string) request('status')) === 'SUSPENDED')>Tạm khóa</option>
-                    </select>
-                </div>
-            </div>
-
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.staff.index'),
-                'activeFilterKeys' => ['search', 'role', 'status'],
-            ])
-        </form>
-    </div>
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.staff.index'),
+        'resetUrl' => route('admin.staff.index'),
+        'quickPills' => $staffQuickPills,
+        'searchPlaceholder' => 'Tìm tên hiển thị, email hoặc số điện thoại nhân viên...',
+        'hiddenInputs' => [
+            'status' => $activeStaffStatus,
+        ],
+        'extraSelects' => [
+            [
+                'name' => 'role',
+                'placeholder' => 'Tất cả vai trò',
+                'options' => [
+                    'admin' => 'Quản trị viên',
+                    'operations' => 'Nhân viên vận hành',
+                ],
+                'selected' => $isOperationsFilter ? 'operations' : $selectedRoleFilter,
+            ],
+        ],
+        'activeFilterKeys' => ['search', 'role', 'status'],
+    ])
 
     <!-- Bảng danh sách nhân viên nội bộ -->
     <div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">

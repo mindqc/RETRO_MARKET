@@ -84,59 +84,63 @@
         </div>
     </div>
 
-    <!-- Tabs & Filter Toolbar -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0] space-y-4">
-        <div class="flex flex-wrap gap-2 border-b border-[#E2E8F0] pb-3.5">
+    <!-- Tabs & Compact 2-Tier Filter Toolbar -->
+    @php
+        $escrowBaseParams = array_filter([
+            'tab' => $tab,
+            'search' => request('search'),
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
+
+        $activeTxType = strtoupper(trim((string) request('transaction_type', '')));
+        $activeEntryType = strtoupper(trim((string) request('entry_type', '')));
+
+        if ($tab === 'wallet') {
+            $escrowQuickPills = [
+                ['label' => 'Tất cả', 'url' => route('admin.escrow.index', $escrowBaseParams), 'active' => $activeEntryType === ''],
+                ['label' => 'Cộng tiền (CREDIT)', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['entry_type' => 'CREDIT'])), 'active' => $activeEntryType === 'CREDIT'],
+                ['label' => 'Rút tiền', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['entry_type' => 'WITHDRAWAL'])), 'active' => $activeEntryType === 'WITHDRAWAL'],
+                ['label' => 'Khấu trừ / Truy thu', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['entry_type' => 'DEBIT'])), 'active' => $activeEntryType === 'DEBIT'],
+            ];
+        } else {
+            $escrowQuickPills = [
+                ['label' => 'Tất cả', 'url' => route('admin.escrow.index', $escrowBaseParams), 'active' => $activeTxType === ''],
+                ['label' => 'Tạm giữ', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['transaction_type' => 'HOLD'])), 'active' => $activeTxType === 'HOLD'],
+                ['label' => 'Giải ngân', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['transaction_type' => 'RELEASE'])), 'active' => $activeTxType === 'RELEASE'],
+                ['label' => 'Hoàn một phần', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['transaction_type' => 'PARTIAL_REFUND'])), 'active' => $activeTxType === 'PARTIAL_REFUND'],
+                ['label' => 'Hoàn toàn bộ', 'url' => route('admin.escrow.index', array_merge($escrowBaseParams, ['transaction_type' => 'FULL_REFUND'])), 'active' => in_array($activeTxType, ['FULL_REFUND', 'REFUND'], true)],
+            ];
+        }
+    @endphp
+
+    <div class="space-y-3">
+        <div class="flex flex-wrap gap-2">
             <a href="{{ route('admin.escrow.index', ['tab' => 'escrow']) }}"
-               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'escrow' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
+               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'escrow' ? 'bg-[#148F68] text-white' : 'bg-white text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
                 Giao dịch tạm giữ
             </a>
             <a href="{{ route('admin.escrow.index', ['tab' => 'wallet']) }}"
-               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'wallet' ? 'bg-[#148F68] text-white' : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
+               class="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors {{ $tab === 'wallet' ? 'bg-[#148F68] text-white' : 'bg-white text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]' }}">
                 Biến động ví người bán
             </a>
         </div>
 
-        <form method="GET" action="{{ route('admin.escrow.index') }}" class="space-y-3">
-            <input type="hidden" name="tab" value="{{ $tab }}">
-            <div class="flex flex-col md:flex-row gap-3">
-                <div class="flex-1 relative">
-                    <input type="text" name="search" value="{{ request('search') }}"
-                           placeholder="{{ $tab === 'wallet' ? 'Tìm theo mã giao dịch ví, mã đơn hàng, tên người bán...' : 'Tìm theo mã giao dịch, mã đơn hàng, tên người mua hoặc người bán...' }}"
-                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                    </svg>
-                </div>
-
-                @if($tab === 'escrow')
-                    <div class="w-full md:w-52">
-                        <select name="transaction_type" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả nghiệp vụ</option>
-                            <option value="HOLD" {{ request('transaction_type') === 'HOLD' ? 'selected' : '' }}>Tạm giữ tiền</option>
-                            <option value="RELEASE" {{ request('transaction_type') === 'RELEASE' ? 'selected' : '' }}>Giải ngân người bán</option>
-                            <option value="FULL_REFUND" {{ request('transaction_type') === 'FULL_REFUND' ? 'selected' : '' }}>Hoàn tiền toàn bộ</option>
-                            <option value="PARTIAL_REFUND" {{ request('transaction_type') === 'PARTIAL_REFUND' ? 'selected' : '' }}>Hoàn một phần</option>
-                        </select>
-                    </div>
-                @else
-                    <div class="w-full md:w-52">
-                        <select name="entry_type" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                            <option value="">Tất cả biến động</option>
-                            <option value="CREDIT" {{ request('entry_type') === 'CREDIT' ? 'selected' : '' }}>Cộng tiền</option>
-                            <option value="DEBIT" {{ request('entry_type') === 'DEBIT' ? 'selected' : '' }}>Trừ tiền</option>
-                        </select>
-                    </div>
-                @endif
-            </div>
-
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.escrow.index', ['tab' => $tab]),
-                'activeFilterKeys' => $tab === 'wallet'
-                    ? ['search', 'entry_type']
-                    : ['search', 'transaction_type'],
-            ])
-        </form>
+        @include('admin.partials.compact_filter', [
+            'action' => route('admin.escrow.index'),
+            'resetUrl' => route('admin.escrow.index', ['tab' => $tab]),
+            'quickPills' => $escrowQuickPills,
+            'searchPlaceholder' => $tab === 'wallet'
+                ? 'Tìm mã giao dịch ví, mã đơn hàng, người mua / người bán...'
+                : 'Tìm mã đơn hàng, mã giao dịch, người mua / người bán...',
+            'hiddenInputs' => $tab === 'wallet'
+                ? ['tab' => 'wallet', 'entry_type' => $activeEntryType]
+                : ['tab' => 'escrow', 'transaction_type' => $activeTxType],
+            'activeFilterKeys' => $tab === 'wallet'
+                ? ['search', 'entry_type']
+                : ['search', 'transaction_type'],
+        ])
     </div>
 
     <style>

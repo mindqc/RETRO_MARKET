@@ -36,36 +36,35 @@
         </div>
     </div>
 
-    <!-- Filter & Search Toolbar -->
-    <div class="bg-white p-5 rounded-xl border border-[#E2E8F0]">
-        <form method="GET" action="{{ route('admin.payments.index') }}" class="space-y-3">
-            <div class="flex flex-col md:flex-row gap-3">
-                <div class="flex-1 relative">
-                    <input type="text" name="search" value="{{ request('search') }}"
-                           placeholder="Tìm theo mã thanh toán, mã đơn hàng, tên hoặc email người nộp..."
-                           class="w-full pl-9 pr-3 py-2.5 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] placeholder-[#94A3B8] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                    <svg class="w-4 h-4 absolute left-3 top-3 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                    </svg>
-                </div>
-                <div class="w-full md:w-52">
-                    <select name="status" class="w-full py-2.5 px-3 text-sm border border-[#E2E8F0] rounded-lg bg-white text-[#0F172A] focus:outline-hidden focus:ring-2 focus:ring-[#148F68]/20 focus:border-[#148F68]">
-                        <option value="">Tất cả trạng thái</option>
-                        @foreach(\App\Enums\PaymentStatus::cases() as $st)
-                            <option value="{{ $st->value }}" {{ request('status') === $st->value ? 'selected' : '' }}>
-                                {{ $st->label() }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-            </div>
+    <!-- Compact 2-Tier Filter Toolbar -->
+    @php
+        $activePaymentStatus = strtoupper(trim((string) request('status', '')));
+        $paymentBaseParams = array_filter([
+            'search' => request('search'),
+            'date_from' => request('date_from'),
+            'date_to' => request('date_to'),
+            'sort_dir' => request('sort_dir'),
+        ], static fn ($v) => $v !== null && $v !== '');
 
-            @include('admin.partials.time_filter', [
-                'resetUrl' => route('admin.payments.index'),
-                'activeFilterKeys' => ['search', 'status'],
-            ])
-        </form>
-    </div>
+        $paymentQuickPills = [
+            ['label' => 'Tất cả', 'url' => route('admin.payments.index', $paymentBaseParams), 'active' => $activePaymentStatus === ''],
+            ['label' => 'Thành công', 'url' => route('admin.payments.index', array_merge($paymentBaseParams, ['status' => 'PAID'])), 'active' => $activePaymentStatus === 'PAID'],
+            ['label' => 'Chờ thanh toán', 'url' => route('admin.payments.index', array_merge($paymentBaseParams, ['status' => 'PENDING'])), 'active' => in_array($activePaymentStatus, ['PENDING', 'UNPAID'], true)],
+            ['label' => 'Thất bại / Hết hạn', 'url' => route('admin.payments.index', array_merge($paymentBaseParams, ['status' => 'FAILED_EXPIRED'])), 'active' => in_array($activePaymentStatus, ['FAILED_EXPIRED', 'FAILED', 'EXPIRED'], true)],
+            ['label' => 'Hoàn tiền', 'url' => route('admin.payments.index', array_merge($paymentBaseParams, ['status' => 'REFUNDED'])), 'active' => in_array($activePaymentStatus, ['REFUNDED', 'REFUND_PENDING'], true)],
+        ];
+    @endphp
+
+    @include('admin.partials.compact_filter', [
+        'action' => route('admin.payments.index'),
+        'resetUrl' => route('admin.payments.index'),
+        'quickPills' => $paymentQuickPills,
+        'searchPlaceholder' => 'Tìm mã thanh toán, mã đơn hàng, tên / email người nộp...',
+        'hiddenInputs' => [
+            'status' => $activePaymentStatus,
+        ],
+        'activeFilterKeys' => ['search', 'status'],
+    ])
 
     <!-- Payments Table -->
     <div class="bg-white rounded-xl border border-[#E2E8F0] overflow-hidden">
